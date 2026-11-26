@@ -1,0 +1,291 @@
+/*
+ * Copyright (c) 2026 Mark S. Kolich
+ * https://mark.koli.ch
+ *
+ * Permission is hereby granted, free of charge, to any person
+ * obtaining a copy of this software and associated documentation
+ * files (the "Software"), to deal in the Software without
+ * restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following
+ * conditions:
+ *
+ * The above copyright notice and this permission notice shall be
+ * included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+ * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+ * OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+package espresso.ike.sa;
+
+import espresso.crypto.Bytes;
+import espresso.crypto.CryptoException;
+import espresso.crypto.PacketCipher;
+import espresso.crypto.PrfAlgorithm;
+import espresso.ike.payload.TsPayload;
+
+import java.nio.ByteBuffer;
+import java.util.Arrays;
+
+/**
+ * One ESP Child SA in tunnel mode, and the ESP packet format itself (RFC 4303).
+ *
+ * <pre>
+ *   SPI (4) | Sequence Number (4) | IV | ciphertext of (inner IP packet | Padding | Pad Length | Next Header) | ICV
+ * </pre>
+ *
+ * <p>For AES-GCM the IV is the 64-bit sequence counter, unique per key as GCM requires, and
+ * the associated data is {@code SPI | Sequence Number} (RFC 4106). Confined to the event loop.
+ */
+public final class ChildSa {
+
+    public static final int HEADER_LENGTH = 8;
+
+    private static final int NEXT_HEADER_IPV4 = 4;
+    private static final int NEXT_HEADER_NONE = 59;
+    private static final int TRAILER_LENGTH = 2;
+    private static final long MAX_SEQUENCE = 0xFFFFFFFFL;
+
+    private final int inboundSpi_;
+    private final int outboundSpi_;
+    private final ChildSuite suite_;
+    private final PacketCipher inbound_;
+    private final PacketCipher outbound_;
+    private final TsPayload tsi_;
+    private final TsPayload tsr_;
+    private final ReplayWindow replay_ = new ReplayWindow();
+    private final long createdAt_;
+
+    private IkeSa owner_;
+    private long outboundSequence_;
+    private boolean retired_;
+
+    private long packetsIn_;
+    private long bytesIn_;
+    private long packetsOut_;
+    private long bytesOut_;
+
+    /**
+     * What {@link #open} found inside an authentic packet.
+     */
+    public enum Content {
+        IPV4,
+        DUMMY,
+        UNSUPPORTED
+    }
+
+    /**
+     * An authentic, decrypted ESP packet.
+     *
+     * @param content what it carries
+     * @param packet the inner packet, for {@link Content#IPV4}
+     */
+    public record Opened(
+            Content content,
+            byte[] packet) {
+
+    }
+
+    public ChildSa(
+            final IkeSa owner,
+            final int inboundSpi,
+            final int outboundSpi,
+            final ChildSuite suite,
+            final PacketCipher inbound,
+            final PacketCipher outbound,
+            final TsPayload tsi,
+            final TsPayload tsr,
+            final long createdAt) {
+        owner_ = owner;
+        inboundSpi_ = inboundSpi;
+        outboundSpi_ = outboundSpi;
+        suite_ = suite;
+        inbound_ = inbound;
+        outbound_ = outbound;
+        tsi_ = tsi;
+        tsr_ = tsr;
+        createdAt_ = createdAt;
+    }
+
+    /**
+     * Derives a Child SA's two ciphers (RFC 7296 2.17):
+     * {@code KEYMAT = prf+(SK_d, [g^ir (new) |] Ni | Nr)}, initiator-to-responder keys first.
+     *
+     * @return {@code [inbound, outbound]} from the responder's point of view
+     */
+    public static PacketCipher[] deriveCiphers(
+            final PrfAlgorithm prf,
+            final byte[] skD,
+            final ChildSuite suite,
+            final byte[] sharedSecret,
+            final byte[] nonceI,
+            final byte[] nonceR) {
+        final byte[] seed = sharedSecret != null
+                ? Bytes.concat(sharedSecret, nonceI, nonceR)
+                : Bytes.concat(nonceI, nonceR);
+        final int encrLength = suite.encryptionKeyMaterialLength();
+        final int integLength = suite.integrity().getKeyLength();
+        final byte[] keymat = prf.plus(skD, seed, 2 * (encrLength + integLength));
+
+        int offset = 0;
+        final byte[] i2rEncr = Bytes.slice(keymat, offset, encrLength);
+        offset += encrLength;
+        final byte[] i2rInteg = Bytes.slice(keymat, offset, integLength);
+        offset += integLength;
+        final byte[] r2iEncr = Bytes.slice(keymat, offset, encrLength);
+        offset += encrLength;
+        final byte[] r2iInteg = Bytes.slice(keymat, offset, integLength);
+
+        return new PacketCipher[] {
+            PacketCipher.create(suite.encryption(), suite.keyBits(), i2rEncr, suite.integrity(), i2rInteg),
+            PacketCipher.create(suite.encryption(), suite.keyBits(), r2iEncr, suite.integrity(), r2iInteg),
+        };
+    }
+
+    /**
+     * Encrypts an inner IPv4 packet into an ESP packet, or returns null once the 32-bit
+     * sequence space is exhausted (the client rekeys long before).
+     */
+    public byte[] seal(
+            final byte[] ipPacket) {
+        if (outboundSequence_ >= MAX_SEQUENCE) {
+            return null;
+        }
+        final long sequence = ++outboundSequence_;
+
+        final int alignment = outbound_.getAlignment();
+        final int padLength = (alignment - ((ipPacket.length + TRAILER_LENGTH) % alignment)) % alignment;
+        final byte[] plaintext = new byte[ipPacket.length + padLength + TRAILER_LENGTH];
+        System.arraycopy(ipPacket, 0, plaintext, 0, ipPacket.length);
+        for (int i = 0; i < padLength; i++) {
+            // RFC 4303 2.4: the default padding is 1, 2, 3, ...
+            plaintext[ipPacket.length + i] = (byte) (i + 1);
+        }
+        plaintext[plaintext.length - 2] = (byte) padLength;
+        plaintext[plaintext.length - 1] = (byte) NEXT_HEADER_IPV4;
+
+        final byte[] header = ByteBuffer.allocate(HEADER_LENGTH)
+                .putInt(outboundSpi_)
+                .putInt((int) sequence)
+                .array();
+        final byte[] iv = outbound_.getEncryption().isAead()
+                ? Bytes.longToBytes(sequence)
+                : Bytes.random(outbound_.getIvLength());
+
+        packetsOut_++;
+        bytesOut_ += ipPacket.length;
+        return Bytes.concat(header, outbound_.seal(header, iv, plaintext));
+    }
+
+    /**
+     * Authenticates and decrypts an ESP packet addressed to this SA's inbound SPI.
+     *
+     * @return the decrypted content, or null if the sequence number is a replay or too old
+     * @throws CryptoException if the packet fails authentication or is malformed
+     */
+    public Opened open(
+            final byte[] packet,
+            final int length) {
+        if (length < HEADER_LENGTH + inbound_.getOverhead()) {
+            throw new CryptoException("ESP packet too short: " + length);
+        }
+        final long sequence = Integer.toUnsignedLong(ByteBuffer.wrap(packet, 4, 4).getInt());
+        if (!replay_.check(sequence)) {
+            return null;
+        }
+
+        final byte[] header = Arrays.copyOf(packet, HEADER_LENGTH);
+        final byte[] plaintext = inbound_.open(header, packet, HEADER_LENGTH, length - HEADER_LENGTH);
+        replay_.accept(sequence);
+
+        if (plaintext.length < TRAILER_LENGTH) {
+            throw new CryptoException("ESP plaintext has no trailer");
+        }
+        final int nextHeader = Byte.toUnsignedInt(plaintext[plaintext.length - 1]);
+        final int padLength = Byte.toUnsignedInt(plaintext[plaintext.length - 2]);
+        final int innerLength = plaintext.length - TRAILER_LENGTH - padLength;
+        if (innerLength < 0) {
+            throw new CryptoException("ESP pad length exceeds the plaintext");
+        }
+
+        packetsIn_++;
+        bytesIn_ += innerLength;
+        if (nextHeader == NEXT_HEADER_NONE) {
+            return new Opened(Content.DUMMY, null);
+        }
+        if (nextHeader != NEXT_HEADER_IPV4) {
+            return new Opened(Content.UNSUPPORTED, null);
+        }
+        return new Opened(Content.IPV4, Arrays.copyOf(plaintext, innerLength));
+    }
+
+    public int getInboundSpi() {
+        return inboundSpi_;
+    }
+
+    public int getOutboundSpi() {
+        return outboundSpi_;
+    }
+
+    public ChildSuite getSuite() {
+        return suite_;
+    }
+
+    public TsPayload getTsi() {
+        return tsi_;
+    }
+
+    public TsPayload getTsr() {
+        return tsr_;
+    }
+
+    public long getCreatedAt() {
+        return createdAt_;
+    }
+
+    public IkeSa getOwner() {
+        return owner_;
+    }
+
+    public void setOwner(
+            final IkeSa owner) {
+        owner_ = owner;
+    }
+
+    /**
+     * A retired SA has been replaced by a rekey: it still decrypts until the client deletes
+     * it, but is no longer used to send.
+     */
+    public boolean isRetired() {
+        return retired_;
+    }
+
+    public void retire() {
+        retired_ = true;
+    }
+
+    public long getPacketsIn() {
+        return packetsIn_;
+    }
+
+    public long getBytesIn() {
+        return bytesIn_;
+    }
+
+    public long getPacketsOut() {
+        return packetsOut_;
+    }
+
+    public long getBytesOut() {
+        return bytesOut_;
+    }
+
+}

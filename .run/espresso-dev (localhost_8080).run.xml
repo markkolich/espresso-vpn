@@ -1,0 +1,16 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="espresso-dev (localhost:8080)" type="Application" factoryName="Application">
+    <option name="MAIN_CLASS_NAME" value="espresso.Application" />
+    <module name="espresso-vpn" />
+    <option name="VM_PARAMETERS" value="-Dconfig.file=$USER_HOME$/espresso-dev.conf" />
+    <extension name="coverage">
+      <pattern>
+        <option name="PATTERN" value="espresso.*" />
+        <option name="ENABLED" value="true" />
+      </pattern>
+    </extension>
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

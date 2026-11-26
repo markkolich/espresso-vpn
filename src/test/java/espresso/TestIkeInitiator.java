@@ -1,0 +1,471 @@
+/*
+ * Copyright (c) 2026 Mark S. Kolich
+ * https://mark.koli.ch
+ *
+ * Permission is hereby granted, free of charge, to any person
+ * obtaining a copy of this software and associated documentation
+ * files (the "Software"), to deal in the Software without
+ * restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following
+ * conditions:
+ *
+ * The above copyright notice and this permission notice shall be
+ * included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+ * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+ * OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+package espresso;
+
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.Lists;
+import espresso.crypto.Bytes;
+import espresso.crypto.EncryptionAlgorithm;
+import espresso.crypto.IntegrityAlgorithm;
+import espresso.crypto.KeyExchange;
+import espresso.crypto.PacketCipher;
+import espresso.crypto.PrfAlgorithm;
+import espresso.ike.ExchangeType;
+import espresso.ike.IkeHeader;
+import espresso.ike.IkeMessage;
+import espresso.ike.NotifyType;
+import espresso.ike.Payload;
+import espresso.ike.PayloadType;
+import espresso.ike.payload.AuthPayload;
+import espresso.ike.payload.CpPayload;
+import espresso.ike.payload.DeletePayload;
+import espresso.ike.payload.IdPayload;
+import espresso.ike.payload.KePayload;
+import espresso.ike.payload.NotifyPayload;
+import espresso.ike.payload.SaPayload;
+import espresso.ike.payload.SaPayload.Proposal;
+import espresso.ike.payload.TsPayload;
+import espresso.ike.sa.ChildSa;
+import espresso.ike.sa.ChildSuite;
+import espresso.ike.sa.IkeKeys;
+import espresso.ike.sa.IkeSuite;
+
+import java.io.IOException;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetSocketAddress;
+import java.net.SocketTimeoutException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * A minimal IKEv2 initiator and ESP endpoint, enough to stand in for an iPhone in tests: it
+ * offers the suite Espresso's profiles pin (AES-256-GCM, PRF SHA2-256, ECP-256), authenticates
+ * with a pre-shared key, and then sends and receives IPv4 packets through the tunnel.
+ *
+ * <p>It is built from Espresso's own codec and crypto, so it cannot catch a mistake both sides
+ * share; interop against strongSwan and iOS covers that.
+ */
+final class TestIkeInitiator implements AutoCloseable {
+
+    private static final byte[] KEY_PAD = "Key Pad for IKEv2".getBytes(StandardCharsets.US_ASCII);
+    private static final int TIMEOUT_MILLIS = 5_000;
+    private static final int MARKER = 4;
+
+    /**
+     * What Espresso's profiles pin.
+     */
+    /* package */ static final IkeSuite PROFILE_SUITE = new IkeSuite(EncryptionAlgorithm.AES_GCM_16, 256,
+            IntegrityAlgorithm.NONE, PrfAlgorithm.HMAC_SHA2_256, KeyExchange.ECP_256);
+    /* package */ static final ChildSuite PROFILE_CHILD_SUITE = new ChildSuite(EncryptionAlgorithm.AES_GCM_16, 256,
+            IntegrityAlgorithm.NONE, 0);
+
+    /**
+     * What iOS proposes first when its VPN is configured by hand in Settings (strongSwan's iOS
+     * interop notes): AES-CBC-256, HMAC-SHA2-256, MODP-2048, and MODP-2048 PFS on rekey.
+     */
+    /* package */ static final IkeSuite IOS_MANUAL_SUITE = new IkeSuite(EncryptionAlgorithm.AES_CBC, 256,
+            IntegrityAlgorithm.HMAC_SHA2_256_128, PrfAlgorithm.HMAC_SHA2_256, KeyExchange.MODP_2048);
+    /* package */ static final ChildSuite IOS_MANUAL_CHILD_SUITE = new ChildSuite(EncryptionAlgorithm.AES_CBC, 256,
+            IntegrityAlgorithm.HMAC_SHA2_256_128, 0);
+
+    private final IkeSuite suite_;
+    private final ChildSuite childSuite_;
+
+    private DatagramSocket socket_;
+    private final InetSocketAddress ikeAddress_;
+    private final InetSocketAddress natTraversalAddress_;
+
+    private long spiI_;
+    private long spiR_;
+    private IkeKeys keys_;
+    private long nextMessageId_;
+    private ChildSa child_;
+    private int virtualIp_;
+    private int dnsServer_;
+
+    /* package */ TestIkeInitiator(
+            final InetSocketAddress ikeAddress,
+            final InetSocketAddress natTraversalAddress) throws IOException {
+        this(ikeAddress, natTraversalAddress, PROFILE_SUITE, PROFILE_CHILD_SUITE);
+    }
+
+    /* package */ TestIkeInitiator(
+            final InetSocketAddress ikeAddress,
+            final InetSocketAddress natTraversalAddress,
+            final IkeSuite suite,
+            final ChildSuite childSuite) throws IOException {
+        suite_ = suite;
+        childSuite_ = childSuite;
+        socket_ = new DatagramSocket(new InetSocketAddress("127.0.0.1", 0));
+        socket_.setSoTimeout(TIMEOUT_MILLIS);
+        ikeAddress_ = ikeAddress;
+        natTraversalAddress_ = natTraversalAddress;
+    }
+
+    /* package */ int getLocalPort() {
+        return socket_.getLocalPort();
+    }
+
+    /* package */ void setTimeout(
+            final int timeoutMillis) throws IOException {
+        socket_.setSoTimeout(timeoutMillis);
+    }
+
+    /**
+     * Moves to a new local port, as a phone does when it switches networks (or a NAT rebinds):
+     * the old socket is closed and everything continues from the new one.
+     */
+    /* package */ void moveToNewPort() throws IOException {
+        final DatagramSocket moved = new DatagramSocket(new InetSocketAddress("127.0.0.1", 0));
+        moved.setSoTimeout(socket_.getSoTimeout());
+        socket_.close();
+        socket_ = moved;
+    }
+
+    /**
+     * MOBIKE (RFC 4555 3.5): tells the server this SA now lives at our current address.
+     *
+     * @return the server's response, which must carry NAT detection payloads
+     */
+    /* package */ IkeMessage updateSaAddresses(
+            final byte[] cookie2) throws IOException {
+        return request(ExchangeType.INFORMATIONAL, ImmutableList.of(
+                notify(NotifyPayload.of(NotifyType.UPDATE_SA_ADDRESSES)),
+                notify(NotifyPayload.of(NotifyType.NAT_DETECTION_SOURCE_IP, Bytes.random(20))),
+                notify(NotifyPayload.of(NotifyType.NAT_DETECTION_DESTINATION_IP, Bytes.random(20))),
+                notify(NotifyPayload.of(NotifyType.COOKIE2, cookie2))));
+    }
+
+    /**
+     * An ESP packet for our Child SA's SPI whose contents are garbage, as an attacker who knows
+     * the SPI (it is sent in the clear) but not the keys could send.
+     */
+    /* package */ byte[] forgedEsp() {
+        return Bytes.concat(Bytes.intToBytes(child_.getOutboundSpi()), Bytes.intToBytes(1_000_000),
+                Bytes.random(64));
+    }
+
+    /**
+     * Sends from a throwaway socket at a different address, e.g. to forge packets.
+     */
+    /* package */ void sendFromElsewhere(
+            final byte[] datagram) throws IOException {
+        try (DatagramSocket other = new DatagramSocket(new InetSocketAddress("127.0.0.1", 0))) {
+            other.send(new DatagramPacket(datagram, datagram.length, natTraversalAddress_));
+        }
+    }
+
+    /* package */ int getVirtualIp() {
+        return virtualIp_;
+    }
+
+    /* package */ int getDnsServer() {
+        return dnsServer_;
+    }
+
+    /**
+     * Runs only IKE_SA_INIT and then goes quiet, leaving a half-open SA on the server, as a
+     * scanner or a client that gives up would.
+     */
+    /* package */ void initOnly() throws IOException {
+        final KeyExchange keyExchange = KeyExchange.generate(suite_.dhGroup());
+        spiI_ = Bytes.randomLong();
+        final List<Payload> payloads = ImmutableList.of(
+                Payload.of(PayloadType.SA, ikeProposal(suite_).encode()),
+                Payload.of(PayloadType.KE, new KePayload(suite_.dhGroup(), keyExchange.getPublicValue()).encode()),
+                Payload.of(PayloadType.NONCE, Bytes.random(32)));
+        final IkeMessage response = IkeMessage.parse(exchange(IkeMessage.encode(
+                requestHeader(ExchangeType.IKE_SA_INIT, 0L, 0L), payloads), ikeAddress_, false)).plain();
+        if (response.first(PayloadType.KE).isEmpty()) {
+            throw new IOException("IKE_SA_INIT failed: " + response.notifies());
+        }
+    }
+
+    /**
+     * Sends one raw datagram to the IKE port and does not wait for an answer.
+     */
+    /* package */ void sendRaw(
+            final byte[] datagram) throws IOException {
+        send(datagram, ikeAddress_);
+    }
+
+    /**
+     * Runs IKE_SA_INIT and IKE_AUTH.
+     *
+     * @return the IKE_AUTH response, decrypted
+     */
+    /* package */ IkeMessage connect(
+            final String identity,
+            final String psk) throws IOException {
+        return connect(identity, psk, true);
+    }
+
+    /**
+     * Runs IKE_SA_INIT and IKE_AUTH; without {@code includeAuth} the IKE_AUTH request has no
+     * AUTH payload, which is how a client asks for EAP.
+     */
+    /* package */ IkeMessage connect(
+            final String identity,
+            final String psk,
+            final boolean includeAuth) throws IOException {
+        spiI_ = Bytes.randomLong();
+        final KeyExchange keyExchange = KeyExchange.generate(suite_.dhGroup());
+        final byte[] nonceI = Bytes.random(32);
+
+        final KePayload kei = new KePayload(suite_.dhGroup(), keyExchange.getPublicValue());
+        final List<Payload> initPayloads = ImmutableList.of(
+                Payload.of(PayloadType.SA, ikeProposal(suite_).encode()),
+                Payload.of(PayloadType.KE, kei.encode()),
+                Payload.of(PayloadType.NONCE, nonceI),
+                notify(NotifyPayload.of(NotifyType.NAT_DETECTION_SOURCE_IP, Bytes.random(20))),
+                notify(NotifyPayload.of(NotifyType.NAT_DETECTION_DESTINATION_IP, Bytes.random(20))));
+        final byte[] initRequest = IkeMessage.encode(requestHeader(ExchangeType.IKE_SA_INIT, 0L, 0L), initPayloads);
+        final byte[] initResponse = exchange(initRequest, ikeAddress_, false);
+        final IkeMessage init = IkeMessage.parse(initResponse).plain();
+        if (init.first(PayloadType.KE).isEmpty()) {
+            throw new IOException("IKE_SA_INIT failed: " + init.notifies());
+        }
+        spiR_ = init.header().responderSpi();
+        final byte[] nonceR = init.first(PayloadType.NONCE).orElseThrow().body();
+        final byte[] sharedSecret = keyExchange.computeSharedSecret(
+                KePayload.parse(init.first(PayloadType.KE).orElseThrow().body()).data());
+        keys_ = IkeKeys.derive(suite_, sharedSecret, nonceI, nonceR, spiI_, spiR_);
+        nextMessageId_ = 1L;
+
+        final IdPayload idi = IdPayload.forIdentity(identity);
+        final byte[] padKey = suite_.prf().apply(psk.getBytes(StandardCharsets.UTF_8), KEY_PAD);
+        final byte[] macedIdI = suite_.prf().apply(keys_.skPi(), idi.encode());
+        final byte[] auth = suite_.prf().apply(padKey, initRequest, nonceR, macedIdI);
+        final int ourSpi = Bytes.randomInt() | 0x10000;
+        final List<Payload> authPayloads = Lists.newArrayList(Payload.of(PayloadType.IDI, idi.encode()));
+        if (includeAuth) {
+            authPayloads.add(Payload.of(PayloadType.AUTH, new AuthPayload(AuthPayload.SHARED_KEY, auth).encode()));
+        }
+        authPayloads.addAll(ImmutableList.of(
+                Payload.of(PayloadType.CP, new CpPayload(CpPayload.CFG_REQUEST, ImmutableList.of(
+                        new CpPayload.Attribute(CpPayload.INTERNAL_IP4_ADDRESS, new byte[0]),
+                        new CpPayload.Attribute(CpPayload.INTERNAL_IP4_DNS, new byte[0]))).encode()),
+                Payload.of(PayloadType.SA, espProposal(childSuite_, 0, ourSpi).encode()),
+                Payload.of(PayloadType.TSI, everything().encode()),
+                Payload.of(PayloadType.TSR, everything().encode()),
+                notify(NotifyPayload.of(NotifyType.INITIAL_CONTACT)),
+                notify(NotifyPayload.of(NotifyType.MOBIKE_SUPPORTED))));
+        final IkeMessage authResponse = request(ExchangeType.IKE_AUTH, authPayloads);
+
+        if (authResponse.first(PayloadType.AUTH).isPresent()) {
+            final IdPayload idr = IdPayload.parse(authResponse.first(PayloadType.IDR).orElseThrow().body());
+            final byte[] expected = suite_.prf().apply(padKey, initResponse, nonceI,
+                    suite_.prf().apply(keys_.skPr(), idr.encode()));
+            if (!Arrays.equals(expected, AuthPayload.parse(authResponse.first(PayloadType.AUTH).orElseThrow().body())
+                    .data())) {
+                throw new IOException("The server's AUTH payload does not verify");
+            }
+        }
+        if (authResponse.first(PayloadType.SA).isPresent()) {
+            for (final CpPayload.Attribute attribute : CpPayload.parse(
+                    authResponse.first(PayloadType.CP).orElseThrow().body()).attributes()) {
+                if (attribute.type() == CpPayload.INTERNAL_IP4_ADDRESS) {
+                    virtualIp_ = ByteBuffer.wrap(attribute.value()).getInt();
+                } else if (attribute.type() == CpPayload.INTERNAL_IP4_DNS) {
+                    dnsServer_ = ByteBuffer.wrap(attribute.value()).getInt();
+                }
+            }
+            child_ = childFrom(authResponse, ourSpi, null, nonceI, nonceR);
+        }
+        return authResponse;
+    }
+
+    /**
+     * Rekeys the Child SA with PFS (CREATE_CHILD_SA with REKEY_SA and a KE payload), then deletes
+     * the old one, as iOS does.
+     */
+    /* package */ void rekeyChild() throws IOException {
+        final ChildSa old = child_;
+        final KeyExchange keyExchange = KeyExchange.generate(suite_.dhGroup());
+        final byte[] nonceI = Bytes.random(32);
+        final int ourSpi = Bytes.randomInt() | 0x10000;
+        final NotifyPayload rekey = new NotifyPayload(SaPayload.PROTOCOL_ESP, Bytes.intToBytes(old.getInboundSpi()),
+                NotifyType.REKEY_SA, new byte[0]);
+        final IkeMessage response = request(ExchangeType.CREATE_CHILD_SA, ImmutableList.of(
+                notify(rekey),
+                Payload.of(PayloadType.SA, espProposal(childSuite_, suite_.dhGroup(), ourSpi).encode()),
+                Payload.of(PayloadType.NONCE, nonceI),
+                Payload.of(PayloadType.KE, new KePayload(suite_.dhGroup(), keyExchange.getPublicValue()).encode()),
+                Payload.of(PayloadType.TSI, everything().encode()),
+                Payload.of(PayloadType.TSR, everything().encode())));
+        final byte[] nonceR = response.first(PayloadType.NONCE).orElseThrow().body();
+        final byte[] sharedSecret = keyExchange.computeSharedSecret(
+                KePayload.parse(response.first(PayloadType.KE).orElseThrow().body()).data());
+        child_ = childFrom(response, ourSpi, sharedSecret, nonceI, nonceR);
+
+        final IkeMessage deleted = request(ExchangeType.INFORMATIONAL, ImmutableList.of(Payload.of(PayloadType.DELETE,
+                new DeletePayload(SaPayload.PROTOCOL_ESP, ImmutableList.of(old.getInboundSpi())).encode())));
+        if (deleted.first(PayloadType.DELETE).isEmpty()) {
+            throw new IOException("The server did not confirm the Child SA delete");
+        }
+    }
+
+    /**
+     * Sends an empty INFORMATIONAL request (a liveness check) and waits for the answer.
+     */
+    /* package */ IkeMessage informational(
+            final List<Payload> payloads) throws IOException {
+        return request(ExchangeType.INFORMATIONAL, payloads);
+    }
+
+    /* package */ void disconnect() throws IOException {
+        request(ExchangeType.INFORMATIONAL, ImmutableList.of(Payload.of(PayloadType.DELETE,
+                new DeletePayload(SaPayload.PROTOCOL_IKE, ImmutableList.of()).encode())));
+    }
+
+    /**
+     * Sends a raw request and returns the raw response, for retransmission tests.
+     */
+    /* package */ byte[] exchange(
+            final byte[] message,
+            final InetSocketAddress to,
+            final boolean natTraversal) throws IOException {
+        send(natTraversal ? Bytes.concat(new byte[MARKER], message) : message, to);
+        while (true) {
+            final byte[] datagram = receive();
+            if (natTraversal) {
+                if (datagram.length > MARKER && ByteBuffer.wrap(datagram).getInt() == 0) {
+                    return Arrays.copyOfRange(datagram, MARKER, datagram.length);
+                }
+            } else {
+                return datagram;
+            }
+        }
+    }
+
+    // ESP
+
+    /* package */ void sendPacket(
+            final byte[] ipPacket) throws IOException {
+        send(child_.seal(ipPacket), natTraversalAddress_);
+    }
+
+    /**
+     * Waits for the next IPv4 packet through the tunnel, skipping anything else.
+     */
+    /* package */ byte[] receivePacket() throws IOException {
+        while (true) {
+            final byte[] datagram = receive();
+            if (datagram.length <= MARKER || ByteBuffer.wrap(datagram).getInt() == 0) {
+                continue;
+            }
+            final ChildSa.Opened opened = child_.open(datagram, datagram.length);
+            if (opened != null && opened.content() == ChildSa.Content.IPV4) {
+                return opened.packet();
+            }
+        }
+    }
+
+    // Helpers
+
+    private IkeMessage request(
+            final ExchangeType exchange,
+            final List<Payload> payloads) throws IOException {
+        final long messageId = nextMessageId_++;
+        final byte[] request = IkeMessage.encodeEncrypted(requestHeader(exchange, spiR_, messageId), payloads,
+                keys_.inbound());
+        final byte[] response = exchange(request, natTraversalAddress_, true);
+        return IkeMessage.parse(response).decrypt(keys_.outbound());
+    }
+
+    private IkeHeader requestHeader(
+            final ExchangeType exchange,
+            final long spiR,
+            final long messageId) {
+        return new IkeHeader(spiI_, spiR, 0, 2, 0, exchange.getValue(), IkeHeader.FLAG_INITIATOR, messageId, 0L);
+    }
+
+    private ChildSa childFrom(
+            final IkeMessage response,
+            final int ourSpi,
+            final byte[] sharedSecret,
+            final byte[] nonceI,
+            final byte[] nonceR) {
+        final Proposal accepted = SaPayload.parse(response.first(PayloadType.SA).orElseThrow().body())
+                .proposals().get(0);
+        final PacketCipher[] ciphers = ChildSa.deriveCiphers(suite_.prf(), keys_.skD(), childSuite_, sharedSecret,
+                nonceI, nonceR);
+        // We are the initiator: we send with the initiator-to-responder keys.
+        return new ChildSa(null, ourSpi, ByteBuffer.wrap(accepted.spi()).getInt(), childSuite_, ciphers[1],
+                ciphers[0], everything(), everything(), 0L);
+    }
+
+    private static SaPayload ikeProposal(
+            final IkeSuite suite) {
+        return new SaPayload(ImmutableList.of(
+                new Proposal(1, SaPayload.PROTOCOL_IKE, new byte[0], suite.transforms())));
+    }
+
+    private static SaPayload espProposal(
+            final ChildSuite suite,
+            final int pfsGroup,
+            final int spi) {
+        final ChildSuite offered = new ChildSuite(suite.encryption(), suite.keyBits(), suite.integrity(), pfsGroup);
+        return new SaPayload(ImmutableList.of(new Proposal(1, SaPayload.PROTOCOL_ESP, Bytes.intToBytes(spi),
+                offered.transforms())));
+    }
+
+    private static TsPayload everything() {
+        return new TsPayload(ImmutableList.of(TsPayload.TrafficSelector.ipv4(0, -1)));
+    }
+
+    private static Payload notify(
+            final NotifyPayload notify) {
+        return Payload.of(PayloadType.NOTIFY, notify.encode());
+    }
+
+    private void send(
+            final byte[] datagram,
+            final InetSocketAddress to) throws IOException {
+        socket_.send(new DatagramPacket(datagram, datagram.length, to));
+    }
+
+    private byte[] receive() throws IOException {
+        final byte[] buffer = new byte[65_535];
+        final DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+        try {
+            socket_.receive(packet);
+        } catch (final SocketTimeoutException e) {
+            throw new IOException("Timed out waiting for the server", e);
+        }
+        return Arrays.copyOf(buffer, packet.getLength());
+    }
+
+    @Override
+    public void close() {
+        socket_.close();
+    }
+
+}

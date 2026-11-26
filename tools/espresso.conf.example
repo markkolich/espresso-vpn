@@ -1,0 +1,35 @@
+# Espresso config for the Raspberry Pi, installed as /opt/espresso/espresso.conf (owner root,
+# mode 0600, like beacon.conf and onyx.conf): it holds every device's pre-shared key.
+include "application"
+
+espresso {
+
+  ike {
+    # All interfaces; the router forwards UDP 500 and 4500 here.
+    bind = "0.0.0.0:500"
+    nat-t-bind = "0.0.0.0:4500"
+
+    # What phones connect to and expect us to identify as. Prefer the DNS name beacon keeps
+    # pointed at the WAN IP: Libreswan's leftid is the bare IP, which breaks profiles whenever
+    # the IP changes.
+    server-id = "<public IP or DNS name>"
+  }
+
+  network {
+    # Libreswan's xauth-psk rightaddresspool, which Espresso replaces: 192.168.3.1 is the
+    # gateway, phones get 192.168.3.2 and up.
+    pool = "192.168.3.0/24"
+    # The home network's resolver (Libreswan's modecfgdns): dnsmasq on this Pi, forwarding to
+    # NextDNS, so VPN clients get the same filtering as at home.
+    dns = "192.168.1.10:53"
+  }
+
+  # One entry per device: each replaces one of Libreswan's xauth or L2TP logins. With Espresso
+  # running, on the Pi (the admin API is on port 8083 there):
+  #   curl http://localhost:8083/espresso/api/v1/psk
+  #   curl -o iphone.mobileconfig http://localhost:8083/espresso/api/v1/clients/iphone/mobileconfig
+  clients = [
+    { id = "iphone", psk = "<curl http://localhost:8083/espresso/api/v1/psk>" }
+  ]
+
+}

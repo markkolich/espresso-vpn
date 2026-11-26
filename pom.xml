@@ -1,0 +1,459 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!--
+        Library versions shared across Mark's applications, and the Checkstyle, PMD, duplicate-finder
+        and versions-maven-plugin configuration (from kolich-build-config), come from kolich-parent.
+    -->
+    <parent>
+        <groupId>com.kolich</groupId>
+        <artifactId>kolich-parent</artifactId>
+        <version>1.3.2</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>espresso</groupId>
+    <artifactId>espresso-vpn</artifactId>
+    <version>0.1</version>
+    <packaging>jar</packaging>
+
+    <properties>
+        <!--
+            The release javac compiles for, the source level PMD analyzes, and the newest bytecode the
+            enforcer lets a shipped dependency carry. kolich-parent already defaults to 21; stated here
+            so the target is explicit.
+        -->
+        <project.java-release.version>21</project.java-release.version>
+
+        <!--
+            Overrides of versions kolich-parent manages, so that its inherited dependencyManagement
+            resolves to these instead. Same as onyx: Jetty 12 is not a drop-in for Jetty 11, it needs
+            the EE11 artifacts below, and kolich-parent still manages Jetty 11 for its other consumers.
+        -->
+        <curacao.version>8.1.0</curacao.version>
+        <jetty.version>12.1.15</jetty.version>
+
+        <!-- Libraries kolich-parent does not manage. -->
+        <netty.version>4.2.18.Final</netty.version>
+    </properties>
+
+    <!-- Only used by the buildnumber-maven-plugin to find the Git revision of the build. -->
+    <scm>
+        <connection>scm:git:file://${project.basedir}</connection>
+    </scm>
+
+    <dependencies>
+
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>jcl-over-slf4j</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>log4j-over-slf4j</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-classic</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>curacao</groupId>
+            <artifactId>curacao</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>curacao</groupId>
+            <artifactId>curacao-servlet-jakarta</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>curacao</groupId>
+            <artifactId>curacao-jetty12-server</artifactId>
+            <version>${curacao.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>curacao</groupId>
+            <artifactId>curacao-jackson</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>curacao</groupId>
+            <artifactId>curacao-freemarker</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.kolich</groupId>
+            <artifactId>kolich-build-version</artifactId>
+        </dependency>
+        <!--
+            HmacSigner backs the IKE PRF and the constant-time AUTH check; SecretKeys generates
+            pre-shared keys. Its AES-GCM encrypter cannot do IKE/ESP packet encryption, whose wire
+            format fixes the nonce (a key-derived salt plus a sender-chosen IV), so that stays on JCA.
+        -->
+        <dependency>
+            <groupId>com.kolich</groupId>
+            <artifactId>kolich-security</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.eclipse.jetty</groupId>
+            <artifactId>jetty-server</artifactId>
+        </dependency>
+        <!--
+            Jetty 12 moved the servlet container out of core into one module per Servlet
+            specification; EE11 is the Servlet 6.1 one, which is what curacao-servlet-jakarta
+            is built against. These carry their own version because kolich-parent's
+            dependencyManagement only knows the Jetty 11 artifact names.
+        -->
+        <dependency>
+            <groupId>org.eclipse.jetty.ee11</groupId>
+            <artifactId>jetty-ee11-servlet</artifactId>
+            <version>${jetty.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>com.typesafe</groupId>
+            <artifactId>config</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>com.fasterxml.jackson.datatype</groupId>
+            <artifactId>jackson-datatype-jsr310</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-lang3</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>com.google.guava</groupId>
+            <artifactId>guava</artifactId>
+        </dependency>
+
+        <!-- The status page at the web root (templates/index.ftl). -->
+        <dependency>
+            <groupId>org.freemarker</groupId>
+            <artifactId>freemarker</artifactId>
+        </dependency>
+        <!--
+            Optional dependencies of curacao-freemarker, needed by its HtmlCompressor transformer
+            (see EspressoFreeMarkerContent).
+        -->
+        <dependency>
+            <groupId>com.googlecode.htmlcompressor</groupId>
+            <artifactId>htmlcompressor</artifactId>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>com.yahoo.platform.yui</groupId>
+            <artifactId>yuicompressor</artifactId>
+            <exclusions>
+                <!-- https://github.com/yui/yuicompressor/issues/173 -->
+                <exclusion>
+                    <groupId>rhino</groupId>
+                    <artifactId>js</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+
+        <!--
+            The JDK's JCA provides the IKEv2 and ESP crypto (AES-GCM/CBC, HMAC-SHA2, ECDH, X25519,
+            RSA). Bouncy Castle covers what it does not: X.509/PEM handling for the server
+            certificate and .mobileconfig signing (bcpkix), and MD4/DES for EAP-MSCHAPv2 (bcprov).
+            Both are pinned to one version by kolich-parent; mixed versions break PEM key loading.
+        -->
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcprov-jdk18on</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcpkix-jdk18on</artifactId>
+        </dependency>
+
+        <!--
+            Netty drives Espresso's single event loop: the IKE/ESP UDP sockets, and the upstream
+            TCP/UDP sockets the userspace network stack opens on behalf of VPN clients. Only the NIO
+            transport is used, so the same JAR runs anywhere (Netty ships no 32-bit ARM epoll).
+        -->
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-transport</artifactId>
+            <version>${netty.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-buffer</artifactId>
+            <version>${netty.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-common</artifactId>
+            <version>${netty.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>info.picocli</groupId>
+            <artifactId>picocli</artifactId>
+        </dependency>
+
+        <!-- ###################### -->
+        <!--   Test dependencies    -->
+        <!-- ###################### -->
+
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter-api</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter-params</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter-engine</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+    </dependencies>
+
+    <build>
+
+        <plugins>
+            <plugin>
+                <artifactId>maven-clean-plugin</artifactId>
+                <configuration>
+                    <filesets>
+                        <fileset>
+                            <directory>dist</directory>
+                            <followSymlinks>false</followSymlinks>
+                        </fileset>
+                    </filesets>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <release>${project.java-release.version}</release>
+                    <encoding>UTF-8</encoding>
+                    <compilerArgs>
+                        <arg>-Xlint:all</arg>
+                        <arg>-Xlint:-processing</arg>
+                        <arg>-Xlint:-serial</arg>
+                        <arg>-Werror</arg>
+                    </compilerArgs>
+                    <showWarnings>true</showWarnings>
+                    <showDeprecation>true</showDeprecation>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!--
+                        A fresh JVM per test class. Each end-to-end test class boots the full stack with
+                        its own config, and Curacao reads its configuration, and scans the boot package,
+                        once per JVM, so a second boot in the same JVM would run with the first boot's
+                        config.
+                    -->
+                    <forkCount>1</forkCount>
+                    <reuseForks>false</reuseForks>
+                    <systemPropertyVariables>
+                        <!-- Keeps the Surefire "ForkedBooter" from popping up in the macOS dock. -->
+                        <java.awt.headless>true</java.awt.headless>
+                        <!-- Forces unit tests to run in the context of a known timezone: PST/PDT. -->
+                        <user.timezone>America/Los_Angeles</user.timezone>
+                    </systemPropertyVariables>
+                    <argLine>-Xshare:off -javaagent:${settings.localRepository}/org/mockito/mockito-core/${mockito-core.version}/mockito-core-${mockito-core.version}.jar</argLine>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>buildnumber-maven-plugin</artifactId>
+            </plugin>
+            <!--
+                Enforces the build environment: required Maven, required build JDK, and that no
+                shipped dependency carries bytecode newer than this project's release target.
+                Configured in kolich-parent; runs in validate.
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+            </plugin>
+            <!--
+                Checkstyle, PMD and the duplicate class/resource check are configured in
+                kolich-parent's <pluginManagement>, which also puts kolich-build-config on each
+                plugin's classpath so the rules are loaded from there. Declaring them here is what
+                turns them on: all three run in prepare-package and fail the build on a violation.
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-checkstyle-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-pmd-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.basepom.maven</groupId>
+                <artifactId>duplicate-finder-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-resources-plugin</artifactId>
+                <configuration>
+                    <propertiesEncoding>${project.build.sourceEncoding}</propertiesEncoding>
+                </configuration>
+                <executions>
+                    <!--
+                        Bundles src/main/webapp into the fat JAR under webapp/. curacao-jetty12-server needs
+                        a base resource: src/main/webapp when run from the source tree, else a "webapp"
+                        directory on the classpath. It holds the status page template.
+                    -->
+                    <execution>
+                        <id>copy-resources</id>
+                        <phase>prepare-package</phase>
+                        <goals>
+                            <goal>copy-resources</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${basedir}/target/classes/webapp</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>src/main/webapp</directory>
+                                    <includes>
+                                        <include>static/**</include>
+                                        <include>templates/**</include>
+                                    </includes>
+                                    <filtering>false</filtering>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                        <configuration>
+                            <filters>
+                                <filter>
+                                    <artifact>*:*</artifact>
+                                    <excludes>
+                                        <exclude>META-INF/*.SF</exclude>
+                                        <exclude>META-INF/*.DSA</exclude>
+                                        <exclude>META-INF/*.RSA</exclude>
+                                        <exclude>module-info.class</exclude>
+                                    </excludes>
+                                </filter>
+                            </filters>
+                            <transformers>
+                                <!-- Jetty 12 registers implementations via ServiceLoader. -->
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                                    <mainClass>espresso.Application</mainClass>
+                                    <manifestEntries>
+                                        <!--
+                                            Dependencies ship Java version specific classes under META-INF/versions/
+                                            (Bouncy Castle among them), which the JVM only loads from a JAR
+                                            declared multi-release.
+                                        -->
+                                        <Multi-Release>true</Multi-Release>
+                                    </manifestEntries>
+                                </transformer>
+                            </transformers>
+                            <shadedArtifactAttached>true</shadedArtifactAttached>
+                            <shadedClassifierName>runnable</shadedClassifierName>
+                            <outputDirectory>dist</outputDirectory>
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- Copies the resulting JAR from into the dist/ directory. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+            </plugin>
+            <!--
+                `mvn versions:display-dependency-updates`: dump a list of dependencies that need upgrading.
+                `mvn versions:display-plugin-updates`: dump a list of plugin dependencies that need upgrading.
+            -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>versions-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+                <!--
+                    Filtering must be set to 'true' here to support the 'buildnumber-maven-plugin'
+                    injecting the build number into the resulting properties file resource.
+                -->
+                <filtering>true</filtering>
+            </resource>
+        </resources>
+
+    </build>
+
+    <!--
+        kolich-build-config is a dependency of the Checkstyle, PMD, duplicate-finder and versions
+        plugins, and a plugin's dependencies resolve from <pluginRepositories>, not <repositories>.
+        Both blocks are needed.
+    -->
+    <pluginRepositories>
+        <pluginRepository>
+            <id>markkolich.github.io</id>
+            <name>markkolich.github.io</name>
+            <url>https://markkolich.github.io/repo</url>
+            <releases />
+            <snapshots>
+                <enabled>false</enabled>
+            </snapshots>
+        </pluginRepository>
+    </pluginRepositories>
+
+    <repositories>
+        <repository>
+            <id>markkolich.github.io</id>
+            <name>markkolich.github.io</name>
+            <url>https://markkolich.github.io/repo</url>
+            <releases />
+            <snapshots>
+                <enabled>false</enabled>
+            </snapshots>
+        </repository>
+    </repositories>
+
+</project>

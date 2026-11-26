@@ -1,0 +1,29 @@
+# systemd unit for Espresso on the Raspberry Pi, following the /opt/<app> layout and root
+# convention of beacon, onyx and unifi-rebooter there.
+#
+#   scp dist/espresso-vpn-0.1-runnable.jar foobar:/opt/espresso/      # once: ln -s it as latest.jar
+#   /opt/espresso/espresso.conf                                       # from tools/espresso.conf.example, mode 0600
+#   /etc/systemd/system/espresso.service                              # this file
+#
+# Libreswan (and with it xl2tpd's L2TP/IPsec) must be stopped first; both need UDP 500 and 4500:
+#   sudo systemctl disable --now xl2tpd ipsec
+#   sudo systemctl daemon-reload && sudo systemctl enable --now espresso
+#
+# To deploy a new build, scp the JAR over the old one and: sudo systemctl restart espresso
+[Unit]
+Description=Espresso
+After=network.target dnsmasq.service
+
+[Service]
+# Java 21, installed under /opt/espresso/java the way Onyx bundles its own (the system
+# /usr/bin/java is 11). Port 8083 on the Pi: Onyx, unifi-rebooter and beacon have 8080-8082.
+# In development Espresso runs on the default, 8080. The admin API stays on localhost.
+ExecStart=/opt/espresso/java/latest/bin/java -Xms64m -Xmx256m -Dconfig.file=/opt/espresso/espresso.conf -jar /opt/espresso/latest.jar --port 8083
+KillMode=process
+Restart=on-failure
+RestartPreventExitStatus=255
+Type=simple
+
+[Install]
+WantedBy=multi-user.target
+Alias=espresso.service

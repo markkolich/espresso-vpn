@@ -1,0 +1,220 @@
+/*
+ * Copyright (c) 2026 Mark S. Kolich
+ * https://mark.koli.ch
+ *
+ * Permission is hereby granted, free of charge, to any person
+ * obtaining a copy of this software and associated documentation
+ * files (the "Software"), to deal in the Software without
+ * restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following
+ * conditions:
+ *
+ * The above copyright notice and this permission notice shall be
+ * included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+ * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+ * OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+package espresso.net;
+
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.nio.ByteBuffer;
+
+/**
+ * IPv4 packet helpers (RFC 791): header parsing, packet building and the Internet checksum
+ * (RFC 1071). Addresses are ints in network byte order.
+ */
+public final class Ipv4 {
+
+    public static final int PROTOCOL_ICMP = 1;
+    public static final int PROTOCOL_TCP = 6;
+    public static final int PROTOCOL_UDP = 17;
+
+    public static final int MIN_HEADER_LENGTH = 20;
+
+    private static final int VERSION = 4;
+    private static final int DEFAULT_TTL = 64;
+    private static final int FLAG_DONT_FRAGMENT = 0x4000;
+    private static final int FLAG_MORE_FRAGMENTS = 0x2000;
+    private static final int FRAGMENT_OFFSET_MASK = 0x1FFF;
+    private static final int OCTET_MASK = 0xFF;
+    private static final int WORD_MASK = 0xFFFF;
+
+    private Ipv4() {
+    }
+
+    /**
+     * The fields of an IPv4 header that Espresso uses.
+     *
+     * @param headerLength the header length in bytes
+     * @param totalLength the total packet length in bytes
+     * @param protocol the payload protocol
+     * @param source the source address
+     * @param destination the destination address
+     * @param fragment true if this is any fragment of a fragmented packet
+     */
+    public record Header(
+            int headerLength,
+            int totalLength,
+            int protocol,
+            int source,
+            int destination,
+            boolean fragment) {
+
+        public int payloadLength() {
+            return totalLength - headerLength;
+        }
+
+    }
+
+    /**
+     * Parses and sanity checks an IPv4 header.
+     *
+     * @return the header, or null if the packet is not a well-formed IPv4 packet
+     */
+    public static Header parseHeader(
+            final byte[] packet) {
+        if (packet.length < MIN_HEADER_LENGTH) {
+            return null;
+        }
+        final ByteBuffer buffer = ByteBuffer.wrap(packet);
+        final int versionIhl = Byte.toUnsignedInt(buffer.get(0));
+        final int headerLength = (versionIhl & 0x0F) * 4;
+        final int totalLength = Short.toUnsignedInt(buffer.getShort(2));
+        if (versionIhl >>> 4 != VERSION || headerLength < MIN_HEADER_LENGTH || totalLength < headerLength
+                || totalLength > packet.length) {
+            return null;
+        }
+        final int flagsOffset = Short.toUnsignedInt(buffer.getShort(6));
+        final boolean fragment = (flagsOffset & FLAG_MORE_FRAGMENTS) != 0 || (flagsOffset & FRAGMENT_OFFSET_MASK) != 0;
+        return new Header(headerLength, totalLength, Byte.toUnsignedInt(buffer.get(9)), buffer.getInt(12),
+                buffer.getInt(16), fragment);
+    }
+
+    /**
+     * Builds an IPv4 packet around a transport payload whose checksum is already filled in.
+     */
+    public static byte[] build(
+            final int protocol,
+            final int source,
+            final int destination,
+            final int identification,
+            final byte[] payload) {
+        final int totalLength = MIN_HEADER_LENGTH + payload.length;
+        final ByteBuffer out = ByteBuffer.allocate(totalLength);
+        out.put((byte) ((VERSION << 4) | (MIN_HEADER_LENGTH / 4)));
+        out.put((byte) 0);
+        out.putShort((short) totalLength);
+        out.putShort((short) identification);
+        out.putShort((short) FLAG_DONT_FRAGMENT);
+        out.put((byte) DEFAULT_TTL);
+        out.put((byte) protocol);
+        out.putShort((short) 0);
+        out.putInt(source);
+        out.putInt(destination);
+        final byte[] packet = out.array();
+        final int checksum = checksum(packet, 0, MIN_HEADER_LENGTH, 0);
+        packet[10] = (byte) (checksum >>> 8);
+        packet[11] = (byte) checksum;
+        System.arraycopy(payload, 0, packet, MIN_HEADER_LENGTH, payload.length);
+        return packet;
+    }
+
+    /**
+     * The one's complement checksum of {@code data[offset, offset + length)}, starting from the
+     * partial sum {@code initial} (e.g. a pseudo-header sum), already complemented.
+     */
+    public static int checksum(
+            final byte[] data,
+            final int offset,
+            final int length,
+            final long initial) {
+        long sum = initial;
+        int index = offset;
+        final int end = offset + length;
+        while (index + 1 < end) {
+            sum += ((data[index] & OCTET_MASK) << 8) | (data[index + 1] & OCTET_MASK);
+            index += 2;
+        }
+        if (index < end) {
+            sum += (data[index] & OCTET_MASK) << 8;
+        }
+        while ((sum >>> 16) != 0) {
+            sum = (sum & WORD_MASK) + (sum >>> 16);
+        }
+        return (int) (~sum & WORD_MASK);
+    }
+
+    /**
+     * The partial (uncomplemented) sum of the TCP/UDP pseudo-header.
+     */
+    public static long pseudoHeaderSum(
+            final int source,
+            final int destination,
+            final int protocol,
+            final int length) {
+        return ((source >>> 16) & WORD_MASK) + (source & WORD_MASK)
+                + ((destination >>> 16) & WORD_MASK) + (destination & WORD_MASK)
+                + protocol + length;
+    }
+
+    public static int parse(
+            final String dotted) {
+        final String[] octets = dotted.trim().split("\\.");
+        if (octets.length != 4) {
+            throw new IllegalArgumentException("Not an IPv4 address: " + dotted);
+        }
+        int address = 0;
+        for (final String octet : octets) {
+            final int value = Integer.parseInt(octet);
+            if (value < 0 || value > OCTET_MASK) {
+                throw new IllegalArgumentException("Not an IPv4 address: " + dotted);
+            }
+            address = (address << 8) | value;
+        }
+        return address;
+    }
+
+    public static String format(
+            final int address) {
+        return ((address >>> 24) & OCTET_MASK) + "." + ((address >>> 16) & OCTET_MASK) + "."
+                + ((address >>> 8) & OCTET_MASK) + "." + (address & OCTET_MASK);
+    }
+
+    public static byte[] toBytes(
+            final int address) {
+        return ByteBuffer.allocate(4).putInt(address).array();
+    }
+
+    public static InetAddress toInetAddress(
+            final int address) {
+        try {
+            return InetAddress.getByAddress(toBytes(address));
+        } catch (final UnknownHostException e) {
+            throw new IllegalStateException("Four bytes is always a valid IPv4 address", e);
+        }
+    }
+
+    /**
+     * The address of an {@link Inet4Address}, or empty for IPv6.
+     */
+    public static java.util.OptionalInt fromInetAddress(
+            final InetAddress address) {
+        if (address instanceof Inet4Address) {
+            return java.util.OptionalInt.of(ByteBuffer.wrap(address.getAddress()).getInt());
+        }
+        return java.util.OptionalInt.empty();
+    }
+
+}
