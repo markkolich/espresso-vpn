@@ -45,14 +45,26 @@ final class EchoServers implements AutoCloseable {
 
     private final ServerSocket tcp_;
     private final DatagramSocket udp_;
+    private final int burstBytes_;
 
-    private EchoServers() throws IOException {
+    private EchoServers(
+            final int burstBytes) throws IOException {
+        burstBytes_ = burstBytes;
         tcp_ = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
         udp_ = new DatagramSocket(new InetSocketAddress("127.0.0.1", tcp_.getLocalPort()));
     }
 
     /* package */ static EchoServers start() throws IOException {
-        final EchoServers echo = new EchoServers();
+        return start(0);
+    }
+
+    /**
+     * Like {@link #start()}, but each TCP connection first receives {@code burstBytes} the client
+     * never asked for, as from a fast download.
+     */
+    /* package */ static EchoServers start(
+            final int burstBytes) throws IOException {
+        final EchoServers echo = new EchoServers(burstBytes);
         Thread.ofPlatform().daemon().start(echo::runTcp);
         Thread.ofPlatform().daemon().start(echo::runUdp);
         return echo;
@@ -66,7 +78,7 @@ final class EchoServers implements AutoCloseable {
         while (!tcp_.isClosed()) {
             try {
                 final Socket socket = tcp_.accept();
-                Thread.ofPlatform().daemon().start(() -> echo(socket));
+                Thread.ofPlatform().daemon().start(() -> echo(socket, burstBytes_));
             } catch (final IOException e) {
                 // Closed.
             }
@@ -74,10 +86,15 @@ final class EchoServers implements AutoCloseable {
     }
 
     private static void echo(
-            final Socket socket) {
+            final Socket socket,
+            final int burstBytes) {
         try (socket) {
             final InputStream in = socket.getInputStream();
             final OutputStream out = socket.getOutputStream();
+            if (burstBytes > 0) {
+                out.write(new byte[burstBytes]);
+                out.flush();
+            }
             in.transferTo(out);
         } catch (final IOException e) {
             // The client went away.

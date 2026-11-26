@@ -43,7 +43,17 @@ public enum EncryptionAlgorithm {
      * AES-GCM with a 16 byte ICV (RFC 4106 for ESP, RFC 5282 for IKE); an AEAD, so no integrity
      * transform. Its key material is the AES key followed by a 4 byte salt.
      */
-    AES_GCM_16(20, true, 8, 4, 4);
+    AES_GCM_16(20, true, 8, 4, 4),
+
+    /**
+     * ChaCha20-Poly1305 (RFC 7634, for IKE and ESP); an AEAD with a 16 byte tag, the same layout
+     * as AES-GCM: a 256-bit key followed by a 4 byte salt, and an 8 byte IV. It has no Key Length
+     * attribute. It uses only 32-bit integer arithmetic, so on CPUs without AES instructions
+     * (a Raspberry Pi) it is much faster than AES-GCM.
+     */
+    CHACHA20_POLY1305(28, true, 8, 4, 4);
+
+    private static final int CHACHA20_KEY_BITS = 256;
 
     private final int id_;
     private final boolean aead_;
@@ -96,9 +106,28 @@ public enum EncryptionAlgorithm {
         return keyBits / Byte.SIZE + saltLength_;
     }
 
-    public static boolean isSupportedKeyLength(
-            final int keyBits) {
-        return keyBits == 128 || keyBits == 256;
+    /**
+     * Whether a transform's Key Length attribute ({@code -1} when absent) is acceptable: AES needs
+     * one of 128 or 256, ChaCha20-Poly1305 must have none (RFC 7634 2).
+     */
+    public boolean acceptsKeyLengthAttribute(
+            final int keyLength) {
+        return this == CHACHA20_POLY1305 ? keyLength < 0 : keyLength == 128 || keyLength == 256;
+    }
+
+    /**
+     * The key length in bits for a transform's Key Length attribute.
+     */
+    public int keyBits(
+            final int keyLengthAttribute) {
+        return this == CHACHA20_POLY1305 ? CHACHA20_KEY_BITS : keyLengthAttribute;
+    }
+
+    /**
+     * Whether transforms for this algorithm carry a Key Length attribute.
+     */
+    public boolean hasKeyLengthAttribute() {
+        return this != CHACHA20_POLY1305;
     }
 
     public static Optional<EncryptionAlgorithm> of(

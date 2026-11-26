@@ -62,6 +62,14 @@ final class TcpFlow {
 
     private static final int DEFAULT_CLIENT_MSS = 536;
     private static final int MAX_WINDOW = 0xFFFF;
+
+    /**
+     * The Window Scale shift Espresso offers (RFC 7323) when the client offers one: windows up to
+     * 64 KiB x 2^7 = 8 MiB, enough for a fast download over a long round trip. Without scaling a
+     * flow is capped at 64 KiB per round trip: about 12 Mbit/s at 43 ms.
+     */
+    private static final int OUR_WINDOW_SCALE = 7;
+    private static final int MAX_WINDOW_SCALE = 14;
     private static final int INITIAL_CWND_SEGMENTS = 10;
     private static final int DUP_ACK_THRESHOLD = 3;
     private static final int MAX_RETRANSMITS = 12;
@@ -69,11 +77,12 @@ final class TcpFlow {
     private static final long MIN_RTO_MILLIS = 200L;
     private static final long MAX_RTO_MILLIS = 60_000L;
     private static final long CLOSED_LINGER_MILLIS = 10_000L;
+    private static final long NOT_ARMED = Long.MIN_VALUE;
 
     /**
      * The most server data held for the client, sent or not, before upstream reads pause.
      */
-    private static final int MAX_SEND_BUFFER = 256 * 1024;
+    private static final int MAX_SEND_BUFFER = 1024 * 1024;
 
     private enum State {
         CONNECTING,
@@ -101,6 +110,10 @@ final class TcpFlow {
     private int sndUna_;
     private int sndNxt_;
     private int clientWindow_;
+
+    // Window Scale shifts (RFC 7323); both 0 unless the client offered the option.
+    private final int clientWindowScale_;
+    private final int ourWindowScale_;
     private int mss_;
     private boolean finSent_;
     private int finSeq_;
@@ -117,7 +130,12 @@ final class TcpFlow {
     private int timedSeq_;
     private long timedAt_;
     private int retransmits_;
+    // The retransmission timer is lazy: arming it on every ACK only moves the deadline, and the
+    // one scheduled task re-arms itself if the deadline moved. Scheduling and cancelling a task
+    // per ACK was a measurable cost on the event loop.
     private Cancellable retransmitTimer_;
+    private long retransmitTimerAt_;
+    private long retransmitDeadline_ = NOT_ARMED;
 
     private long lastActivity_;
 
@@ -130,7 +148,10 @@ final class TcpFlow {
         key_ = key;
         upstream_ = upstream;
         rcvNxt_ = syn.sequence() + 1;
+        // A SYN's window is never scaled.
         clientWindow_ = syn.window();
+        clientWindowScale_ = syn.windowScale() >= 0 ? Math.min(syn.windowScale(), MAX_WINDOW_SCALE) : 0;
+        ourWindowScale_ = syn.windowScale() >= 0 ? OUR_WINDOW_SCALE : 0;
         mss_ = Math.min(syn.mss() > 0 ? syn.mss() : DEFAULT_CLIENT_MSS, stack.getMss());
         cwnd_ = INITIAL_CWND_SEGMENTS * mss_;
         iss_ = Bytes.randomInt();
@@ -217,7 +238,7 @@ final class TcpFlow {
             sndUna_ = ack;
             retransmits_ = 0;
             cancelRetransmitTimer();
-            clientWindow_ = segment.window();
+            clientWindow_ = clientWindow(segment);
             requestRead();
             return;
         }
@@ -251,7 +272,7 @@ final class TcpFlow {
                 armRetransmitTimer();
             }
         } else if (ack == sndUna_ && segment.payload().length == 0 && !segment.has(TcpSegment.FIN)
-                && sndNxt_ != sndUna_ && segment.window() == clientWindow_) {
+                && sndNxt_ != sndUna_ && clientWindow(segment) == clientWindow_) {
             dupAcks_++;
             if (dupAcks_ == DUP_ACK_THRESHOLD) {
                 // Fast retransmit (RFC 5681 3.2).
@@ -260,7 +281,7 @@ final class TcpFlow {
                 retransmitFirst();
             }
         }
-        clientWindow_ = segment.window();
+        clientWindow_ = clientWindow(segment);
         trySend();
         requestRead();
     }
@@ -336,23 +357,33 @@ final class TcpFlow {
             sndNxt_++;
             finSent_ = true;
         }
-        if (sndNxt_ != sndUna_ && retransmitTimer_ == null) {
+        if (sndNxt_ != sndUna_ && retransmitDeadline_ == NOT_ARMED) {
             armRetransmitTimer();
         }
+    }
+
+    /**
+     * The client's receive window in bytes: the segment's window field, scaled.
+     */
+    private int clientWindow(
+            final TcpSegment segment) {
+        return segment.window() << clientWindowScale_;
     }
 
     private void sendData(
             final int length,
             final int offsetFromUna) {
-        final byte[] payload = new byte[length];
-        sendBuffer_.getBytes(sendBuffer_.readerIndex() + offsetFromUna, payload);
         final int seq = sndUna_ + offsetFromUna;
         if (!timing_) {
             timing_ = true;
             timedSeq_ = seq;
             timedAt_ = stack_.now();
         }
-        sendSegment(seq, rcvNxt_, TcpSegment.ACK | TcpSegment.PSH, payload);
+        // Straight from the send buffer into the packet: no intermediate copy.
+        final int index = sendBuffer_.readerIndex() + offsetFromUna;
+        stack_.toClient(key_.clientIp(), TcpSegment.build(key_.remoteIp(), key_.remotePort(), key_.clientIp(),
+                key_.clientPort(), seq, rcvNxt_, TcpSegment.ACK | TcpSegment.PSH, windowField(), -1, -1, length,
+                (packet, offset) -> sendBuffer_.getBytes(index, packet, offset, length), stack_.nextIpId()));
         if (seqGt(seq + length, sndNxt_)) {
             sndNxt_ = seq + length;
         }
@@ -370,8 +401,21 @@ final class TcpFlow {
         }
     }
 
-    private void onRetransmitTimeout() {
+    private void onRetransmitTimer() {
         retransmitTimer_ = null;
+        if (retransmitDeadline_ == NOT_ARMED) {
+            return;
+        }
+        final long remaining = retransmitDeadline_ - stack_.now();
+        if (remaining > 0L) {
+            scheduleRetransmitCheck(remaining);
+            return;
+        }
+        retransmitDeadline_ = NOT_ARMED;
+        onRetransmitTimeout();
+    }
+
+    private void onRetransmitTimeout() {
         if (state_ == State.CLOSED || sndNxt_ == sndUna_) {
             return;
         }
@@ -413,11 +457,31 @@ final class TcpFlow {
     }
 
     private void armRetransmitTimer() {
-        cancelRetransmitTimer();
-        retransmitTimer_ = stack_.schedule(rto_, this::onRetransmitTimeout);
+        retransmitDeadline_ = stack_.now() + rto_;
+        if (retransmitTimer_ == null) {
+            scheduleRetransmitCheck(rto_);
+        } else if (retransmitDeadline_ < retransmitTimerAt_) {
+            // The RTO shrank: the pending check would fire too late.
+            retransmitTimer_.cancel();
+            scheduleRetransmitCheck(rto_);
+        }
     }
 
+    private void scheduleRetransmitCheck(
+            final long delayMillis) {
+        retransmitTimerAt_ = stack_.now() + delayMillis;
+        retransmitTimer_ = stack_.schedule(delayMillis, this::onRetransmitTimer);
+    }
+
+    /**
+     * Disarms the timer; the pending check, if any, then finds nothing to do.
+     */
     private void cancelRetransmitTimer() {
+        retransmitDeadline_ = NOT_ARMED;
+    }
+
+    private void stopRetransmitTimer() {
+        cancelRetransmitTimer();
         if (retransmitTimer_ != null) {
             retransmitTimer_.cancel();
             retransmitTimer_ = null;
@@ -425,7 +489,11 @@ final class TcpFlow {
     }
 
     private void sendSynAck() {
-        sendSegment(iss_, rcvNxt_, TcpSegment.SYN | TcpSegment.ACK, new byte[0], stack_.getMss());
+        // The SYN-ACK's own window is unscaled; it offers our shift if the client offered one.
+        final int window = (int) Math.min(MAX_WINDOW, receiveRoom());
+        stack_.toClient(key_.clientIp(), TcpSegment.build(key_.remoteIp(), key_.remotePort(), key_.clientIp(),
+                key_.clientPort(), iss_, rcvNxt_, TcpSegment.SYN | TcpSegment.ACK, window, stack_.getMss(),
+                ourWindowScale_ > 0 ? ourWindowScale_ : -1, 0, null, stack_.nextIpId()));
     }
 
     private void sendAck() {
@@ -447,19 +515,32 @@ final class TcpFlow {
             final byte[] payload,
             final int mss) {
         stack_.toClient(key_.clientIp(), TcpSegment.build(key_.remoteIp(), key_.remotePort(), key_.clientIp(),
-                key_.clientPort(), seq, ack, flags, window(), mss, payload, stack_.nextIpId()));
+                key_.clientPort(), seq, ack, flags, windowField(), mss, payload, stack_.nextIpId()));
     }
 
     /**
-     * Our receive window: what the upstream socket can still queue before it is unwritable.
+     * Our receive window in bytes: the smaller of what the upstream socket can still queue
+     * before it is unwritable, and what is left of the stack-wide buffer budget.
+     */
+    private long receiveRoom() {
+        if (channel_ == null || !channel_.isActive() || clientFin_) {
+            return clientFin_ ? 0L : MAX_WINDOW;
+        }
+        return Math.max(0L, Math.min(channel_.bytesBeforeUnwritable(), stack_.remainingBufferBudget()));
+    }
+
+    /**
+     * The window field for a (non-SYN) segment: {@link #receiveRoom()} in units of our scale.
+     */
+    private int windowField() {
+        return (int) Math.min(MAX_WINDOW, receiveRoom() >> ourWindowScale_);
+    }
+
+    /**
+     * Our receive window in bytes, as {@link #onData} enforces it.
      */
     private int window() {
-        if (channel_ == null || !channel_.isActive() || clientFin_) {
-            return clientFin_ ? 0 : MAX_WINDOW;
-        }
-        // The smaller of the socket's room and what is left of the stack-wide buffer budget.
-        final long room = Math.min(channel_.bytesBeforeUnwritable(), stack_.remainingBufferBudget());
-        return (int) Math.max(0L, Math.min(MAX_WINDOW, room));
+        return (int) Math.min(Integer.MAX_VALUE, Math.min((long) MAX_WINDOW << ourWindowScale_, receiveRoom()));
     }
 
     private void requestRead() {
@@ -493,7 +574,7 @@ final class TcpFlow {
         if (clientFin_ && finAcked_) {
             // Both directions are closed. Linger briefly to re-ACK a retransmitted FIN.
             state_ = State.CLOSED;
-            cancelRetransmitTimer();
+            stopRetransmitTimer();
             stack_.schedule(CLOSED_LINGER_MILLIS, () -> close(false));
         }
     }
@@ -506,7 +587,7 @@ final class TcpFlow {
     /* package */ void close(
             final boolean resetUpstream) {
         state_ = State.CLOSED;
-        cancelRetransmitTimer();
+        stopRetransmitTimer();
         if (channel_ != null && channel_.isOpen()) {
             if (resetUpstream) {
                 // SO_LINGER 0 makes close() send RST instead of FIN. Best effort: some systems

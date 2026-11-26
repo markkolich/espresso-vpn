@@ -116,7 +116,8 @@ public final class Clients extends AbstractApiController {
                 profileConfig_.getRemoteAddress(),
                 ikeConfig_.getServerId(),
                 client.get().id(),
-                client.get().psk());
+                client.get().psk(),
+                profileConfig_.getEncryption());
         return new MobileConfigEntity(profile.toXml());
     }
 

@@ -60,7 +60,9 @@ public record IkeSuite(
      */
     public List<Transform> transforms() {
         final ImmutableList.Builder<Transform> transforms = ImmutableList.builder();
-        transforms.add(Transform.withKeyLength(SaPayload.TRANSFORM_ENCR, encryption.getId(), keyBits));
+        transforms.add(encryption.hasKeyLengthAttribute()
+                ? Transform.withKeyLength(SaPayload.TRANSFORM_ENCR, encryption.getId(), keyBits)
+                : Transform.of(SaPayload.TRANSFORM_ENCR, encryption.getId()));
         transforms.add(Transform.of(SaPayload.TRANSFORM_PRF, prf.getId()));
         if (integrity != IntegrityAlgorithm.NONE) {
             transforms.add(Transform.of(SaPayload.TRANSFORM_INTEG, integrity.getId()));

@@ -534,9 +534,12 @@ public final class IkeResponder {
         }
 
         final IkeMessage request = received.decrypt(sa.getKeys().inbound());
+        // Where the client was before this request, so a MOBIKE update can tell a real move from
+        // the same address re-announced (which iOS does routinely).
+        final InetSocketAddress previousPeer = sa.getPeer();
         sa.updatePeer(peer, natTraversal, scheduler_.now());
 
-        final Response response = dispatch(sa, header, request);
+        final Response response = dispatch(sa, header, request, previousPeer);
         if (response == null) {
             drop("unexpected exchange " + header.exchangeType() + " in state " + sa.getState(), peer);
             return;
@@ -554,7 +557,8 @@ public final class IkeResponder {
     private Response dispatch(
             final IkeSa sa,
             final IkeHeader header,
-            final IkeMessage request) {
+            final IkeMessage request,
+            final InetSocketAddress previousPeer) {
         final OptionalInt critical = unsupportedCritical(request);
         if (critical.isPresent()) {
             return Response.of(ImmutableList.of(notifyPayload(NotifyPayload.of(NotifyType.UNSUPPORTED_CRITICAL_PAYLOAD,
@@ -568,7 +572,7 @@ public final class IkeResponder {
             case IKE_AUTH -> sa.getState() == IkeSa.State.INIT_DONE ? onIkeAuth(sa, request) : null;
             case CREATE_CHILD_SA -> sa.getState() == IkeSa.State.ESTABLISHED ? onCreateChildSa(sa, request) : null;
             case INFORMATIONAL -> sa.getState() == IkeSa.State.ESTABLISHED || sa.getState() == IkeSa.State.REKEYED
-                    ? onInformational(sa, request) : null;
+                    ? onInformational(sa, request, previousPeer) : null;
             default -> null;
         };
     }
@@ -961,7 +965,8 @@ public final class IkeResponder {
 
     private Response onInformational(
             final IkeSa sa,
-            final IkeMessage request) {
+            final IkeMessage request,
+            final InetSocketAddress previousPeer) {
         final List<Payload> payloads = Lists.newArrayList();
         Runnable afterSend = null;
 
@@ -989,8 +994,14 @@ public final class IkeResponder {
         }
 
         if (sa.isMobike() && request.findNotify(NotifyType.UPDATE_SA_ADDRESSES).isPresent()) {
-            // The peer address was already updated from this authenticated request.
-            LOG.info("{} moved to {} (MOBIKE)", sa.getIdentity(), sa.getPeer());
+            // The peer address was already updated from this authenticated request. iOS re-announces
+            // an unchanged address routinely (on wake, Wi-Fi roaming, path checks): only a real move
+            // is worth an INFO line.
+            if (sa.getPeer().equals(previousPeer)) {
+                LOG.debug("{} confirmed its address {} (MOBIKE)", Logs.safe(sa.getIdentity()), sa.getPeer());
+            } else {
+                LOG.info("{} moved from {} to {} (MOBIKE)", Logs.safe(sa.getIdentity()), previousPeer, sa.getPeer());
+            }
             payloads.addAll(natDetection(sa.getInitiatorSpi(), sa.getResponderSpi(), sa.getPeer()));
         }
         request.findNotify(NotifyType.COOKIE2).ifPresent(cookie -> payloads.add(notifyPayload(cookie)));

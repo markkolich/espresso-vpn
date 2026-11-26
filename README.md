@@ -67,6 +67,17 @@ espresso {
 }
 ```
 
+### Choosing the encryption
+
+Profiles ask for AES-256-GCM by default. On a server without AES instructions, such as a Raspberry Pi,
+ChaCha20-Poly1305 is usually much faster. Measure on the server itself:
+
+    java tools/CryptoBench.java
+
+If ChaCha20-Poly1305 wins, set `espresso.profile.encryption = "ChaCha20Poly1305"` and reinstall each
+device's profile. Espresso accepts both either way. For the full 4 MiB UDP socket buffers on Linux,
+raise `net.core.rmem_max` and `net.core.wmem_max` to at least 4194304.
+
 ### Adding a device
 
 1. Generate a key: `curl http://localhost:8080/espresso/api/v1/psk`.

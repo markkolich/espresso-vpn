@@ -135,7 +135,8 @@ public final class ProposalSelector {
                 continue;
             }
             if (groups.contains(keGroup)) {
-                return new Selection<>(proposal, new IkeSuite(encryption, encr.get().keyLength(), integ.get(),
+                return new Selection<>(proposal, new IkeSuite(encryption, encryption.keyBits(encr.get().keyLength()),
+                        integ.get(),
                         prf.get(), keGroup), 0);
             }
             if (fallbackGroup == 0) {
@@ -172,7 +173,8 @@ public final class ProposalSelector {
             }
             final OptionalInt group = selectChildGroup(proposal, dhMode, keGroup);
             if (group.isPresent()) {
-                return new Selection<>(proposal, new ChildSuite(encryption, encr.get().keyLength(), integ.get(),
+                return new Selection<>(proposal, new ChildSuite(encryption, encryption.keyBits(encr.get().keyLength()),
+                        integ.get(),
                         group.getAsInt()), 0);
             }
             if (dhMode == DhMode.REQUIRED && fallbackGroup == 0) {
@@ -200,8 +202,9 @@ public final class ProposalSelector {
             final Proposal proposal) {
         return proposal.ofType(SaPayload.TRANSFORM_ENCR).stream()
                 .filter(t -> !t.unknownAttributes())
-                .filter(t -> EncryptionAlgorithm.of(t.id()).isPresent())
-                .filter(t -> EncryptionAlgorithm.isSupportedKeyLength(t.keyLength()))
+                .filter(t -> EncryptionAlgorithm.of(t.id())
+                        .map(alg -> alg.acceptsKeyLengthAttribute(t.keyLength()))
+                        .orElse(false))
                 .findFirst();
     }
 

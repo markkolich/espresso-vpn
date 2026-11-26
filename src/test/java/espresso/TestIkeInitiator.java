@@ -95,6 +95,15 @@ final class TestIkeInitiator implements AutoCloseable {
     /* package */ static final ChildSuite IOS_MANUAL_CHILD_SUITE = new ChildSuite(EncryptionAlgorithm.AES_CBC, 256,
             IntegrityAlgorithm.HMAC_SHA2_256_128, 0);
 
+    /**
+     * ChaCha20-Poly1305 (RFC 7634) for both SAs, as a profile with
+     * {@code espresso.profile.encryption = "ChaCha20Poly1305"} asks for.
+     */
+    /* package */ static final IkeSuite CHACHA_SUITE = new IkeSuite(EncryptionAlgorithm.CHACHA20_POLY1305, 256,
+            IntegrityAlgorithm.NONE, PrfAlgorithm.HMAC_SHA2_256, KeyExchange.ECP_256);
+    /* package */ static final ChildSuite CHACHA_CHILD_SUITE = new ChildSuite(EncryptionAlgorithm.CHACHA20_POLY1305,
+            256, IntegrityAlgorithm.NONE, 0);
+
     private final IkeSuite suite_;
     private final ChildSuite childSuite_;
 

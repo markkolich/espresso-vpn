@@ -35,6 +35,8 @@ import espresso.ike.payload.SaPayload.Proposal;
 import espresso.ike.payload.SaPayload.Transform;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -121,6 +123,65 @@ public final class ProposalSelectorTest {
         assertEquals(19, ProposalSelector.selectEsp(sa, ProposalSelector.DhMode.REQUIRED, 19).suite().dhGroup());
         assertFalse(ProposalSelector.selectEsp(sa, ProposalSelector.DhMode.NONE, 0).isSelected());
         assertEquals(19, ProposalSelector.selectEsp(sa, ProposalSelector.DhMode.REQUIRED, 20).invalidKeGroup());
+    }
+
+    /**
+     * ESP SPIs 0-255 are reserved; 0 would also read as the non-ESP marker on the NAT-T port.
+     */
+    @Test
+    public void reservedEspSpisAreRefused() {
+        for (final int spi : new int[] {0, 1, 255}) {
+            final SaPayload sa = new SaPayload(ImmutableList.of(gcmEsp(spi)));
+            assertFalse(ProposalSelector.selectEsp(sa, ProposalSelector.DhMode.IGNORE, 0).isSelected(), "SPI " + spi);
+        }
+        final SaPayload ok = new SaPayload(ImmutableList.of(gcmEsp(256)));
+        assertTrue(ProposalSelector.selectEsp(ok, ProposalSelector.DhMode.IGNORE, 0).isSelected());
+    }
+
+    private static Proposal gcmEsp(
+            final int spi) {
+        final List<Transform> transforms = ImmutableList.of(
+                Transform.withKeyLength(SaPayload.TRANSFORM_ENCR, 20, 256),
+                Transform.of(SaPayload.TRANSFORM_ESN, 0));
+        return new Proposal(1, SaPayload.PROTOCOL_ESP, espresso.crypto.Bytes.intToBytes(spi), transforms);
+    }
+
+    /**
+     * An IKE SA rekey must name a new, non-zero initiator SPI.
+     */
+    @Test
+    public void ikeRekeyWithZeroSpiIsRefused() {
+        final List<Transform> transforms = ImmutableList.of(
+                Transform.withKeyLength(SaPayload.TRANSFORM_ENCR, 20, 256),
+                Transform.of(SaPayload.TRANSFORM_PRF, 5),
+                Transform.of(SaPayload.TRANSFORM_DH, 19));
+        final SaPayload sa = new SaPayload(ImmutableList.of(
+                new Proposal(1, SaPayload.PROTOCOL_IKE, new byte[8], transforms)));
+
+        assertFalse(ProposalSelector.selectIke(sa, 19, true).isSelected());
+    }
+
+    /**
+     * ChaCha20-Poly1305 (RFC 7634) has no Key Length attribute: offered without one it is selected
+     * with a 256-bit key; with one, the transform is malformed and skipped.
+     */
+    @Test
+    public void chachaIsSelectedOnlyWithoutKeyLength() {
+        final List<Transform> chacha = ImmutableList.of(
+                Transform.of(SaPayload.TRANSFORM_ENCR, 28),
+                Transform.of(SaPayload.TRANSFORM_PRF, 5),
+                Transform.of(SaPayload.TRANSFORM_DH, 19));
+        final SaPayload offered = new SaPayload(ImmutableList.of(ike(1, chacha.toArray(new Transform[0]))));
+        final ProposalSelector.Selection<IkeSuite> selected = ProposalSelector.selectIke(offered, 19, false);
+        assertEquals(new IkeSuite(EncryptionAlgorithm.CHACHA20_POLY1305, 256, IntegrityAlgorithm.NONE,
+                PrfAlgorithm.HMAC_SHA2_256, 19), selected.suite());
+        assertEquals(-1, selected.suite().transforms().get(0).keyLength(), "echoed without a Key Length");
+
+        final SaPayload withKeyLength = new SaPayload(ImmutableList.of(ike(1,
+                Transform.withKeyLength(SaPayload.TRANSFORM_ENCR, 28, 256),
+                Transform.of(SaPayload.TRANSFORM_PRF, 5),
+                Transform.of(SaPayload.TRANSFORM_DH, 19))));
+        assertFalse(ProposalSelector.selectIke(withKeyLength, 19, false).isSelected());
     }
 
     @Test

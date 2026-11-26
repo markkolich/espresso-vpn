@@ -156,13 +156,14 @@ public final class CryptoTest {
      * A regression test: strongSwan sends IKE SK payloads under AES-GCM with no padding, so the
      * ciphertext length is not a multiple of 4. Those must decrypt.
      */
-    @Test
-    public void gcmOpensUnpaddedCiphertext() {
-        final byte[] key = Bytes.random(EncryptionAlgorithm.AES_GCM_16.keyMaterialLength(256));
-        final PacketCipher sender = PacketCipher.create(EncryptionAlgorithm.AES_GCM_16, 256, key,
-                IntegrityAlgorithm.NONE, new byte[0]);
-        final PacketCipher receiver = PacketCipher.create(EncryptionAlgorithm.AES_GCM_16, 256, key,
-                IntegrityAlgorithm.NONE, new byte[0]);
+    @ParameterizedTest
+    @ValueSource(strings = {"AES_GCM_16", "CHACHA20_POLY1305"})
+    public void aeadOpensUnpaddedCiphertext(
+            final String algorithm) {
+        final EncryptionAlgorithm encryption = EncryptionAlgorithm.valueOf(algorithm);
+        final byte[] key = Bytes.random(encryption.keyMaterialLength(256));
+        final PacketCipher sender = PacketCipher.create(encryption, 256, key, IntegrityAlgorithm.NONE, new byte[0]);
+        final PacketCipher receiver = PacketCipher.create(encryption, 256, key, IntegrityAlgorithm.NONE, new byte[0]);
         final byte[] plaintext = Bytes.random(237);
 
         final byte[] sealed = sender.seal(new byte[0], Bytes.random(8), plaintext);
@@ -171,7 +172,7 @@ public final class CryptoTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"AES_GCM_16", "AES_CBC"})
+    @ValueSource(strings = {"AES_GCM_16", "CHACHA20_POLY1305", "AES_CBC"})
     public void packetCipherRoundTripsAndDetectsTampering(
             final String algorithm) {
         final EncryptionAlgorithm encryption = EncryptionAlgorithm.valueOf(algorithm);

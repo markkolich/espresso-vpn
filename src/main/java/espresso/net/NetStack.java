@@ -75,8 +75,12 @@ public final class NetStack {
     private static final int UDP_HEADER_LENGTH = 8;
     private static final int MAX_DATAGRAM = 65_535;
 
-    private static final int UPSTREAM_LOW_WATER_MARK = 32 * 1024;
-    private static final int UPSTREAM_HIGH_WATER_MARK = 64 * 1024;
+    /**
+     * How much client data an upstream socket may queue: with window scaling, this is what the
+     * client may have in flight on an upload.
+     */
+    private static final int UPSTREAM_LOW_WATER_MARK = 256 * 1024;
+    private static final int UPSTREAM_HIGH_WATER_MARK = 1024 * 1024;
 
     private static final long REAP_INTERVAL_MILLIS = 15_000L;
 

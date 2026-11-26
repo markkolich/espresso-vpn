@@ -30,12 +30,14 @@ import com.typesafe.config.Config;
 import curacao.annotations.Component;
 import curacao.annotations.Injectable;
 import espresso.components.config.EspressoConfig;
+import espresso.exceptions.EspressoException;
 
 @Component
 public final class EspressoProfileConfig implements ProfileConfig {
 
     private final String remoteAddress_;
     private final String displayName_;
+    private final String encryption_;
 
     @Injectable
     public EspressoProfileConfig(
@@ -43,6 +45,11 @@ public final class EspressoProfileConfig implements ProfileConfig {
         final Config config = espressoConfig.getEspressoConfig().getConfig(PROFILE_CONFIG_PATH);
         remoteAddress_ = config.getString(REMOTE_ADDRESS_PROP);
         displayName_ = config.getString(DISPLAY_NAME_PROP);
+        encryption_ = config.getString(ENCRYPTION_PROP);
+        if (!AES_256_GCM.equals(encryption_) && !CHACHA20_POLY1305.equals(encryption_)) {
+            throw new EspressoException("'espresso.profile.encryption' must be \"" + AES_256_GCM + "\" or \""
+                    + CHACHA20_POLY1305 + "\": " + encryption_);
+        }
     }
 
     @Override
@@ -53,6 +60,11 @@ public final class EspressoProfileConfig implements ProfileConfig {
     @Override
     public String getDisplayName() {
         return displayName_;
+    }
+
+    @Override
+    public String getEncryption() {
+        return encryption_;
     }
 
 }

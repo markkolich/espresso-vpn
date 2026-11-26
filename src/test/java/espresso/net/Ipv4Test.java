@@ -85,6 +85,27 @@ public final class Ipv4Test {
     }
 
     @Test
+    public void windowScaleOptionRoundTrips() {
+        final int client = Ipv4.parse("10.77.0.2");
+        final int server = Ipv4.parse("93.184.215.14");
+        final byte[] payload = {1, 2, 3, 4, 5};
+        final byte[] packet = TcpSegment.build(server, 443, client, 51000, 7, 9, TcpSegment.SYN | TcpSegment.ACK,
+                1000, 1360, 7, payload.length, (out, offset) -> System.arraycopy(payload, 0, out, offset, 5), 1);
+        final Ipv4.Header ip = Ipv4.parseHeader(packet);
+        final TcpSegment segment = TcpSegment.parse(packet, ip);
+
+        assertEquals(1360, segment.mss());
+        assertEquals(7, segment.windowScale());
+        assertEquals(1000, segment.window());
+        assertEquals(5, segment.payload().length);
+        assertEquals(0, Ipv4.checksum(packet, ip.headerLength(), ip.payloadLength(),
+                Ipv4.pseudoHeaderSum(server, client, Ipv4.PROTOCOL_TCP, ip.payloadLength())));
+        assertEquals(-1, TcpSegment.parse(TcpSegment.build(server, 443, client, 51000, 7, 9, TcpSegment.ACK, 1000, -1,
+                new byte[0], 1), Ipv4.parseHeader(TcpSegment.build(server, 443, client, 51000, 7, 9, TcpSegment.ACK,
+                1000, -1, new byte[0], 1))).windowScale());
+    }
+
+    @Test
     public void cidrAndPool() {
         final Cidr cidr = Cidr.parse("10.77.0.0/24");
         assertTrue(cidr.contains(Ipv4.parse("10.77.0.200")));

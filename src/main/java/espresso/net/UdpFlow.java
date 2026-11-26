@@ -136,23 +136,26 @@ final class UdpFlow {
             final int destinationPort,
             final byte[] payload,
             final int identification) {
+        // One array for the whole packet: IPv4 header, UDP header, payload.
         final int length = HEADER_LENGTH + payload.length;
-        final byte[] datagram = ByteBuffer.allocate(length)
+        final int udpOffset = Ipv4.MIN_HEADER_LENGTH;
+        final byte[] packet = new byte[udpOffset + length];
+        ByteBuffer.wrap(packet, udpOffset, HEADER_LENGTH)
                 .putShort((short) sourcePort)
                 .putShort((short) destinationPort)
                 .putShort((short) length)
-                .putShort((short) 0)
-                .put(payload)
-                .array();
-        int checksum = Ipv4.checksum(datagram, 0, length,
+                .putShort((short) 0);
+        System.arraycopy(payload, 0, packet, udpOffset + HEADER_LENGTH, payload.length);
+        int checksum = Ipv4.checksum(packet, udpOffset, length,
                 Ipv4.pseudoHeaderSum(source, destination, Ipv4.PROTOCOL_UDP, length));
         if (checksum == 0) {
             // RFC 768: a computed zero is sent as all ones; zero means "no checksum".
             checksum = 0xFFFF;
         }
-        datagram[6] = (byte) (checksum >>> 8);
-        datagram[7] = (byte) checksum;
-        return Ipv4.build(Ipv4.PROTOCOL_UDP, source, destination, identification, datagram);
+        packet[udpOffset + 6] = (byte) (checksum >>> 8);
+        packet[udpOffset + 7] = (byte) checksum;
+        Ipv4.writeHeader(packet, Ipv4.PROTOCOL_UDP, source, destination, identification);
+        return packet;
     }
 
     private final class UpstreamHandler extends SimpleChannelInboundHandler<DatagramPacket> {

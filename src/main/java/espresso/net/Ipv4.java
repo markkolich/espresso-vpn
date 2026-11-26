@@ -111,11 +111,26 @@ public final class Ipv4 {
             final int destination,
             final int identification,
             final byte[] payload) {
-        final int totalLength = MIN_HEADER_LENGTH + payload.length;
-        final ByteBuffer out = ByteBuffer.allocate(totalLength);
+        final byte[] packet = new byte[MIN_HEADER_LENGTH + payload.length];
+        System.arraycopy(payload, 0, packet, MIN_HEADER_LENGTH, payload.length);
+        writeHeader(packet, protocol, source, destination, identification);
+        return packet;
+    }
+
+    /**
+     * Writes a 20 byte IPv4 header, checksum included, at the start of {@code packet}, whose
+     * length is the packet's total length.
+     */
+    public static void writeHeader(
+            final byte[] packet,
+            final int protocol,
+            final int source,
+            final int destination,
+            final int identification) {
+        final ByteBuffer out = ByteBuffer.wrap(packet, 0, MIN_HEADER_LENGTH);
         out.put((byte) ((VERSION << 4) | (MIN_HEADER_LENGTH / 4)));
         out.put((byte) 0);
-        out.putShort((short) totalLength);
+        out.putShort((short) packet.length);
         out.putShort((short) identification);
         out.putShort((short) FLAG_DONT_FRAGMENT);
         out.put((byte) DEFAULT_TTL);
@@ -123,12 +138,9 @@ public final class Ipv4 {
         out.putShort((short) 0);
         out.putInt(source);
         out.putInt(destination);
-        final byte[] packet = out.array();
         final int checksum = checksum(packet, 0, MIN_HEADER_LENGTH, 0);
         packet[10] = (byte) (checksum >>> 8);
         packet[11] = (byte) checksum;
-        System.arraycopy(payload, 0, packet, MIN_HEADER_LENGTH, payload.length);
-        return packet;
     }
 
     /**

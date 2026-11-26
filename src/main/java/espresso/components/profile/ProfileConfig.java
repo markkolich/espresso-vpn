@@ -35,6 +35,10 @@ public interface ProfileConfig {
 
     String REMOTE_ADDRESS_PROP = "remote-address";
     String DISPLAY_NAME_PROP = "display-name";
+    String ENCRYPTION_PROP = "encryption";
+
+    String AES_256_GCM = "AES-256-GCM";
+    String CHACHA20_POLY1305 = "ChaCha20Poly1305";
 
     /**
      * The DNS name (or address) devices connect to.
@@ -45,5 +49,11 @@ public interface ProfileConfig {
      * The VPN's name in iOS/macOS Settings.
      */
     String getDisplayName();
+
+    /**
+     * The profile's EncryptionAlgorithm, for both the IKE and Child SAs: {@link #AES_256_GCM}, or
+     * {@link #CHACHA20_POLY1305}, which is much faster on a server without AES instructions.
+     */
+    String getEncryption();
 
 }

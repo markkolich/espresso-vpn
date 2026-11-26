@@ -200,6 +200,24 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
         return halfOpen;
     }
 
+    /**
+     * ChaCha20-Poly1305 for both SAs, including a PFS rekey of the Child SA.
+     */
+    @Test
+    public void tunnelsWithChaCha20Poly1305() throws Exception {
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_,
+                TestIkeInitiator.CHACHA_SUITE, TestIkeInitiator.CHACHA_CHILD_SUITE)) {
+            phone.connect("dave", "dave-test-key-0123456789abcdef");
+            assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 1)).source());
+            assertTrue(findSa("dave").path("suite").asText().startsWith("CHACHA20_POLY1305-256/"));
+
+            phone.rekeyChild();
+            assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 2)).source());
+            assertTrue(findSa("dave").path("children").get(0).path("suite").asText().startsWith("CHACHA20_POLY1305"));
+            phone.disconnect();
+        }
+    }
+
     @Test
     public void rejectsWrongKeysAndUnknownClients() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {

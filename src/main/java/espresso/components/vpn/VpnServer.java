@@ -90,6 +90,13 @@ public final class VpnServer implements CuracaoComponent {
     private static final int SEND_HIGH_WATER_MARK = 1024 * 1024;
     private static final long CALL_TIMEOUT_MILLIS = 5_000L;
 
+    /**
+     * Socket buffers for the IKE/ESP sockets, so a burst of packets is queued rather than dropped
+     * (a drop costs a TCP retransmission inside the tunnel). The OS caps these: on Linux raise
+     * {@code net.core.rmem_max} and {@code wmem_max} to at least this to get all of it.
+     */
+    private static final int SOCKET_BUFFER_BYTES = 4 * 1024 * 1024;
+
     private final NettyLoop loop_;
     private final SaRegistry registry_;
     private final AddressPool pool_;
@@ -149,6 +156,8 @@ public final class VpnServer implements CuracaoComponent {
                 .group(loop_.getGroup())
                 .channel(NioDatagramChannel.class)
                 .option(ChannelOption.RECVBUF_ALLOCATOR, new FixedRecvByteBufAllocator(maxDatagramSize))
+                .option(ChannelOption.SO_RCVBUF, SOCKET_BUFFER_BYTES)
+                .option(ChannelOption.SO_SNDBUF, SOCKET_BUFFER_BYTES)
                 .option(ChannelOption.WRITE_BUFFER_WATER_MARK,
                         new WriteBufferWaterMark(SEND_LOW_WATER_MARK, SEND_HIGH_WATER_MARK))
                 .handler(new DatagramHandler(natTraversal))

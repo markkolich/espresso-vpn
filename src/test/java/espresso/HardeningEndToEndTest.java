@@ -354,14 +354,27 @@ public final class HardeningEndToEndTest extends AbstractEndToEndTest {
     private static UnaryOperator<List<Payload>> replace(
             final int type,
             final byte[] body) {
-        return payloads -> payloads.stream()
+        return payloads -> replaced(payloads, type, body);
+    }
+
+    private static List<Payload> replaced(
+            final List<Payload> payloads,
+            final int type,
+            final byte[] body) {
+        return payloads.stream()
                 .map(p -> p.type() == type ? Payload.of(type, body) : p)
                 .collect(ImmutableList.toImmutableList());
     }
 
     private static UnaryOperator<List<Payload>> without(
             final int notifyType) {
-        return payloads -> payloads.stream()
+        return payloads -> withoutNotify(payloads, notifyType);
+    }
+
+    private static List<Payload> withoutNotify(
+            final List<Payload> payloads,
+            final int notifyType) {
+        return payloads.stream()
                 .filter(p -> p.type() != PayloadType.NOTIFY || NotifyPayload.parse(p.body()).type() != notifyType)
                 .collect(ImmutableList.toImmutableList());
     }

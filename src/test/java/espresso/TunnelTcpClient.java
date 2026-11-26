@@ -47,7 +47,10 @@ final class TunnelTcpClient {
     private final int server_;
     private final int serverPort_;
 
+    private final int windowScale_;
+
     private int sndNxt_ = Bytes.randomInt();
+    private TcpSegment synAck_;
     private int rcvNxt_;
     private boolean finReceived_;
 
@@ -57,15 +60,29 @@ final class TunnelTcpClient {
             final int clientPort,
             final int server,
             final int serverPort) {
+        this(phone, client, clientPort, server, serverPort, -1);
+    }
+
+    /**
+     * A client that offers the Window Scale option with shift {@code windowScale}, or none if -1.
+     */
+    /* package */ TunnelTcpClient(
+            final TestIkeInitiator phone,
+            final int client,
+            final int clientPort,
+            final int server,
+            final int serverPort,
+            final int windowScale) {
         phone_ = phone;
         client_ = client;
         clientPort_ = clientPort;
         server_ = server;
         serverPort_ = serverPort;
+        windowScale_ = windowScale;
     }
 
     /* package */ void connect() throws IOException {
-        sendSegment(TcpSegment.SYN, new byte[0], 1360);
+        sendSyn();
         sndNxt_++;
         final TcpSegment synAck = next();
         if (synAck.has(TcpSegment.RST) || !synAck.has(TcpSegment.SYN) || synAck.acknowledgment() != sndNxt_) {
@@ -73,6 +90,7 @@ final class TunnelTcpClient {
         }
         assertTrue(synAck.mss() > 0, "SYN-ACK must carry an MSS option");
         rcvNxt_ = synAck.sequence() + 1;
+        synAck_ = synAck;
         sendSegment(TcpSegment.ACK, new byte[0], -1);
     }
 
@@ -127,6 +145,62 @@ final class TunnelTcpClient {
             }
         }
         return true;
+    }
+
+    /* package */ TcpSegment getSynAck() {
+        return synAck_;
+    }
+
+    /**
+     * What {@link #collect} saw.
+     *
+     * @param bytes the in-order bytes received
+     * @param last the last segment seen, or null
+     */
+    /* package */ record Collected(
+            long bytes,
+            TcpSegment last) {
+
+    }
+
+    /**
+     * Takes in-order data until {@code quietMillis} pass without any, without acknowledging it.
+     */
+    /* package */ Collected collect(
+            final int quietMillis) throws IOException {
+        long bytes = 0L;
+        TcpSegment last = null;
+        phone_.setTimeout(quietMillis);
+        try {
+            while (true) {
+                final TcpSegment segment = next();
+                last = segment;
+                if (segment.payload().length > 0 && segment.sequence() == rcvNxt_) {
+                    rcvNxt_ += segment.payload().length;
+                    bytes += segment.payload().length;
+                }
+            }
+        } catch (final IOException e) {
+            // Quiet: done.
+        } finally {
+            phone_.setTimeout(5_000);
+        }
+        return new Collected(bytes, last);
+    }
+
+    /**
+     * Acknowledges everything received so far, advertising {@code windowField} (scaled by our
+     * shift, if any).
+     */
+    /* package */ void ackWithWindow(
+            final int windowField) throws IOException {
+        phone_.sendPacket(TcpSegment.build(client_, clientPort_, server_, serverPort_, sndNxt_, rcvNxt_,
+                TcpSegment.ACK, windowField, -1, new byte[0], 1));
+    }
+
+    private void sendSyn() throws IOException {
+        phone_.sendPacket(TcpSegment.build(client_, clientPort_, server_, serverPort_, sndNxt_, 0, TcpSegment.SYN,
+                65_535, 1360, windowScale_, 0, null, 1));
     }
 
     private TcpSegment next() throws IOException {

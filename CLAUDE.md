@@ -50,7 +50,22 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
 ## Gotchas
 
 - Everything parsed off the wire is attacker controlled. Parsers check every length before reading,
-  throw `IkeParseException` or `CryptoException`, and callers count and drop.
+  throw `IkeParseException` or `CryptoException`, and callers count and drop; anything else that escapes
+  `IkeResponder.onMessage` is logged as a bug and dropped.
+- Handlers parse *every* payload before changing any state (`IkeResponder.AuthRequest`): a parse error
+  half way through IKE_AUTH used to leave an SA established and a virtual IP leaked.
+- DoS defences, each with a test in `HardeningEndToEndTest`, `CookieEndToEndTest` or
+  `BufferBudgetEndToEndTest`: COOKIE challenges past `ike.cookie-threshold` half-open SAs (before any
+  DH), at most 4 IKE SAs per client and 4 Child SAs per IKE SA, reserved/zero SPIs refused, retired
+  Child SAs not rekeyable, and `network.max-buffered-bytes` capping TCP data held across all flows.
+- Log peer-supplied strings (identities) through `util/Logs.safe`, never raw.
+- Performance: the ESP path is one allocation per packet (`ChildSa.seal`/`open` use a scratch buffer
+  and `PacketCipher.sealInto`/`openInto`; `TcpSegment.build` writes the whole IPv4 packet in one array).
+  `TcpFlow` does RFC 7323 window scaling (shift 7) when the client offers it, without which a flow is
+  capped at 64 KiB per round trip, and its retransmission timer is lazy (an ACK moves a deadline instead
+  of rescheduling a task). ChaCha20-Poly1305 (RFC 7634, transform 28, no Key Length attribute) is
+  supported for IKE and ESP; `profile.encryption` picks what profiles ask for.
+  `tools/CryptoBench.java` measures each cipher on a given JVM.
 - AES-GCM ciphertext need not be block aligned: strongSwan sends unpadded SK payloads. Only CBC checks
   alignment (`PacketCipher.open`); `CryptoTest.gcmOpensUnpaddedCiphertext` guards this.
 - NAT detection always claims the responder is behind a NAT, so every client uses UDP 4500 and

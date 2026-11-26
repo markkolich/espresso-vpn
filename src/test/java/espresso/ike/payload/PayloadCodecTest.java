@@ -111,6 +111,29 @@ public final class PayloadCodecTest {
         assertArrayEquals(ts.encode(), decoded.encode());
     }
 
+    /**
+     * The regression test for the IKE_AUTH half-update: an IPv4 selector must carry 4 byte
+     * addresses, an IPv6 one 16 (cf. Libreswan CVE-2023-23009).
+     */
+    @Test
+    public void trafficSelectorsWithWrongAddressSizesAreRejected() {
+        final byte[] shortIpv4 = ByteBuffer.allocate(14)
+                .put((byte) 1).put(new byte[3])
+                .put((byte) TsPayload.TS_IPV4_ADDR_RANGE).put((byte) 0).putShort((short) 10)
+                .putShort((short) 0).putShort((short) 0xFFFF)
+                .put((byte) 10).put((byte) 10)
+                .array();
+        final byte[] shortIpv6 = ByteBuffer.allocate(20)
+                .put((byte) 1).put(new byte[3])
+                .put((byte) TsPayload.TS_IPV6_ADDR_RANGE).put((byte) 0).putShort((short) 16)
+                .putShort((short) 0).putShort((short) 0xFFFF)
+                .putInt(0).putInt(-1)
+                .array();
+
+        assertThrows(IkeParseException.class, () -> TsPayload.parse(shortIpv4));
+        assertThrows(IkeParseException.class, () -> TsPayload.parse(shortIpv6));
+    }
+
     @Test
     public void configurationRoundTrips() {
         final CpPayload cp = new CpPayload(CpPayload.CFG_REQUEST, ImmutableList.of(

@@ -44,13 +44,15 @@ import java.util.UUID;
  * @param serverId the server's IKE identity (RemoteIdentifier)
  * @param clientId the device's IKE identity (LocalIdentifier)
  * @param psk the device's pre-shared key
+ * @param encryption the EncryptionAlgorithm for the IKE and Child SAs, e.g. "AES-256-GCM"
  */
 public record MobileConfig(
         String displayName,
         String remoteAddress,
         String serverId,
         String clientId,
-        String psk) {
+        String psk,
+        String encryption) {
 
     /**
      * Child SAs are rekeyed this often; iOS allows up to 1440 (a day).
@@ -73,7 +75,7 @@ public record MobileConfig(
         final String vpnUuid = uuid("vpn");
         final String suite = """
                     <dict>
-                      <key>EncryptionAlgorithm</key><string>AES-256-GCM</string>
+                      <key>EncryptionAlgorithm</key><string>%s</string>
                       <key>IntegrityAlgorithm</key><string>SHA2-256</string>
                       <key>DiffieHellmanGroup</key><integer>%d</integer>
                       <key>LifeTimeInMinutes</key><integer>%d</integer>
@@ -131,8 +133,8 @@ public record MobileConfig(
                 </plist>
                 """.formatted(
                 xml(remoteAddress), xml(serverId), xml(clientId), xml(psk), xml(clientId), UNUSED_PASSWORD,
-                suite.formatted(DH_GROUP, IKE_LIFETIME_MINUTES).indent(8).stripTrailing(),
-                suite.formatted(DH_GROUP, CHILD_LIFETIME_MINUTES).indent(8).stripTrailing(),
+                suite.formatted(xml(encryption), DH_GROUP, IKE_LIFETIME_MINUTES).indent(8).stripTrailing(),
+                suite.formatted(xml(encryption), DH_GROUP, CHILD_LIFETIME_MINUTES).indent(8).stripTrailing(),
                 xml(displayName), xml(displayName), vpnUuid, vpnUuid, xml(displayName),
                 xml(displayName), xml(clientId), profileUuid, profileUuid);
     }

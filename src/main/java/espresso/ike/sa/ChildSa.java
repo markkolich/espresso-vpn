@@ -54,6 +54,11 @@ public final class ChildSa {
     private static final int TRAILER_LENGTH = 2;
     private static final long MAX_SEQUENCE = 0xFFFFFFFFL;
 
+    /**
+     * Enough for a full-size packet on a 1500 byte path; grown if a bigger one comes along.
+     */
+    private static final int SCRATCH_LENGTH = 2048;
+
     private final int inboundSpi_;
     private final int outboundSpi_;
     private final ChildSuite suite_;
@@ -66,6 +71,7 @@ public final class ChildSa {
 
     private IkeSa owner_;
     private long outboundSequence_;
+    private byte[] scratch_ = new byte[SCRATCH_LENGTH];
     private boolean retired_;
 
     private long packetsIn_;
@@ -153,6 +159,9 @@ public final class ChildSa {
     /**
      * Encrypts an inner IPv4 packet into an ESP packet, or returns null once the 32-bit
      * sequence space is exhausted (the client rekeys long before).
+     *
+     * <p>The hot path: one allocation per packet (the packet itself). The plaintext is assembled
+     * in a reused buffer and encrypted straight into the output, after the header it authenticates.
      */
     public byte[] seal(
             final byte[] ipPacket) {
@@ -163,26 +172,26 @@ public final class ChildSa {
 
         final int alignment = outbound_.getAlignment();
         final int padLength = (alignment - ((ipPacket.length + TRAILER_LENGTH) % alignment)) % alignment;
-        final byte[] plaintext = new byte[ipPacket.length + padLength + TRAILER_LENGTH];
+        final int plaintextLength = ipPacket.length + padLength + TRAILER_LENGTH;
+        final byte[] plaintext = scratch(plaintextLength);
         System.arraycopy(ipPacket, 0, plaintext, 0, ipPacket.length);
         for (int i = 0; i < padLength; i++) {
             // RFC 4303 2.4: the default padding is 1, 2, 3, ...
             plaintext[ipPacket.length + i] = (byte) (i + 1);
         }
-        plaintext[plaintext.length - 2] = (byte) padLength;
-        plaintext[plaintext.length - 1] = (byte) NEXT_HEADER_IPV4;
+        plaintext[plaintextLength - 2] = (byte) padLength;
+        plaintext[plaintextLength - 1] = (byte) NEXT_HEADER_IPV4;
 
-        final byte[] header = ByteBuffer.allocate(HEADER_LENGTH)
-                .putInt(outboundSpi_)
-                .putInt((int) sequence)
-                .array();
+        final byte[] packet = new byte[HEADER_LENGTH + outbound_.getOverhead() + plaintextLength];
+        ByteBuffer.wrap(packet).putInt(outboundSpi_).putInt((int) sequence);
         final byte[] iv = outbound_.getEncryption().isAead()
                 ? Bytes.longToBytes(sequence)
                 : Bytes.random(outbound_.getIvLength());
+        outbound_.sealInto(packet, 0, HEADER_LENGTH, iv, plaintext, 0, plaintextLength, packet, HEADER_LENGTH);
 
         packetsOut_++;
         bytesOut_ += ipPacket.length;
-        return Bytes.concat(header, outbound_.seal(header, iv, plaintext));
+        return packet;
     }
 
     /**
@@ -202,16 +211,17 @@ public final class ChildSa {
             return null;
         }
 
-        final byte[] header = Arrays.copyOf(packet, HEADER_LENGTH);
-        final byte[] plaintext = inbound_.open(header, packet, HEADER_LENGTH, length - HEADER_LENGTH);
+        final byte[] plaintext = scratch(length);
+        final int plaintextLength = inbound_.openInto(packet, 0, HEADER_LENGTH, packet, HEADER_LENGTH,
+                length - HEADER_LENGTH, plaintext, 0);
         replay_.accept(sequence);
 
-        if (plaintext.length < TRAILER_LENGTH) {
+        if (plaintextLength < TRAILER_LENGTH) {
             throw new CryptoException("ESP plaintext has no trailer");
         }
-        final int nextHeader = Byte.toUnsignedInt(plaintext[plaintext.length - 1]);
-        final int padLength = Byte.toUnsignedInt(plaintext[plaintext.length - 2]);
-        final int innerLength = plaintext.length - TRAILER_LENGTH - padLength;
+        final int nextHeader = Byte.toUnsignedInt(plaintext[plaintextLength - 1]);
+        final int padLength = Byte.toUnsignedInt(plaintext[plaintextLength - 2]);
+        final int innerLength = plaintextLength - TRAILER_LENGTH - padLength;
         if (innerLength < 0) {
             throw new CryptoException("ESP pad length exceeds the plaintext");
         }
@@ -225,6 +235,17 @@ public final class ChildSa {
             return new Opened(Content.UNSUPPORTED, null);
         }
         return new Opened(Content.IPV4, Arrays.copyOf(plaintext, innerLength));
+    }
+
+    /**
+     * A reused buffer of at least {@code length} bytes, for plaintext on its way in or out.
+     */
+    private byte[] scratch(
+            final int length) {
+        if (scratch_.length < length) {
+            scratch_ = new byte[Math.max(length, scratch_.length * 2)];
+        }
+        return scratch_;
     }
 
     public int getInboundSpi() {
