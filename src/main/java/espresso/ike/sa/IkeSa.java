@@ -83,6 +83,7 @@ public final class IkeSa {
     private String identity_;
     private int virtualIp_;
     private boolean mobike_;
+    private boolean cookieVerified_;
     private Cancellable halfOpenTimer_;
 
     public IkeSa(
@@ -181,6 +182,19 @@ public final class IkeSa {
 
     public InetSocketAddress getInitPeer() {
         return initPeer_;
+    }
+
+    /**
+     * Whether the IKE_SA_INIT that created this SA answered a COOKIE challenge, which proves the
+     * client can receive at its source address.
+     */
+    public boolean isCookieVerified() {
+        return cookieVerified_;
+    }
+
+    public void setCookieVerified(
+            final boolean cookieVerified) {
+        cookieVerified_ = cookieVerified;
     }
 
     public boolean isNatTraversal() {

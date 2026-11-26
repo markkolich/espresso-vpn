@@ -157,6 +157,16 @@ public abstract class AbstractEndToEndTest {
     protected static byte[] ping(
             final TestIkeInitiator phone,
             final int sequence) throws IOException {
+        phone.sendPacket(echoRequest(phone, sequence));
+        return phone.receivePacket();
+    }
+
+    /**
+     * An ICMP echo request from the phone's virtual IP to the gateway.
+     */
+    protected static byte[] echoRequest(
+            final TestIkeInitiator phone,
+            final int sequence) {
         final byte[] icmp = ByteBuffer.allocate(16)
                 .put((byte) 8).put((byte) 0).putShort((short) 0)
                 .putShort((short) 0x1234).putShort((short) sequence)
@@ -165,8 +175,7 @@ public abstract class AbstractEndToEndTest {
         final int checksum = Ipv4.checksum(icmp, 0, icmp.length, 0);
         icmp[2] = (byte) (checksum >>> 8);
         icmp[3] = (byte) checksum;
-        phone.sendPacket(Ipv4.build(Ipv4.PROTOCOL_ICMP, phone.getVirtualIp(), GATEWAY, sequence, icmp));
-        return phone.receivePacket();
+        return Ipv4.build(Ipv4.PROTOCOL_ICMP, phone.getVirtualIp(), GATEWAY, sequence, icmp);
     }
 
     protected JsonNode findSa(

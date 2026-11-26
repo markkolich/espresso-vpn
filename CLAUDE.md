@@ -54,10 +54,18 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   `IkeResponder.onMessage` is logged as a bug and dropped.
 - Handlers parse *every* payload before changing any state (`IkeResponder.AuthRequest`): a parse error
   half way through IKE_AUTH used to leave an SA established and a virtual IP leaked.
-- DoS defences, each with a test in `HardeningEndToEndTest`, `CookieEndToEndTest` or
-  `BufferBudgetEndToEndTest`: COOKIE challenges past `ike.cookie-threshold` half-open SAs (before any
-  DH), at most 4 IKE SAs per client and 4 Child SAs per IKE SA, reserved/zero SPIs refused, retired
-  Child SAs not rekeyable, and `network.max-buffered-bytes` capping TCP data held across all flows.
+- DoS defences, each with a test in `HardeningEndToEndTest`, `CookieEndToEndTest`,
+  `HalfOpenPerAddressEndToEndTest`, `TunnelEndToEndTest` or `BufferBudgetEndToEndTest`: COOKIE
+  challenges past `ike.cookie-threshold` half-open SAs (before any DH); `ike.half-open-per-address`
+  half-open SAs per source IP, counted separately for requests that did and didn't answer a COOKIE (so
+  spoofing a victim's address can't lock it out); at most 4 IKE SAs per client, enforced at IKE_AUTH
+  *and* at IKE rekey (rekeyed SAs linger); 4 Child SAs per IKE SA; reserved/zero SPIs refused; retired
+  Child SAs not rekeyable; client TCP MSS floored at 536; `network.max-buffered-bytes` capping TCP data
+  held across all flows.
+- Only the *newest* authentic ESP packet (highest sequence number, `ChildSa.Opened.newest`) moves the
+  client's address; a late one inside the replay window must not move the tunnel back.
+- TCP sequence arithmetic is modulo 2^32: compare with `seqGt`, and widen offsets to `long` before
+  negating (`-Integer.MIN_VALUE` overflows).
 - Log peer-supplied strings (identities) through `util/Logs.safe`, never raw.
 - Performance: the ESP path is one allocation per packet (`ChildSa.seal`/`open` use a scratch buffer
   and `PacketCipher.sealInto`/`openInto`; `TcpSegment.build` writes the whole IPv4 packet in one array).
@@ -70,8 +78,9 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   alignment (`PacketCipher.open`); `CryptoTest.gcmOpensUnpaddedCiphertext` guards this.
 - NAT detection always claims the responder is behind a NAT, so every client uses UDP 4500 and
   UDP-encapsulated ESP — the only ESP Espresso can receive without kernel help.
-- `NetStack` refuses loopback, the client pool, multicast and reserved destinations; tests reach a local
-  echo server through the gateway's DNS forwarding instead (`-Despresso.network.dns`).
+- `NetStack` refuses loopback, link-local (cloud metadata), the client pool, multicast and reserved
+  destinations; tests reach a local echo server through the gateway's DNS forwarding instead
+  (`-Despresso.network.dns`).
 - curacao-jetty12-server requires a base resource: `src/main/webapp` from the source tree, or `webapp/`
   on the classpath in the fat JAR. Don't delete `src/main/webapp`.
 - Curacao reads its configuration once per JVM: a fresh JVM per test class (surefire `reuseForks=false`).

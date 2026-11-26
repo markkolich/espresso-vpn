@@ -473,6 +473,38 @@ final class TestIkeInitiator implements AutoCloseable {
     }
 
     /**
+     * Rekeys the IKE SA (CREATE_CHILD_SA with an IKE proposal, RFC 7296 2.18) and moves to the
+     * new one, without deleting the old one.
+     *
+     * @return the server's response, from the old IKE SA
+     */
+    /* package */ IkeMessage rekeyIke() throws IOException {
+        final KeyExchange keyExchange = KeyExchange.generate(suite_.dhGroup());
+        final byte[] nonceI = Bytes.random(32);
+        final long newSpiI = Bytes.randomLong() | 1L;
+        final SaPayload offered = new SaPayload(ImmutableList.of(
+                new Proposal(1, SaPayload.PROTOCOL_IKE, Bytes.longToBytes(newSpiI), suite_.transforms())));
+        final IkeMessage response = request(ExchangeType.CREATE_CHILD_SA, ImmutableList.of(
+                Payload.of(PayloadType.SA, offered.encode()),
+                Payload.of(PayloadType.NONCE, nonceI),
+                Payload.of(PayloadType.KE, new KePayload(suite_.dhGroup(), keyExchange.getPublicValue()).encode())));
+        if (response.first(PayloadType.SA).isPresent()) {
+            final Proposal accepted = SaPayload.parse(response.first(PayloadType.SA).orElseThrow().body())
+                    .proposals().get(0);
+            final long newSpiR = ByteBuffer.wrap(accepted.spi()).getLong();
+            final byte[] nonceR = response.first(PayloadType.NONCE).orElseThrow().body();
+            final byte[] sharedSecret = keyExchange.computeSharedSecret(
+                    KePayload.parse(response.first(PayloadType.KE).orElseThrow().body()).data());
+            keys_ = IkeKeys.deriveRekey(suite_.prf(), keys_.skD(), suite_, sharedSecret, nonceI, nonceR, newSpiI,
+                    newSpiR);
+            spiI_ = newSpiI;
+            spiR_ = newSpiR;
+            nextMessageId_ = 0L;
+        }
+        return response;
+    }
+
+    /**
      * Sends an empty INFORMATIONAL request (a liveness check) and waits for the answer.
      */
     /* package */ IkeMessage informational(
@@ -510,6 +542,19 @@ final class TestIkeInitiator implements AutoCloseable {
     /* package */ void sendPacket(
             final byte[] ipPacket) throws IOException {
         send(child_.seal(ipPacket), natTraversalAddress_);
+    }
+
+    /**
+     * Seals an IPv4 packet into ESP without sending it, e.g. to send packets out of order.
+     */
+    /* package */ byte[] seal(
+            final byte[] ipPacket) {
+        return child_.seal(ipPacket);
+    }
+
+    /* package */ void sendEsp(
+            final byte[] esp) throws IOException {
+        send(esp, natTraversalAddress_);
     }
 
     /**

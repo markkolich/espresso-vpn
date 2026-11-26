@@ -93,10 +93,13 @@ public final class ChildSa {
      *
      * @param content what it carries
      * @param packet the inner packet, for {@link Content#IPV4}
+     * @param newest whether its sequence number is the highest yet, so its source address is
+     *     where the client is now; a late packet may come from where it used to be
      */
     public record Opened(
             Content content,
-            byte[] packet) {
+            byte[] packet,
+            boolean newest) {
 
     }
 
@@ -214,6 +217,7 @@ public final class ChildSa {
         final byte[] plaintext = scratch(length);
         final int plaintextLength = inbound_.openInto(packet, 0, HEADER_LENGTH, packet, HEADER_LENGTH,
                 length - HEADER_LENGTH, plaintext, 0);
+        final boolean newest = replay_.isNewest(sequence);
         replay_.accept(sequence);
 
         if (plaintextLength < TRAILER_LENGTH) {
@@ -229,12 +233,12 @@ public final class ChildSa {
         packetsIn_++;
         bytesIn_ += innerLength;
         if (nextHeader == NEXT_HEADER_NONE) {
-            return new Opened(Content.DUMMY, null);
+            return new Opened(Content.DUMMY, null, newest);
         }
         if (nextHeader != NEXT_HEADER_IPV4) {
-            return new Opened(Content.UNSUPPORTED, null);
+            return new Opened(Content.UNSUPPORTED, null, newest);
         }
-        return new Opened(Content.IPV4, Arrays.copyOf(plaintext, innerLength));
+        return new Opened(Content.IPV4, Arrays.copyOf(plaintext, innerLength), newest);
     }
 
     /**

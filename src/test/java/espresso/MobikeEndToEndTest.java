@@ -110,6 +110,27 @@ public final class MobikeEndToEndTest extends AbstractEndToEndTest {
         }
     }
 
+    /**
+     * A late ESP packet from another address (reordered, or captured and replayed there by
+     * someone on the path) is still delivered, since it is authentic and new to the replay
+     * window, but does not move the tunnel: only the newest packet says where the client is.
+     */
+    @Test
+    public void lateEspFromElsewhereDoesNotMoveTheTunnel() throws Exception {
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            phone.connect("dave", "dave-test-key-0123456789abcdef");
+            final byte[] late = phone.seal(echoRequest(phone, 1));
+            phone.sendEsp(phone.seal(echoRequest(phone, 2)));
+            phone.receivePacket();
+            final String peer = peerOf("dave");
+
+            phone.sendFromElsewhere(late);
+            // The reply to the late ping still comes here, where the client is.
+            assertEquals(GATEWAY, Ipv4.parseHeader(phone.receivePacket()).source());
+            assertEquals(peer, peerOf("dave"), "a late packet must not move the tunnel");
+        }
+    }
+
     private String peerOf(
             final String identity) throws Exception {
         return findSa(identity).path("peer").asText();

@@ -60,6 +60,11 @@ final class TcpFlow {
 
     private static final Logger LOG = LoggerFactory.getLogger(TcpFlow.class);
 
+    /**
+     * RFC 9293's default MSS, which every host must accept. It is also the floor for a client's
+     * MSS option: a tiny MSS (Linux's CVE-2019-11479) would make the server send, and encrypt,
+     * a packet for every few bytes of a download, starving every other client of the event loop.
+     */
     private static final int DEFAULT_CLIENT_MSS = 536;
     private static final int MAX_WINDOW = 0xFFFF;
 
@@ -152,7 +157,7 @@ final class TcpFlow {
         clientWindow_ = syn.window();
         clientWindowScale_ = syn.windowScale() >= 0 ? Math.min(syn.windowScale(), MAX_WINDOW_SCALE) : 0;
         ourWindowScale_ = syn.windowScale() >= 0 ? OUR_WINDOW_SCALE : 0;
-        mss_ = Math.min(syn.mss() > 0 ? syn.mss() : DEFAULT_CLIENT_MSS, stack.getMss());
+        mss_ = Math.min(Math.max(syn.mss(), DEFAULT_CLIENT_MSS), stack.getMss());
         cwnd_ = INITIAL_CWND_SEGMENTS * mss_;
         iss_ = Bytes.randomInt();
         sndUna_ = iss_;
@@ -293,13 +298,15 @@ final class TcpFlow {
             return;
         }
         final byte[] payload = segment.payload();
-        final int offset = segment.sequence() - rcvNxt_;
+        // Modulo 2^32, as a long: negating Integer.MIN_VALUE would overflow back to itself, and
+        // made a segment 2^31 away look like a FIN for data never received.
+        final long offset = segment.sequence() - rcvNxt_;
         if (offset > 0) {
             // Out of order; we only accept in-order data. The duplicate ACK prompts a resend.
             sendAck();
             return;
         }
-        final int skip = -offset;
+        final long skip = -offset;
         final boolean fin = segment.has(TcpSegment.FIN);
         if (skip > payload.length || (skip == payload.length && !fin)) {
             // Entirely old data.
@@ -307,12 +314,12 @@ final class TcpFlow {
             return;
         }
 
-        final int fresh = payload.length - skip;
+        final int fresh = (int) (payload.length - skip);
         final int accepted = Math.min(fresh, window());
         if (accepted > 0) {
             // Counted against the stack's buffer budget until the socket has written it.
             stack_.reserveBuffered(accepted);
-            channel_.writeAndFlush(Unpooled.wrappedBuffer(payload, skip, accepted))
+            channel_.writeAndFlush(Unpooled.wrappedBuffer(payload, (int) skip, accepted))
                     .addListener(f -> stack_.releaseBuffered(accepted));
             rcvNxt_ += accepted;
         }

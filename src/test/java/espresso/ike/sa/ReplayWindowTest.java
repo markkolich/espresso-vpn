@@ -52,6 +52,18 @@ public final class ReplayWindowTest {
     }
 
     @Test
+    public void tellsTheNewestFromLatePackets() {
+        final ReplayWindow window = new ReplayWindow();
+        assertTrue(window.isNewest(1L));
+        assertTrue(receive(window, 5L));
+        assertTrue(window.isNewest(6L));
+        // 3 is still acceptable, but late.
+        assertTrue(window.check(3L));
+        assertFalse(window.isNewest(3L));
+        assertFalse(window.isNewest(5L));
+    }
+
+    @Test
     public void acceptsReorderingWithinTheWindow() {
         final ReplayWindow window = new ReplayWindow();
         assertTrue(receive(window, 100L));

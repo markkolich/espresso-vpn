@@ -34,6 +34,7 @@ import espresso.ike.IkeMessage;
 import espresso.ike.NotifyType;
 import espresso.ike.PayloadType;
 import espresso.net.Ipv4;
+import espresso.net.TcpSegment;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 
@@ -240,6 +241,48 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
             final TunnelTcpClient tcp = new TunnelTcpClient(phone, phone.getVirtualIp(), 42000,
                     Ipv4.parse("127.0.0.1"), 8080);
             assertThrows(IOException.class, tcp::connect);
+            // Nor is link-local, where cloud hosts serve their metadata (and credentials): refused
+            // by policy, not merely unreachable from here.
+            final long refused = getJson("/status").path("ike").path("stats").path("netRefused").asLong();
+            assertThrows(IOException.class, new TunnelTcpClient(phone, phone.getVirtualIp(), 42001,
+                    Ipv4.parse("169.254.169.254"), 80)::connect);
+            assertEquals(refused + 1, getJson("/status").path("ike").path("stats").path("netRefused").asLong());
+        }
+    }
+
+    /**
+     * A tiny MSS option would make Espresso send, and encrypt, a packet for every byte or two of a
+     * download, which is CPU every other client shares (the low-MSS resource exhaustion of Linux's
+     * CVE-2019-11479). It is raised to RFC 9293's 536.
+     */
+    @Test
+    public void tinyMssIsRaisedToTheMinimum() throws Exception {
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            phone.connect("carol", "carol-test-key-0123456789abcdef");
+            final TunnelTcpClient tcp = new TunnelTcpClient(phone, phone.getVirtualIp(), 43000, GATEWAY, 53)
+                    .withMss(1);
+            tcp.connect();
+            tcp.send(new byte[1000]);
+            assertEquals(536, tcp.nextDataSegment().payload().length);
+            tcp.reset();
+        }
+    }
+
+    /**
+     * Sequence numbers compare modulo 2^32. A segment exactly 2^31 away from what Espresso
+     * expects is old data, not a FIN that half closes the connection.
+     */
+    @Test
+    public void segmentHalfTheSequenceSpaceAwayIsNotAFin() throws Exception {
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            phone.connect("erin", "erin-test-key-0123456789abcdef");
+            final TunnelTcpClient tcp = new TunnelTcpClient(phone, phone.getVirtualIp(), 43001, GATEWAY, 53);
+            tcp.connect();
+            tcp.sendAt(Integer.MIN_VALUE, TcpSegment.FIN | TcpSegment.ACK, new byte[0]);
+            final byte[] data = "still open".getBytes(StandardCharsets.US_ASCII);
+            tcp.send(data);
+            assertArrayEquals(data, tcp.read(data.length));
+            tcp.reset();
         }
     }
 
@@ -278,6 +321,8 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
         assertTrue(profile.headers().firstValue("Content-Type").orElse("")
                 .startsWith("application/x-apple-aspen-config"));
         assertTrue(profile.body().contains("<key>LocalIdentifier</key><string>alice</string>"));
+        assertTrue(profile.body().contains("<key>PayloadDisplayName</key><string>Espresso VPN</string>"));
+        assertTrue(!profile.body().contains("(alice)"), "the client id stays out of display names");
         // Present so iOS doesn't prompt for them while installing; Espresso ignores both.
         assertTrue(profile.body().contains("<key>AuthName</key><string>alice</string>"));
         assertTrue(profile.body().contains("<key>AuthPassword</key><string>unused</string>"));

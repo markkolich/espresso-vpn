@@ -48,6 +48,7 @@ final class TunnelTcpClient {
     private final int serverPort_;
 
     private final int windowScale_;
+    private int mss_ = 1360;
 
     private int sndNxt_ = Bytes.randomInt();
     private TcpSegment synAck_;
@@ -79,6 +80,15 @@ final class TunnelTcpClient {
         server_ = server;
         serverPort_ = serverPort;
         windowScale_ = windowScale;
+    }
+
+    /**
+     * Sets the MSS option the SYN offers.
+     */
+    /* package */ TunnelTcpClient withMss(
+            final int mss) {
+        mss_ = mss;
+        return this;
     }
 
     /* package */ void connect() throws IOException {
@@ -147,6 +157,30 @@ final class TunnelTcpClient {
         return true;
     }
 
+    /**
+     * Sends one segment {@code offset} bytes away from where our data stream really is, e.g. to
+     * test sequence number handling, without moving it.
+     */
+    /* package */ void sendAt(
+            final int offset,
+            final int flags,
+            final byte[] payload) throws IOException {
+        phone_.sendPacket(TcpSegment.build(client_, clientPort_, server_, serverPort_, sndNxt_ + offset, rcvNxt_,
+                flags, 65_535, -1, payload, 1));
+    }
+
+    /**
+     * The next segment for this connection that carries data, without acknowledging it.
+     */
+    /* package */ TcpSegment nextDataSegment() throws IOException {
+        while (true) {
+            final TcpSegment segment = next();
+            if (segment.payload().length > 0) {
+                return segment;
+            }
+        }
+    }
+
     /* package */ TcpSegment getSynAck() {
         return synAck_;
     }
@@ -200,7 +234,7 @@ final class TunnelTcpClient {
 
     private void sendSyn() throws IOException {
         phone_.sendPacket(TcpSegment.build(client_, clientPort_, server_, serverPort_, sndNxt_, 0, TcpSegment.SYN,
-                65_535, 1360, windowScale_, 0, null, 1));
+                65_535, mss_, windowScale_, 0, null, 1));
     }
 
     private TcpSegment next() throws IOException {

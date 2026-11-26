@@ -32,6 +32,8 @@ import curacao.annotations.Injectable;
 import espresso.components.config.EspressoConfig;
 import espresso.exceptions.EspressoException;
 
+import java.util.Locale;
+
 @Component
 public final class EspressoProfileConfig implements ProfileConfig {
 
@@ -45,11 +47,24 @@ public final class EspressoProfileConfig implements ProfileConfig {
         final Config config = espressoConfig.getEspressoConfig().getConfig(PROFILE_CONFIG_PATH);
         remoteAddress_ = config.getString(REMOTE_ADDRESS_PROP);
         displayName_ = config.getString(DISPLAY_NAME_PROP);
-        encryption_ = config.getString(ENCRYPTION_PROP);
-        if (!AES_256_GCM.equals(encryption_) && !CHACHA20_POLY1305.equals(encryption_)) {
-            throw new EspressoException("'espresso.profile.encryption' must be \"" + AES_256_GCM + "\" or \""
-                    + CHACHA20_POLY1305 + "\": " + encryption_);
+        encryption_ = toProfileEncryption(config.getString(ENCRYPTION_PROP));
+    }
+
+    /**
+     * The profile's EncryptionAlgorithm value for a configured name. Case and the hyphen in
+     * "ChaCha20-Poly1305" (how it is usually written) don't matter; Apple's spelling has none.
+     */
+    /* package */ static String toProfileEncryption(
+            final String configured) {
+        final String normalized = configured.trim().toUpperCase(Locale.ROOT);
+        if (normalized.equals(AES_256_GCM.toUpperCase(Locale.ROOT))) {
+            return AES_256_GCM;
         }
+        if (normalized.replace("-", "").equals(CHACHA20_POLY1305.toUpperCase(Locale.ROOT))) {
+            return CHACHA20_POLY1305;
+        }
+        throw new EspressoException("'espresso.profile.encryption' must be \"" + AES_256_GCM
+                + "\" or \"ChaCha20-Poly1305\": " + configured);
     }
 
     @Override

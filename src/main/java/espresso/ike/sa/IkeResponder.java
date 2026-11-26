@@ -55,6 +55,7 @@ import espresso.util.Logs;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -170,6 +171,8 @@ public final class IkeResponder {
      * @param dnsServer the DNS server handed out in the CP payload
      * @param cookieThreshold once this many IKE SAs are half-open, a new IKE_SA_INIT must first
      *     return a COOKIE (RFC 7296 2.6), which a spoofed source cannot
+     * @param halfOpenPerAddress the most half-open IKE SAs one source IP may hold without
+     *     answering a COOKIE, and again the most it may hold that did
      */
     public record Settings(
             String serverIdentity,
@@ -179,7 +182,8 @@ public final class IkeResponder {
             long halfOpenTimeoutMillis,
             long idleTimeoutMillis,
             int dnsServer,
-            int cookieThreshold) {
+            int cookieThreshold,
+            int halfOpenPerAddress) {
 
     }
 
@@ -336,9 +340,13 @@ public final class IkeResponder {
             return;
         }
 
-        if (registry_.halfOpenCount() >= settings_.cookieThreshold() && !hasValidCookie(request, nonceI, peer)) {
-            // Under load: answer statelessly, before any Diffie-Hellman. A real client retries with
-            // the cookie; a spoofed source never sees it.
+        // Under load, or past this address's allowance: answer statelessly, before any
+        // Diffie-Hellman. A real client retries with the cookie; a spoofed source never sees it.
+        final InetAddress address = peer.getAddress();
+        final boolean busy = registry_.halfOpenCount() >= settings_.cookieThreshold()
+                || registry_.halfOpenCount(address, false) >= settings_.halfOpenPerAddress();
+        final boolean cookieVerified = busy && hasValidCookie(request, nonceI, peer);
+        if (busy && !cookieVerified) {
             stats_.cookiesSent_.increment();
             sendInitError(header, peer, natTraversal, NotifyPayload.of(NotifyType.COOKIE,
                     cookieFor(nonceI, peer, header.initiatorSpi())));
@@ -364,6 +372,11 @@ public final class IkeResponder {
             drop("too many half-open IKE SAs", peer);
             return;
         }
+        if (cookieVerified && registry_.halfOpenCount(address, true) >= settings_.halfOpenPerAddress()) {
+            // A host that answers cookies is still only one host: it may not take every slot.
+            drop("too many half-open IKE SAs from " + address, peer);
+            return;
+        }
 
         final IkeSuite suite = selection.suite();
         final KeyExchange keyExchange = KeyExchange.generate(suite.dhGroup());
@@ -387,6 +400,7 @@ public final class IkeResponder {
                 nonceI, nonceR, received.bytes(), response, peer, natTraversal, IkeSa.State.INIT_DONE,
                 scheduler_.now());
         ikeSa.recordResponse(0L, response);
+        ikeSa.setCookieVerified(cookieVerified);
         registry_.addHalfOpen(ikeSa);
         ikeSa.setHalfOpenTimer(scheduler_.schedule(settings_.halfOpenTimeoutMillis(), () -> {
             if (ikeSa.getState() == IkeSa.State.INIT_DONE) {
@@ -876,6 +890,9 @@ public final class IkeResponder {
         if (replacement.getVirtualIp() != 0) {
             registry_.bindVirtualIp(replacement.getVirtualIp(), replacement);
         }
+        // Each rekeyed SA lingers for a minute: without this, a client rekeying in a loop could
+        // pile up as many as it liked, each costing a Diffie-Hellman.
+        enforceSaLimit(replacement, replacement.getIdentity());
         stats_.rekeys_.increment();
         scheduleIdleCheck(replacement);
         scheduler_.schedule(REKEYED_LINGER_MILLIS, () -> {

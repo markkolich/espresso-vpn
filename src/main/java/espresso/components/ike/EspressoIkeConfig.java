@@ -58,6 +58,7 @@ public final class EspressoIkeConfig implements IkeConfig {
     private final Duration halfOpenTimeout_;
     private final Duration idleTimeout_;
     private final int cookieThreshold_;
+    private final int halfOpenPerAddress_;
 
     @Injectable
     public EspressoIkeConfig(
@@ -76,6 +77,10 @@ public final class EspressoIkeConfig implements IkeConfig {
         halfOpenTimeout_ = config.getDuration(HALF_OPEN_TIMEOUT_PROP);
         idleTimeout_ = config.getDuration(IDLE_TIMEOUT_PROP);
         cookieThreshold_ = config.getInt(COOKIE_THRESHOLD_PROP);
+        halfOpenPerAddress_ = config.getInt(HALF_OPEN_PER_ADDRESS_PROP);
+        if (halfOpenPerAddress_ < 1) {
+            throw new EspressoException("'espresso.ike.half-open-per-address' must be at least 1");
+        }
     }
 
     /* package */ static InetSocketAddress toSocketAddress(
@@ -135,6 +140,11 @@ public final class EspressoIkeConfig implements IkeConfig {
     @Override
     public int getCookieThreshold() {
         return cookieThreshold_;
+    }
+
+    @Override
+    public int getHalfOpenPerAddress() {
+        return halfOpenPerAddress_;
     }
 
 }

@@ -317,6 +317,28 @@ public final class HardeningEndToEndTest extends AbstractEndToEndTest {
         }
     }
 
+    /**
+     * Each IKE rekey leaves the old SA lingering for a minute. A client rekeying in a loop, and
+     * never deleting the old ones, still holds at most four, and keeps working on the newest.
+     */
+    @Test
+    public void rekeyedIkeSasDoNotPileUp() throws Exception {
+        try (TestIkeInitiator phone = connected(ALICE, ALICE_KEY)) {
+            for (int i = 0; i < 10; i++) {
+                assertTrue(phone.rekeyIke().first(PayloadType.SA).isPresent(), "rekey " + i);
+            }
+            int held = 0;
+            for (final JsonNode sa : getJson("/sas").path("sas")) {
+                if (ALICE.equals(sa.path("identity").asText())) {
+                    held++;
+                }
+            }
+            assertTrue(held <= 4, ALICE + " holds " + held + " IKE SAs");
+            assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 1)).source());
+            phone.disconnect();
+        }
+    }
+
     // Helpers
 
     private TestIkeInitiator connected(

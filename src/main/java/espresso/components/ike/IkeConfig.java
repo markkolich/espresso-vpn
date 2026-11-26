@@ -54,6 +54,7 @@ public interface IkeConfig {
     String HALF_OPEN_TIMEOUT_PROP = "half-open-timeout";
     String IDLE_TIMEOUT_PROP = "idle-timeout";
     String COOKIE_THRESHOLD_PROP = "cookie-threshold";
+    String HALF_OPEN_PER_ADDRESS_PROP = "half-open-per-address";
 
     InetSocketAddress getBindAddress();
 
@@ -79,5 +80,11 @@ public interface IkeConfig {
      * Once this many IKE SAs are half-open, new clients must first echo a COOKIE (RFC 7296 2.6).
      */
     int getCookieThreshold();
+
+    /**
+     * The most half-open IKE SAs one source IP address may hold, counted separately for requests
+     * that answered a COOKIE and ones that did not; past it, the address must answer a COOKIE.
+     */
+    int getHalfOpenPerAddress();
 
 }

@@ -24,6 +24,13 @@ espresso {
     dns = "192.168.1.10:53"
   }
 
+  profile {
+    # What device profiles ask for. ChaCha20-Poly1305 measured 4.5x faster than AES-256-GCM on
+    # the Pi (CryptoBench: 200 vs 45 Mbit/s). After changing it, download and reinstall each
+    # device's profile; profiles already installed keep working either way.
+    encryption = "ChaCha20-Poly1305"
+  }
+
   # One entry per device: each replaces one of Libreswan's xauth or L2TP logins. With Espresso
   # running, on the Pi (the admin API is on port 8083 there):
   #   curl http://localhost:8083/espresso/api/v1/psk

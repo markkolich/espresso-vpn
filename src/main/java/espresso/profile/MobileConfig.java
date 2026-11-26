@@ -123,7 +123,7 @@ public record MobileConfig(
                       <key>VPNType</key><string>IKEv2</string>
                     </dict>
                   </array>
-                  <key>PayloadDisplayName</key><string>%s (%s)</string>
+                  <key>PayloadDisplayName</key><string>%s</string>
                   <key>PayloadIdentifier</key><string>espresso.vpn.%s</string>
                   <key>PayloadRemovalDisallowed</key><false/>
                   <key>PayloadType</key><string>Configuration</string>
@@ -136,7 +136,7 @@ public record MobileConfig(
                 suite.formatted(xml(encryption), DH_GROUP, IKE_LIFETIME_MINUTES).indent(8).stripTrailing(),
                 suite.formatted(xml(encryption), DH_GROUP, CHILD_LIFETIME_MINUTES).indent(8).stripTrailing(),
                 xml(displayName), xml(displayName), vpnUuid, vpnUuid, xml(displayName),
-                xml(displayName), xml(clientId), profileUuid, profileUuid);
+                xml(displayName), profileUuid, profileUuid);
     }
 
     private String uuid(

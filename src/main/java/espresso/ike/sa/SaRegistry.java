@@ -30,6 +30,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Maps;
 import espresso.crypto.Bytes;
 
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.List;
 import java.util.Map;
@@ -69,6 +70,18 @@ public final class SaRegistry {
 
     public int halfOpenCount() {
         return halfOpen_.size();
+    }
+
+    /**
+     * Half-open SAs from one source IP address (any port) that did, or did not, answer a COOKIE.
+     */
+    public int halfOpenCount(
+            final InetAddress address,
+            final boolean cookieVerified) {
+        return (int) halfOpen_.values().stream()
+                .filter(sa -> sa.isCookieVerified() == cookieVerified)
+                .filter(sa -> address.equals(sa.getInitPeer().getAddress()))
+                .count();
     }
 
     public Optional<IkeSa> findByResponderSpi(

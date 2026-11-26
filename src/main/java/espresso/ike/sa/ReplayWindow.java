@@ -59,6 +59,15 @@ public final class ReplayWindow {
     }
 
     /**
+     * Whether {@code sequence} is newer than any accepted so far, rather than a late (reordered or
+     * replayed) one that still fits in the window.
+     */
+    public boolean isNewest(
+            final long sequence) {
+        return sequence > highest_;
+    }
+
+    /**
      * Records {@code sequence} as received. Call only after {@link #check} and authentication.
      */
     public void accept(

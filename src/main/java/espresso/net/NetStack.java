@@ -60,9 +60,10 @@ import java.util.concurrent.atomic.LongAdder;
  *   forwards DNS (UDP and TCP port 53) to the configured upstream resolver.</li>
  * </ul>
  *
- * <p>Destinations on loopback, in the client pool, multicast and other reserved ranges are
- * refused, so a client cannot reach services bound to the server's localhost (such as the
- * admin API) or other clients. Confined to the event loop.
+ * <p>Destinations on loopback, link-local, in the client pool, multicast and other reserved
+ * ranges are refused, so a client cannot reach services bound to the server's localhost (such
+ * as the admin API), a cloud host's metadata service, or other clients. Confined to the event
+ * loop.
  */
 public final class NetStack {
 
@@ -87,6 +88,9 @@ public final class NetStack {
     private static final Cidr[] BLOCKED = {
         Cidr.parse("0.0.0.0/8"),
         Cidr.parse("127.0.0.0/8"),
+        // Link-local, which includes cloud metadata services (169.254.169.254): a VPN client must
+        // not be able to read the host's credentials.
+        Cidr.parse("169.254.0.0/16"),
         Cidr.parse("224.0.0.0/4"),
         Cidr.parse("240.0.0.0/4"),
     };
