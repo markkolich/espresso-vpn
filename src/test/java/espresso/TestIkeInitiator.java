@@ -27,7 +27,6 @@
 package espresso;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.Lists;
 import espresso.crypto.Bytes;
 import espresso.crypto.EncryptionAlgorithm;
 import espresso.crypto.IntegrityAlgorithm;
@@ -63,6 +62,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.UnaryOperator;
 
 /**
  * A minimal IKEv2 initiator and ESP endpoint, enough to stand in for an iPhone in tests: it
@@ -104,6 +104,12 @@ final class TestIkeInitiator implements AutoCloseable {
 
     private long spiI_;
     private long spiR_;
+    private KeyExchange keyExchange_;
+    private byte[] nonceI_;
+    private byte[] nonceR_;
+    private byte[] initRequest_;
+    private byte[] initResponse_;
+    private boolean cookieChallenged_;
     private IkeKeys keys_;
     private long nextMessageId_;
     private ChildSa child_;
@@ -192,20 +198,59 @@ final class TestIkeInitiator implements AutoCloseable {
 
     /**
      * Runs only IKE_SA_INIT and then goes quiet, leaving a half-open SA on the server, as a
-     * scanner or a client that gives up would.
+     * scanner or a client that gives up would. A COOKIE challenge is answered.
      */
     /* package */ void initOnly() throws IOException {
-        final KeyExchange keyExchange = KeyExchange.generate(suite_.dhGroup());
-        spiI_ = Bytes.randomLong();
-        final List<Payload> payloads = ImmutableList.of(
-                Payload.of(PayloadType.SA, ikeProposal(suite_).encode()),
-                Payload.of(PayloadType.KE, new KePayload(suite_.dhGroup(), keyExchange.getPublicValue()).encode()),
-                Payload.of(PayloadType.NONCE, Bytes.random(32)));
-        final IkeMessage response = IkeMessage.parse(exchange(IkeMessage.encode(
-                requestHeader(ExchangeType.IKE_SA_INIT, 0L, 0L), payloads), ikeAddress_, false)).plain();
+        final IkeMessage response = init(true);
         if (response.first(PayloadType.KE).isEmpty()) {
             throw new IOException("IKE_SA_INIT failed: " + response.notifies());
         }
+    }
+
+    /**
+     * Sends one IKE_SA_INIT without answering a COOKIE challenge, as a spoofed source effectively
+     * does, and returns the server's reply.
+     */
+    /* package */ IkeMessage initIgnoringCookies() throws IOException {
+        return init(false);
+    }
+
+    /**
+     * Sends IKE_SA_INIT with {@code cookie} as its first payload, e.g. a forged one.
+     */
+    /* package */ IkeMessage initWithCookie(
+            final byte[] cookie) throws IOException {
+        spiI_ = Bytes.randomLong();
+        final KeyExchange keyExchange = KeyExchange.generate(suite_.dhGroup());
+        final List<Payload> payloads = ImmutableList.of(
+                notify(NotifyPayload.of(NotifyType.COOKIE, cookie)),
+                Payload.of(PayloadType.SA, ikeProposal(suite_).encode()),
+                Payload.of(PayloadType.KE, new KePayload(suite_.dhGroup(), keyExchange.getPublicValue()).encode()),
+                Payload.of(PayloadType.NONCE, Bytes.random(32)));
+        return IkeMessage.parse(exchange(IkeMessage.encode(requestHeader(ExchangeType.IKE_SA_INIT, 0L, 0L), payloads),
+                ikeAddress_, false)).plain();
+    }
+
+    /**
+     * Sends a datagram to the NAT-T port behind a non-ESP marker, as an IKE message, without
+     * waiting for an answer.
+     */
+    /* package */ void sendRawIke(
+            final byte[] message) throws IOException {
+        send(Bytes.concat(new byte[MARKER], message), natTraversalAddress_);
+    }
+
+    /**
+     * An IKE header for this SA, for hand-built messages.
+     */
+    /* package */ IkeHeader header(
+            final ExchangeType exchange,
+            final long messageId) {
+        return requestHeader(exchange, spiR_, messageId);
+    }
+
+    /* package */ boolean wasCookieChallenged() {
+        return cookieChallenged_;
     }
 
     /**
@@ -235,40 +280,42 @@ final class TestIkeInitiator implements AutoCloseable {
             final String identity,
             final String psk,
             final boolean includeAuth) throws IOException {
-        spiI_ = Bytes.randomLong();
-        final KeyExchange keyExchange = KeyExchange.generate(suite_.dhGroup());
-        final byte[] nonceI = Bytes.random(32);
+        return connect(identity, psk, payloads -> includeAuth ? payloads : payloads.stream()
+                .filter(p -> p.type() != PayloadType.AUTH)
+                .collect(ImmutableList.toImmutableList()));
+    }
 
-        final KePayload kei = new KePayload(suite_.dhGroup(), keyExchange.getPublicValue());
-        final List<Payload> initPayloads = ImmutableList.of(
-                Payload.of(PayloadType.SA, ikeProposal(suite_).encode()),
-                Payload.of(PayloadType.KE, kei.encode()),
-                Payload.of(PayloadType.NONCE, nonceI),
-                notify(NotifyPayload.of(NotifyType.NAT_DETECTION_SOURCE_IP, Bytes.random(20))),
-                notify(NotifyPayload.of(NotifyType.NAT_DETECTION_DESTINATION_IP, Bytes.random(20))));
-        final byte[] initRequest = IkeMessage.encode(requestHeader(ExchangeType.IKE_SA_INIT, 0L, 0L), initPayloads);
-        final byte[] initResponse = exchange(initRequest, ikeAddress_, false);
-        final IkeMessage init = IkeMessage.parse(initResponse).plain();
+    /**
+     * Runs IKE_SA_INIT, then IKE_AUTH with its payloads passed through {@code edit} first, e.g.
+     * to send malformed ones.
+     */
+    /* package */ IkeMessage connect(
+            final String identity,
+            final String psk,
+            final UnaryOperator<List<Payload>> edit) throws IOException {
+        final IkeMessage init = init(true);
         if (init.first(PayloadType.KE).isEmpty()) {
             throw new IOException("IKE_SA_INIT failed: " + init.notifies());
         }
-        spiR_ = init.header().responderSpi();
-        final byte[] nonceR = init.first(PayloadType.NONCE).orElseThrow().body();
-        final byte[] sharedSecret = keyExchange.computeSharedSecret(
-                KePayload.parse(init.first(PayloadType.KE).orElseThrow().body()).data());
-        keys_ = IkeKeys.derive(suite_, sharedSecret, nonceI, nonceR, spiI_, spiR_);
-        nextMessageId_ = 1L;
+        return auth(identity, psk, edit);
+    }
 
+    /**
+     * Sends IKE_AUTH (message ID 1) on the IKE SA from the last {@link #init}; may be repeated
+     * after a request the server dropped.
+     */
+    /* package */ IkeMessage auth(
+            final String identity,
+            final String psk,
+            final UnaryOperator<List<Payload>> edit) throws IOException {
         final IdPayload idi = IdPayload.forIdentity(identity);
         final byte[] padKey = suite_.prf().apply(psk.getBytes(StandardCharsets.UTF_8), KEY_PAD);
         final byte[] macedIdI = suite_.prf().apply(keys_.skPi(), idi.encode());
-        final byte[] auth = suite_.prf().apply(padKey, initRequest, nonceR, macedIdI);
+        final byte[] auth = suite_.prf().apply(padKey, initRequest_, nonceR_, macedIdI);
         final int ourSpi = Bytes.randomInt() | 0x10000;
-        final List<Payload> authPayloads = Lists.newArrayList(Payload.of(PayloadType.IDI, idi.encode()));
-        if (includeAuth) {
-            authPayloads.add(Payload.of(PayloadType.AUTH, new AuthPayload(AuthPayload.SHARED_KEY, auth).encode()));
-        }
-        authPayloads.addAll(ImmutableList.of(
+        final List<Payload> payloads = edit.apply(ImmutableList.of(
+                Payload.of(PayloadType.IDI, idi.encode()),
+                Payload.of(PayloadType.AUTH, new AuthPayload(AuthPayload.SHARED_KEY, auth).encode()),
                 Payload.of(PayloadType.CP, new CpPayload(CpPayload.CFG_REQUEST, ImmutableList.of(
                         new CpPayload.Attribute(CpPayload.INTERNAL_IP4_ADDRESS, new byte[0]),
                         new CpPayload.Attribute(CpPayload.INTERNAL_IP4_DNS, new byte[0]))).encode()),
@@ -277,11 +324,12 @@ final class TestIkeInitiator implements AutoCloseable {
                 Payload.of(PayloadType.TSR, everything().encode()),
                 notify(NotifyPayload.of(NotifyType.INITIAL_CONTACT)),
                 notify(NotifyPayload.of(NotifyType.MOBIKE_SUPPORTED))));
-        final IkeMessage authResponse = request(ExchangeType.IKE_AUTH, authPayloads);
+        nextMessageId_ = 1L;
+        final IkeMessage authResponse = request(ExchangeType.IKE_AUTH, payloads);
 
         if (authResponse.first(PayloadType.AUTH).isPresent()) {
             final IdPayload idr = IdPayload.parse(authResponse.first(PayloadType.IDR).orElseThrow().body());
-            final byte[] expected = suite_.prf().apply(padKey, initResponse, nonceI,
+            final byte[] expected = suite_.prf().apply(padKey, initResponse_, nonceI_,
                     suite_.prf().apply(keys_.skPr(), idr.encode()));
             if (!Arrays.equals(expected, AuthPayload.parse(authResponse.first(PayloadType.AUTH).orElseThrow().body())
                     .data())) {
@@ -297,21 +345,90 @@ final class TestIkeInitiator implements AutoCloseable {
                     dnsServer_ = ByteBuffer.wrap(attribute.value()).getInt();
                 }
             }
-            child_ = childFrom(authResponse, ourSpi, null, nonceI, nonceR);
+            child_ = childFrom(authResponse, ourSpi, null, nonceI_, nonceR_);
         }
         return authResponse;
     }
 
     /**
-     * Rekeys the Child SA with PFS (CREATE_CHILD_SA with REKEY_SA and a KE payload), then deletes
-     * the old one, as iOS does.
+     * IKE_SA_INIT. With {@code answerCookies}, a COOKIE challenge (RFC 7296 2.6) is answered by
+     * resending the same request with the cookie as its first payload, as any real client does.
+     *
+     * @return the server's (final) response
      */
-    /* package */ void rekeyChild() throws IOException {
-        final ChildSa old = child_;
+    private IkeMessage init(
+            final boolean answerCookies) throws IOException {
+        spiI_ = Bytes.randomLong();
+        keyExchange_ = KeyExchange.generate(suite_.dhGroup());
+        nonceI_ = Bytes.random(32);
+        final List<Payload> payloads = ImmutableList.of(
+                Payload.of(PayloadType.SA, ikeProposal(suite_).encode()),
+                Payload.of(PayloadType.KE, new KePayload(suite_.dhGroup(), keyExchange_.getPublicValue()).encode()),
+                Payload.of(PayloadType.NONCE, nonceI_),
+                notify(NotifyPayload.of(NotifyType.NAT_DETECTION_SOURCE_IP, Bytes.random(20))),
+                notify(NotifyPayload.of(NotifyType.NAT_DETECTION_DESTINATION_IP, Bytes.random(20))));
+        initRequest_ = IkeMessage.encode(requestHeader(ExchangeType.IKE_SA_INIT, 0L, 0L), payloads);
+        initResponse_ = exchange(initRequest_, ikeAddress_, false);
+        IkeMessage response = IkeMessage.parse(initResponse_).plain();
+
+        final java.util.Optional<NotifyPayload> cookie = response.findNotify(NotifyType.COOKIE);
+        if (cookie.isPresent() && response.first(PayloadType.KE).isEmpty()) {
+            cookieChallenged_ = true;
+            if (!answerCookies) {
+                return response;
+            }
+            final List<Payload> retry = ImmutableList.<Payload>builder()
+                    .add(notify(NotifyPayload.of(NotifyType.COOKIE, cookie.get().data())))
+                    .addAll(payloads)
+                    .build();
+            initRequest_ = IkeMessage.encode(requestHeader(ExchangeType.IKE_SA_INIT, 0L, 0L), retry);
+            initResponse_ = exchange(initRequest_, ikeAddress_, false);
+            response = IkeMessage.parse(initResponse_).plain();
+        }
+
+        if (response.first(PayloadType.KE).isPresent()) {
+            spiR_ = response.header().responderSpi();
+            nonceR_ = response.first(PayloadType.NONCE).orElseThrow().body();
+            final byte[] sharedSecret = keyExchange_.computeSharedSecret(
+                    KePayload.parse(response.first(PayloadType.KE).orElseThrow().body()).data());
+            keys_ = IkeKeys.derive(suite_, sharedSecret, nonceI_, nonceR_, spiI_, spiR_);
+            nextMessageId_ = 1L;
+        }
+        return response;
+    }
+
+    /**
+     * Sends any request on the established IKE SA and returns the decrypted response.
+     */
+    /* package */ IkeMessage rawRequest(
+            final ExchangeType exchange,
+            final List<Payload> payloads) throws IOException {
+        return request(exchange, payloads);
+    }
+
+    /* package */ int childInboundSpi() {
+        return child_.getInboundSpi();
+    }
+
+    /**
+     * Rekeys the current Child SA (with PFS) but, unlike {@link #rekeyChild()}, never deletes the
+     * old one.
+     *
+     * @return the server's response; on success the new Child SA is current
+     */
+    /* package */ IkeMessage rekeyChildKeepingOld() throws IOException {
+        return rekeyChild(child_.getInboundSpi());
+    }
+
+    /**
+     * Asks to rekey the Child SA the server knows by our inbound SPI {@code spi}.
+     */
+    /* package */ IkeMessage rekeyChild(
+            final int spi) throws IOException {
         final KeyExchange keyExchange = KeyExchange.generate(suite_.dhGroup());
         final byte[] nonceI = Bytes.random(32);
         final int ourSpi = Bytes.randomInt() | 0x10000;
-        final NotifyPayload rekey = new NotifyPayload(SaPayload.PROTOCOL_ESP, Bytes.intToBytes(old.getInboundSpi()),
+        final NotifyPayload rekey = new NotifyPayload(SaPayload.PROTOCOL_ESP, Bytes.intToBytes(spi),
                 NotifyType.REKEY_SA, new byte[0]);
         final IkeMessage response = request(ExchangeType.CREATE_CHILD_SA, ImmutableList.of(
                 notify(rekey),
@@ -320,10 +437,24 @@ final class TestIkeInitiator implements AutoCloseable {
                 Payload.of(PayloadType.KE, new KePayload(suite_.dhGroup(), keyExchange.getPublicValue()).encode()),
                 Payload.of(PayloadType.TSI, everything().encode()),
                 Payload.of(PayloadType.TSR, everything().encode())));
-        final byte[] nonceR = response.first(PayloadType.NONCE).orElseThrow().body();
-        final byte[] sharedSecret = keyExchange.computeSharedSecret(
-                KePayload.parse(response.first(PayloadType.KE).orElseThrow().body()).data());
-        child_ = childFrom(response, ourSpi, sharedSecret, nonceI, nonceR);
+        if (response.first(PayloadType.SA).isPresent()) {
+            final byte[] nonceR = response.first(PayloadType.NONCE).orElseThrow().body();
+            final byte[] sharedSecret = keyExchange.computeSharedSecret(
+                    KePayload.parse(response.first(PayloadType.KE).orElseThrow().body()).data());
+            child_ = childFrom(response, ourSpi, sharedSecret, nonceI, nonceR);
+        }
+        return response;
+    }
+
+    /**
+     * Rekeys the Child SA with PFS (CREATE_CHILD_SA with REKEY_SA and a KE payload), then deletes
+     * the old one, as iOS does.
+     */
+    /* package */ void rekeyChild() throws IOException {
+        final ChildSa old = child_;
+        if (rekeyChild(old.getInboundSpi()).first(PayloadType.SA).isEmpty()) {
+            throw new IOException("Child SA rekey failed");
+        }
 
         final IkeMessage deleted = request(ExchangeType.INFORMATIONAL, ImmutableList.of(Payload.of(PayloadType.DELETE,
                 new DeletePayload(SaPayload.PROTOCOL_ESP, ImmutableList.of(old.getInboundSpi())).encode())));

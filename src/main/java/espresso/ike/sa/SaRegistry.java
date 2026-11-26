@@ -93,6 +93,19 @@ public final class SaRegistry {
                 .collect(ImmutableList.toImmutableList());
     }
 
+    /**
+     * Every IKE SA of an authenticated client, established or just replaced by a rekey, oldest
+     * first.
+     */
+    public List<IkeSa> findActive(
+            final String identity) {
+        return byResponderSpi_.values().stream()
+                .filter(sa -> identity.equals(sa.getIdentity()))
+                .filter(sa -> sa.getState() == IkeSa.State.ESTABLISHED || sa.getState() == IkeSa.State.REKEYED)
+                .sorted(java.util.Comparator.comparingLong(IkeSa::getCreatedAt))
+                .collect(ImmutableList.toImmutableList());
+    }
+
     public List<IkeSa> all() {
         return ImmutableList.copyOf(byResponderSpi_.values());
     }

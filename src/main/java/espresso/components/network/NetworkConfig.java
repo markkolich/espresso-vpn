@@ -47,6 +47,7 @@ public interface NetworkConfig {
     String TCP_IDLE_TIMEOUT_PROP = "tcp-idle-timeout";
     String UDP_IDLE_TIMEOUT_PROP = "udp-idle-timeout";
     String DNS_IDLE_TIMEOUT_PROP = "dns-idle-timeout";
+    String MAX_BUFFERED_BYTES_PROP = "max-buffered-bytes";
 
     /**
      * The virtual address pool. Its first host address is the gateway, which clients use as
@@ -70,5 +71,10 @@ public interface NetworkConfig {
     Duration getUdpIdleTimeout();
 
     Duration getDnsIdleTimeout();
+
+    /**
+     * The most TCP data the network stack holds for all clients together, in both directions.
+     */
+    long getMaxBufferedBytes();
 
 }

@@ -13,7 +13,7 @@ or firewall setup. The only privilege it needs is binding UDP 500 and 4500, and 
 runnable JAR.
 
 It has been tested end to end against strongSwan: connect, ping, DNS, HTTPS, Child and IKE SA rekeys
-with PFS, and disconnect. See [`plans/espresso.md`](plans/espresso.md) for the design and the roadmap.
+with PFS, and disconnect.
 
 ## Building
 

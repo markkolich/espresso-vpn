@@ -34,19 +34,10 @@ import espresso.ike.IkeMessage;
 import espresso.ike.NotifyType;
 import espresso.ike.PayloadType;
 import espresso.net.Ipv4;
-import espresso.net.TcpSegment;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
-import java.net.InetSocketAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -65,8 +56,7 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
 
     private static final int DNS_PORT = 53;
 
-    private ServerSocket tcpEcho_;
-    private DatagramSocket udpEcho_;
+    private EchoServers echo_;
 
     public TunnelEndToEndTest() {
         super("espresso-test.conf");
@@ -75,17 +65,13 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
     @Override
     protected Map<String, String> systemProperties() throws IOException {
         // A TCP and a UDP echo server on the same port, standing in for the upstream resolver.
-        tcpEcho_ = new ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress());
-        udpEcho_ = new DatagramSocket(new InetSocketAddress("127.0.0.1", tcpEcho_.getLocalPort()));
-        Thread.ofPlatform().daemon().start(this::runTcpEcho);
-        Thread.ofPlatform().daemon().start(this::runUdpEcho);
-        return ImmutableMap.of("espresso.network.dns", "127.0.0.1:" + tcpEcho_.getLocalPort());
+        echo_ = EchoServers.start();
+        return ImmutableMap.of("espresso.network.dns", "127.0.0.1:" + echo_.getPort());
     }
 
     @AfterAll
-    public void stopEchoServers() throws IOException {
-        tcpEcho_.close();
-        udpEcho_.close();
+    public void stopEchoServers() {
+        echo_.close();
     }
 
     @Test
@@ -297,142 +283,6 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
                 .put(payload)
                 .array();
         return Ipv4.build(Ipv4.PROTOCOL_UDP, source, destination, 1, datagram);
-    }
-
-    private void runTcpEcho() {
-        while (!tcpEcho_.isClosed()) {
-            try (Socket socket = tcpEcho_.accept()) {
-                final InputStream in = socket.getInputStream();
-                final OutputStream out = socket.getOutputStream();
-                in.transferTo(out);
-            } catch (final IOException e) {
-                // Closed.
-            }
-        }
-    }
-
-    private void runUdpEcho() {
-        final byte[] buffer = new byte[2048];
-        while (!udpEcho_.isClosed()) {
-            try {
-                final DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
-                udpEcho_.receive(packet);
-                udpEcho_.send(new DatagramPacket(packet.getData(), packet.getLength(), packet.getSocketAddress()));
-            } catch (final IOException e) {
-                // Closed.
-            }
-        }
-    }
-
-    /**
-     * Just enough of a TCP client, speaking through the tunnel, to drive the server's
-     * userspace TCP endpoint: in-order data only, an ACK for every segment.
-     */
-    private static final class TunnelTcpClient {
-
-        private final TestIkeInitiator phone_;
-        private final int client_;
-        private final int clientPort_;
-        private final int server_;
-        private final int serverPort_;
-
-        private int sndNxt_ = Bytes.randomInt();
-        private int rcvNxt_;
-        private boolean finReceived_;
-
-        private TunnelTcpClient(
-                final TestIkeInitiator phone,
-                final int client,
-                final int clientPort,
-                final int server,
-                final int serverPort) {
-            phone_ = phone;
-            client_ = client;
-            clientPort_ = clientPort;
-            server_ = server;
-            serverPort_ = serverPort;
-        }
-
-        /* package */ void connect() throws IOException {
-            sendSegment(TcpSegment.SYN, new byte[0], 1360);
-            sndNxt_++;
-            final TcpSegment synAck = next();
-            if (synAck.has(TcpSegment.RST) || !synAck.has(TcpSegment.SYN) || synAck.acknowledgment() != sndNxt_) {
-                throw new IOException("Connection refused");
-            }
-            assertTrue(synAck.mss() > 0, "SYN-ACK must carry an MSS option");
-            rcvNxt_ = synAck.sequence() + 1;
-            sendSegment(TcpSegment.ACK, new byte[0], -1);
-        }
-
-        /* package */ void send(
-                final byte[] data) throws IOException {
-            for (int offset = 0; offset < data.length; offset += 1000) {
-                final byte[] chunk = Bytes.slice(data, offset, Math.min(1000, data.length - offset));
-                sendSegment(TcpSegment.ACK | TcpSegment.PSH, chunk, -1);
-                sndNxt_ += chunk.length;
-            }
-        }
-
-        /* package */ byte[] read(
-                final int length) throws IOException {
-            final ByteArrayOutputStream received = new ByteArrayOutputStream();
-            while (received.size() < length) {
-                final TcpSegment segment = next();
-                if (segment.payload().length > 0 && segment.sequence() == rcvNxt_) {
-                    received.writeBytes(segment.payload());
-                    rcvNxt_ += segment.payload().length;
-                }
-                if (segment.has(TcpSegment.FIN) && segment.sequence() + segment.payload().length == rcvNxt_) {
-                    rcvNxt_++;
-                    finReceived_ = true;
-                }
-                if (segment.payload().length > 0 || segment.has(TcpSegment.FIN)) {
-                    sendSegment(TcpSegment.ACK, new byte[0], -1);
-                }
-            }
-            return received.toByteArray();
-        }
-
-        /* package */ void close() throws IOException {
-            sendSegment(TcpSegment.FIN | TcpSegment.ACK, new byte[0], -1);
-            sndNxt_++;
-        }
-
-        /* package */ boolean awaitFin() throws IOException {
-            while (!finReceived_) {
-                final TcpSegment segment = next();
-                if (segment.has(TcpSegment.FIN)) {
-                    rcvNxt_ = segment.sequence() + segment.payload().length + 1;
-                    finReceived_ = true;
-                    sendSegment(TcpSegment.ACK, new byte[0], -1);
-                }
-            }
-            return true;
-        }
-
-        private TcpSegment next() throws IOException {
-            while (true) {
-                final byte[] packet = phone_.receivePacket();
-                final Ipv4.Header ip = Ipv4.parseHeader(packet);
-                if (ip.protocol() != Ipv4.PROTOCOL_TCP) {
-                    continue;
-                }
-                final TcpSegment segment = TcpSegment.parse(packet, ip);
-                if (segment.destinationPort() == clientPort_) {
-                    return segment;
-                }
-            }
-        }
-
-        private void sendSegment(
-                final int flags,
-                final byte[] payload,
-                final int mss) throws IOException {
-            phone_.sendPacket(TcpSegment.build(client_, clientPort_, server_, serverPort_, sndNxt_, rcvNxt_, flags,
-                    65_535, mss, payload, 1));
-        }
-
     }
 
 }

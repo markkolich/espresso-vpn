@@ -31,6 +31,7 @@ import com.google.common.collect.Lists;
 import espresso.crypto.Bytes;
 import espresso.crypto.CryptoException;
 import espresso.crypto.KeyExchange;
+import espresso.crypto.PrfAlgorithm;
 import espresso.ike.ExchangeType;
 import espresso.ike.IkeHeader;
 import espresso.ike.IkeMessage;
@@ -50,6 +51,7 @@ import espresso.ike.payload.TsPayload.TrafficSelector;
 import espresso.loop.Scheduler;
 import espresso.net.AddressPool;
 import espresso.net.Ipv4;
+import espresso.util.Logs;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -102,6 +104,27 @@ public final class IkeResponder {
     private static final int IKE_SPI_LENGTH = 8;
 
     /**
+     * Each authenticated client may hold this many IKE SAs (counting ones just replaced by a
+     * rekey); connecting again past it removes the oldest, so one client cannot drain the pool.
+     */
+    private static final int MAX_IKE_SAS_PER_CLIENT = 4;
+
+    /**
+     * Child SAs per IKE SA, counting ones a rekey has retired but the client has not yet deleted.
+     * Espresso runs one tunnel per client, so a handful is plenty.
+     */
+    private static final int MAX_CHILD_SAS_PER_IKE_SA = 4;
+
+    /**
+     * Stands in for the key of an unknown identity, so a failed IKE_AUTH costs the same work
+     * whether or not the identity exists, and timing does not reveal which ones do.
+     */
+    private static final byte[] UNKNOWN_CLIENT_KEY = Bytes.random(32);
+
+    private static final int COOKIE_VERSION_LENGTH = 1;
+    private static final long COOKIE_SECRET_LIFETIME_MILLIS = 5 * 60_000L;
+
+    /**
      * How long a rekeyed SA lingers if the client never deletes it.
      */
     private static final long REKEYED_LINGER_MILLIS = 60_000L;
@@ -113,6 +136,13 @@ public final class IkeResponder {
     private final Scheduler scheduler_;
     private final IntConsumer clientGone_;
     private final Stats stats_ = new Stats();
+
+    // COOKIE secrets (RFC 7296 2.6): the current one and the one before, so a cookie handed out
+    // just before a rotation still verifies.
+    private byte[] cookieSecret_ = Bytes.random(32);
+    private byte[] previousCookieSecret_ = cookieSecret_;
+    private int cookieVersion_;
+    private long cookieSecretCreatedAt_ = Long.MIN_VALUE;
 
     /**
      * Sends an IKE message to the client.
@@ -138,6 +168,8 @@ public final class IkeResponder {
      * @param idleTimeoutMillis how long an established IKE SA may go without hearing from the
      *     client (IKE or ESP) before it is deleted
      * @param dnsServer the DNS server handed out in the CP payload
+     * @param cookieThreshold once this many IKE SAs are half-open, a new IKE_SA_INIT must first
+     *     return a COOKIE (RFC 7296 2.6), which a spoofed source cannot
      */
     public record Settings(
             String serverIdentity,
@@ -146,7 +178,8 @@ public final class IkeResponder {
             int halfOpenLimit,
             long halfOpenTimeoutMillis,
             long idleTimeoutMillis,
-            int dnsServer) {
+            int dnsServer,
+            int cookieThreshold) {
 
     }
 
@@ -159,6 +192,7 @@ public final class IkeResponder {
         private final LongAdder authFailures_ = new LongAdder();
         private final LongAdder dropped_ = new LongAdder();
         private final LongAdder rekeys_ = new LongAdder();
+        private final LongAdder cookiesSent_ = new LongAdder();
 
         public long getEstablished() {
             return established_.sum();
@@ -174,6 +208,10 @@ public final class IkeResponder {
 
         public long getRekeys() {
             return rekeys_.sum();
+        }
+
+        public long getCookiesSent() {
+            return cookiesSent_.sum();
         }
 
     }
@@ -237,6 +275,10 @@ public final class IkeResponder {
                 drop("not a request from an initiator", peer);
                 return;
             }
+            if (header.initiatorSpi() == 0L) {
+                drop("initiator SPI of zero", peer);
+                return;
+            }
             if (header.exchangeType() == ExchangeType.IKE_SA_INIT.getValue()) {
                 if (header.responderSpi() == 0L && header.messageId() == 0L) {
                     onIkeSaInit(received, peer, natTraversal);
@@ -248,6 +290,11 @@ public final class IkeResponder {
             onEncryptedRequest(received, peer, natTraversal);
         } catch (final IkeParseException | CryptoException e) {
             drop(e.getMessage(), peer);
+        } catch (final RuntimeException e) {
+            // A bug, not hostile input we anticipated: drop the message rather than let it reach
+            // the listener, and say so loudly.
+            stats_.dropped_.increment();
+            LOG.warn("Failed to handle IKE message from {}", peer, e);
         }
     }
 
@@ -286,6 +333,15 @@ public final class IkeResponder {
         final byte[] nonceI = nonce.get().body();
         if (nonceI.length < MIN_NONCE_LENGTH || nonceI.length > MAX_NONCE_LENGTH) {
             drop("IKE_SA_INIT nonce of " + nonceI.length + " bytes", peer);
+            return;
+        }
+
+        if (registry_.halfOpenCount() >= settings_.cookieThreshold() && !hasValidCookie(request, nonceI, peer)) {
+            // Under load: answer statelessly, before any Diffie-Hellman. A real client retries with
+            // the cookie; a spoofed source never sees it.
+            stats_.cookiesSent_.increment();
+            sendInitError(header, peer, natTraversal, NotifyPayload.of(NotifyType.COOKIE,
+                    cookieFor(nonceI, peer, header.initiatorSpi())));
             return;
         }
 
@@ -341,6 +397,69 @@ public final class IkeResponder {
 
         LOG.debug("IKE_SA_INIT from {}: {}", peer, suite);
         transport_.sendIke(response, peer, natTraversal);
+    }
+
+    /**
+     * {@code Cookie = VersionIDofSecret | prf(secret, Ni | IPi | SPIi)} (RFC 7296 2.6). The secret
+     * rotates every few minutes; the previous one is still accepted.
+     */
+    private byte[] cookieFor(
+            final byte[] nonceI,
+            final InetSocketAddress peer,
+            final long spiI) {
+        rotateCookieSecret();
+        return cookie(cookieVersion_, cookieSecret_, nonceI, peer, spiI);
+    }
+
+    private static byte[] cookie(
+            final int version,
+            final byte[] secret,
+            final byte[] nonceI,
+            final InetSocketAddress peer,
+            final long spiI) {
+        return Bytes.concat(new byte[] {(byte) version}, PrfAlgorithm.HMAC_SHA2_256.apply(secret, nonceI,
+                peer.getAddress().getAddress(), Bytes.longToBytes(spiI)));
+    }
+
+    /**
+     * Whether the request starts with a COOKIE notify we issued to this peer for this nonce and
+     * initiator SPI (RFC 7296 2.6: it must be the first payload).
+     */
+    private boolean hasValidCookie(
+            final IkeMessage request,
+            final byte[] nonceI,
+            final InetSocketAddress peer) {
+        if (request.payloads().isEmpty() || request.payloads().get(0).type() != PayloadType.NOTIFY) {
+            return false;
+        }
+        final NotifyPayload notify = NotifyPayload.parse(request.payloads().get(0).body());
+        if (notify.type() != NotifyType.COOKIE || notify.data().length <= COOKIE_VERSION_LENGTH) {
+            return false;
+        }
+        rotateCookieSecret();
+        final int version = Byte.toUnsignedInt(notify.data()[0]);
+        final byte[] secret;
+        if (version == (cookieVersion_ & 0xFF)) {
+            secret = cookieSecret_;
+        } else if (version == ((cookieVersion_ - 1) & 0xFF)) {
+            secret = previousCookieSecret_;
+        } else {
+            return false;
+        }
+        final byte[] expected = cookie(version, secret, nonceI, peer, request.header().initiatorSpi());
+        return Bytes.constantTimeEquals(expected, notify.data());
+    }
+
+    private void rotateCookieSecret() {
+        final long now = scheduler_.now();
+        if (cookieSecretCreatedAt_ == Long.MIN_VALUE) {
+            cookieSecretCreatedAt_ = now;
+        } else if (now - cookieSecretCreatedAt_ >= COOKIE_SECRET_LIFETIME_MILLIS) {
+            previousCookieSecret_ = cookieSecret_;
+            cookieSecret_ = Bytes.random(32);
+            cookieVersion_ = (cookieVersion_ + 1) & 0xFF;
+            cookieSecretCreatedAt_ = now;
+        }
     }
 
     /**
@@ -456,106 +575,152 @@ public final class IkeResponder {
 
     // IKE_AUTH
 
+    /**
+     * The payloads of an IKE_AUTH request, all parsed up front. Nothing in the handler may fail
+     * once it starts changing state, or a malformed payload could leave an SA half updated with
+     * its virtual IP leaked (the Java counterpart of the parsing crashes in Libreswan's
+     * CVE-2023-23009 and CVE-2023-38710).
+     */
+    private record AuthRequest(
+            IdPayload idi,
+            AuthPayload auth,
+            String requestedServerId,
+            CpPayload cp,
+            SaPayload sa,
+            TsPayload tsi,
+            TsPayload tsr,
+            boolean initialContact,
+            boolean mobike,
+            boolean transportMode) {
+
+        public static AuthRequest parse(
+                final IkeMessage request) {
+            final List<NotifyPayload> notifies = request.notifies();
+            return new AuthRequest(
+                    request.first(PayloadType.IDI).map(p -> IdPayload.parse(p.body())).orElse(null),
+                    request.first(PayloadType.AUTH).map(p -> AuthPayload.parse(p.body())).orElse(null),
+                    request.first(PayloadType.IDR).map(p -> IdPayload.parse(p.body()).identity()).orElse(null),
+                    request.first(PayloadType.CP).map(p -> CpPayload.parse(p.body())).orElse(null),
+                    request.first(PayloadType.SA).map(p -> SaPayload.parse(p.body())).orElse(null),
+                    request.first(PayloadType.TSI).map(p -> TsPayload.parse(p.body())).orElse(null),
+                    request.first(PayloadType.TSR).map(p -> TsPayload.parse(p.body())).orElse(null),
+                    notifies.stream().anyMatch(n -> n.type() == NotifyType.INITIAL_CONTACT),
+                    notifies.stream().anyMatch(n -> n.type() == NotifyType.MOBIKE_SUPPORTED),
+                    notifies.stream().anyMatch(n -> n.type() == NotifyType.USE_TRANSPORT_MODE));
+        }
+
+    }
+
     private Response onIkeAuth(
             final IkeSa sa,
             final IkeMessage request) {
-        final Optional<Payload> idiPayload = request.first(PayloadType.IDI);
-        final Optional<Payload> authPayload = request.first(PayloadType.AUTH);
-        if (idiPayload.isEmpty() || authPayload.isEmpty()) {
+        // Throws IkeParseException, before anything has changed, if any payload is malformed.
+        final AuthRequest parsed = AuthRequest.parse(request);
+        if (parsed.idi() == null || parsed.auth() == null) {
             // No AUTH means the client wants EAP, which Espresso does not offer.
             return authenticationFailed(sa, "<no AUTH payload: EAP is not supported>");
         }
-        final IdPayload idi = IdPayload.parse(idiPayload.get().body());
-        final String identity = idi.identity();
-        final AuthPayload auth = AuthPayload.parse(authPayload.get().body());
+        final String identity = parsed.idi().identity();
         final Optional<byte[]> psk = settings_.psks().apply(identity);
-        if (psk.isEmpty() || auth.method() != AuthPayload.SHARED_KEY) {
-            return authenticationFailed(sa, identity);
-        }
 
         // AUTH = prf(prf(Shared Secret, "Key Pad for IKEv2"), <InitiatorSignedOctets>), where the
-        // signed octets are RealMessage1 | NonceRData | prf(SK_pi, RestOfInitIDPayload).
+        // signed octets are RealMessage1 | NonceRData | prf(SK_pi, RestOfInitIDPayload). Computed
+        // even for an unknown identity, so a rejection takes as long either way.
         final IkeSuite suite = sa.getSuite();
-        final byte[] padKey = suite.prf().apply(psk.get(), KEY_PAD);
-        final byte[] macedIdI = suite.prf().apply(sa.getKeys().skPi(), idi.encode());
-        if (!suite.prf().verify(auth.data(), padKey, sa.getInitRequest(), sa.getNonceR(), macedIdI)) {
+        final byte[] padKey = suite.prf().apply(psk.orElse(UNKNOWN_CLIENT_KEY), KEY_PAD);
+        final byte[] macedIdI = suite.prf().apply(sa.getKeys().skPi(), parsed.idi().encode());
+        final boolean verified = suite.prf().verify(parsed.auth().data(), padKey, sa.getInitRequest(),
+                sa.getNonceR(), macedIdI);
+        if (psk.isEmpty() || parsed.auth().method() != AuthPayload.SHARED_KEY || !verified) {
             return authenticationFailed(sa, identity);
         }
 
         final IdPayload idr = IdPayload.forIdentity(settings_.serverIdentity());
-        request.first(PayloadType.IDR)
-                .map(p -> IdPayload.parse(p.body()).identity())
-                .filter(wanted -> !wanted.equals(settings_.serverIdentity()))
-                .ifPresent(wanted -> LOG.warn(MISMATCHED_SERVER_ID, identity, wanted, settings_.serverIdentity()));
+        if (parsed.requestedServerId() != null && !parsed.requestedServerId().equals(settings_.serverIdentity())) {
+            LOG.warn(MISMATCHED_SERVER_ID, Logs.safe(identity), Logs.safe(parsed.requestedServerId()),
+                    settings_.serverIdentity());
+        }
         final byte[] macedIdR = suite.prf().apply(sa.getKeys().skPr(), idr.encode());
         final byte[] ourAuth = suite.prf().apply(padKey, sa.getInitResponse(), sa.getNonceI(), macedIdR);
 
+        // Authenticated: from here on nothing parses, so nothing can fail half way.
         sa.cancelHalfOpenTimer();
         registry_.promote(sa);
         sa.setIdentity(identity);
         sa.setState(IkeSa.State.ESTABLISHED);
         stats_.established_.increment();
 
-        if (request.findNotify(NotifyType.INITIAL_CONTACT).isPresent()) {
+        if (parsed.initialContact()) {
             // The client has no other SAs with us: anything left over from its previous
             // connection is stale.
-            for (final IkeSa stale : registry_.findEstablished(identity)) {
+            for (final IkeSa stale : registry_.findActive(identity)) {
                 if (stale != sa) {
                     LOG.info("Removing stale {} after INITIAL_CONTACT", stale);
                     delete(stale);
                 }
             }
         }
+        enforceSaLimit(sa, identity);
 
         final List<Payload> payloads = Lists.newArrayList();
         payloads.add(Payload.of(PayloadType.IDR, idr.encode()));
         payloads.add(Payload.of(PayloadType.AUTH, new AuthPayload(AuthPayload.SHARED_KEY, ourAuth).encode()));
-        payloads.addAll(createFirstChild(sa, request, identity));
-        if (settings_.mobike() && request.findNotify(NotifyType.MOBIKE_SUPPORTED).isPresent()) {
+        payloads.addAll(createFirstChild(sa, parsed, identity));
+        if (settings_.mobike() && parsed.mobike()) {
             sa.setMobike(true);
             payloads.add(notifyPayload(NotifyPayload.of(NotifyType.MOBIKE_SUPPORTED)));
         }
 
-        LOG.info("{} connected from {} with virtual IP {}", identity, sa.getPeer(),
+        LOG.info("{} connected from {} with virtual IP {}", Logs.safe(identity), sa.getPeer(),
                 sa.getVirtualIp() != 0 ? Ipv4.format(sa.getVirtualIp()) : "-");
         scheduleIdleCheck(sa);
         return Response.of(payloads);
+    }
+
+    /**
+     * Keeps one client from holding more than {@link #MAX_IKE_SAS_PER_CLIENT} IKE SAs (each with
+     * its own virtual IP) by removing its oldest.
+     */
+    private void enforceSaLimit(
+            final IkeSa sa,
+            final String identity) {
+        final List<IkeSa> others = registry_.findActive(identity).stream()
+                .filter(other -> other != sa)
+                .collect(ImmutableList.toImmutableList());
+        for (int i = 0; i <= others.size() - MAX_IKE_SAS_PER_CLIENT; i++) {
+            LOG.info("{} has too many IKE SAs; removing its oldest, {}", Logs.safe(identity), others.get(i));
+            delete(others.get(i));
+        }
     }
 
     private Response authenticationFailed(
             final IkeSa sa,
             final String identity) {
         stats_.authFailures_.increment();
-        LOG.warn("Authentication failed for '{}' from {}", identity, sa.getPeer());
+        LOG.warn("Authentication failed for '{}' from {}", Logs.safe(identity), sa.getPeer());
         return new Response(ImmutableList.of(notifyPayload(NotifyPayload.of(NotifyType.AUTHENTICATION_FAILED))),
                 () -> delete(sa));
     }
 
     /**
      * The CP, SA, TSi and TSr payloads that set up the first Child SA, or an error notify if it
-     * cannot be created (the IKE SA stays up either way, RFC 7296 1.2).
+     * cannot be created (the IKE SA stays up either way, RFC 7296 1.2). Works only on the
+     * already parsed request, so it cannot fail part way.
      */
     private List<Payload> createFirstChild(
             final IkeSa sa,
-            final IkeMessage request,
+            final AuthRequest parsed,
             final String identity) {
-        final Optional<Payload> cp = request.first(PayloadType.CP);
-        if (cp.isEmpty() || CpPayload.parse(cp.get().body()).cfgType() != CpPayload.CFG_REQUEST) {
+        if (parsed.cp() == null || parsed.cp().cfgType() != CpPayload.CFG_REQUEST) {
             return ImmutableList.of(notifyPayload(NotifyPayload.of(NotifyType.FAILED_CP_REQUIRED)));
         }
-        if (request.findNotify(NotifyType.USE_TRANSPORT_MODE).isPresent()) {
-            return ImmutableList.of(notifyPayload(NotifyPayload.of(NotifyType.NO_PROPOSAL_CHOSEN)));
-        }
-        final Optional<Payload> saPayload = request.first(PayloadType.SA);
-        final Optional<Payload> tsiPayload = request.first(PayloadType.TSI);
-        final Optional<Payload> tsrPayload = request.first(PayloadType.TSR);
-        if (saPayload.isEmpty() || tsiPayload.isEmpty() || tsrPayload.isEmpty()) {
+        if (parsed.transportMode() || parsed.sa() == null || parsed.tsi() == null || parsed.tsr() == null) {
             return ImmutableList.of(notifyPayload(NotifyPayload.of(NotifyType.NO_PROPOSAL_CHOSEN)));
         }
         final ProposalSelector.Selection<ChildSuite> selection = ProposalSelector.selectEsp(
-                SaPayload.parse(saPayload.get().body()), ProposalSelector.DhMode.IGNORE, 0);
+                parsed.sa(), ProposalSelector.DhMode.IGNORE, 0);
         if (!selection.isSelected()) {
-            LOG.info("No acceptable ESP proposal from {}", identity);
+            LOG.info("No acceptable ESP proposal from {}", Logs.safe(identity));
             return ImmutableList.of(notifyPayload(NotifyPayload.of(NotifyType.NO_PROPOSAL_CHOSEN)));
         }
 
@@ -565,8 +730,8 @@ public final class IkeResponder {
             return ImmutableList.of(notifyPayload(NotifyPayload.of(NotifyType.INTERNAL_ADDRESS_FAILURE)));
         }
         final int virtualIp = allocated.getAsInt();
-        final Optional<TsPayload> tsi = narrowInitiator(TsPayload.parse(tsiPayload.get().body()), virtualIp);
-        final Optional<TsPayload> tsr = narrowResponder(TsPayload.parse(tsrPayload.get().body()));
+        final Optional<TsPayload> tsi = narrowInitiator(parsed.tsi(), virtualIp);
+        final Optional<TsPayload> tsr = narrowResponder(parsed.tsr());
         if (tsi.isEmpty() || tsr.isEmpty()) {
             pool_.release(virtualIp);
             return ImmutableList.of(notifyPayload(NotifyPayload.of(NotifyType.TS_UNACCEPTABLE)));
@@ -740,12 +905,19 @@ public final class IkeResponder {
         }
         // The notify carries the SPI the client receives on, which is our outbound SPI.
         final int oldOutboundSpi = ByteBuffer.wrap(rekey.get().spi()).getInt();
+        // A Child SA already replaced by a rekey is not rekeyed again (RFC 7296 2.25): its
+        // replacement is.
         final Optional<ChildSa> old = sa.getChildren().stream()
-                .filter(c -> c.getOutboundSpi() == oldOutboundSpi)
+                .filter(c -> c.getOutboundSpi() == oldOutboundSpi && !c.isRetired())
                 .findFirst();
         if (old.isEmpty()) {
             return Response.of(ImmutableList.of(notifyPayload(new NotifyPayload(SaPayload.PROTOCOL_ESP,
                     rekey.get().spi(), NotifyType.CHILD_SA_NOT_FOUND, new byte[0]))));
+        }
+
+        if (sa.getChildren().size() >= MAX_CHILD_SAS_PER_IKE_SA) {
+            // Retired SAs are removed within a minute; the client can try again then.
+            return Response.error(NotifyType.TEMPORARY_FAILURE);
         }
 
         final ProposalSelector.DhMode dhMode = ke.isPresent()

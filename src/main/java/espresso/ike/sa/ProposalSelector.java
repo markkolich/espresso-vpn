@@ -35,6 +35,7 @@ import espresso.ike.payload.SaPayload;
 import espresso.ike.payload.SaPayload.Proposal;
 import espresso.ike.payload.SaPayload.Transform;
 
+import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -49,6 +50,12 @@ public final class ProposalSelector {
     private static final int DH_NONE = 0;
     private static final int ESN_NONE = 0;
     private static final int ESP_SPI_LENGTH = 4;
+
+    /**
+     * ESP SPIs 0-255 are reserved (RFC 4303 2.1). Zero would also be read as the non-ESP marker on
+     * the NAT-T port, turning our ESP packets into "IKE" at the client.
+     */
+    private static final int MIN_ESP_SPI = 256;
     private static final int IKE_SPI_LENGTH = 8;
 
     private ProposalSelector() {
@@ -105,7 +112,8 @@ public final class ProposalSelector {
         int fallbackGroup = 0;
         for (final Proposal proposal : sa.proposals()) {
             if (proposal.protocolId() != SaPayload.PROTOCOL_IKE
-                    || proposal.spi().length != (rekey ? IKE_SPI_LENGTH : 0)) {
+                    || proposal.spi().length != (rekey ? IKE_SPI_LENGTH : 0)
+                    || (rekey && ByteBuffer.wrap(proposal.spi()).getLong() == 0L)) {
                 continue;
             }
             final Optional<Transform> encr = selectEncryption(proposal);
@@ -149,7 +157,8 @@ public final class ProposalSelector {
             final int keGroup) {
         int fallbackGroup = 0;
         for (final Proposal proposal : sa.proposals()) {
-            if (proposal.protocolId() != SaPayload.PROTOCOL_ESP || proposal.spi().length != ESP_SPI_LENGTH) {
+            if (proposal.protocolId() != SaPayload.PROTOCOL_ESP || proposal.spi().length != ESP_SPI_LENGTH
+                    || Integer.compareUnsigned(ByteBuffer.wrap(proposal.spi()).getInt(), MIN_ESP_SPI) < 0) {
                 continue;
             }
             final Optional<Transform> encr = selectEncryption(proposal);

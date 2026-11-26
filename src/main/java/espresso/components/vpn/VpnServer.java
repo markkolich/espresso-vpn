@@ -116,7 +116,8 @@ public final class VpnServer implements CuracaoComponent {
                 (int) networkConfig.getConnectTimeout().toMillis(),
                 networkConfig.getTcpIdleTimeout().toMillis(),
                 networkConfig.getUdpIdleTimeout().toMillis(),
-                networkConfig.getDnsIdleTimeout().toMillis()), this::toClient);
+                networkConfig.getDnsIdleTimeout().toMillis(),
+                networkConfig.getMaxBufferedBytes()), this::toClient);
         responder_ = new IkeResponder(new IkeResponder.Settings(
                 ikeConfig.getServerId(),
                 id -> clientsConfig.find(id).map(c -> c.psk().getBytes(StandardCharsets.UTF_8)),
@@ -124,7 +125,8 @@ public final class VpnServer implements CuracaoComponent {
                 ikeConfig.getHalfOpenLimit(),
                 ikeConfig.getHalfOpenTimeout().toMillis(),
                 ikeConfig.getIdleTimeout().toMillis(),
-                pool_.getGateway()), registry_, pool_, this::sendIke, loop_, netStack_::clientGone);
+                pool_.getGateway(),
+                ikeConfig.getCookieThreshold()), registry_, pool_, this::sendIke, loop_, netStack_::clientGone);
 
         try {
             ikeChannel_ = bind(ikeConfig.getBindAddress(), false, ikeConfig.getMaxDatagramSize());
@@ -295,11 +297,13 @@ public final class VpnServer implements CuracaoComponent {
         final IkeResponder.Stats ike = responder_.getStats();
         final NetStack.Stats net = netStack_.getStats();
         // The live SA counts come from the registry, which only the event loop may read.
-        final int[] sas = loop_.call(() -> new int[] {countConnected(), registry_.halfOpenCount()},
-                CALL_TIMEOUT_MILLIS);
+        final long[] live = loop_.call(() -> new long[] {countConnected(), registry_.halfOpenCount(), pool_.inUse(),
+                netStack_.getBufferedBytes()}, CALL_TIMEOUT_MILLIS);
         return new Stats(
-                sas[0],
-                sas[1],
+                (int) live[0],
+                (int) live[1],
+                (int) live[2],
+                live[3],
                 counters_.datagrams_.sum(),
                 counters_.ikeMessages_.sum(),
                 counters_.espPackets_.sum(),
@@ -313,6 +317,7 @@ public final class VpnServer implements CuracaoComponent {
                 ike.getAuthFailures(),
                 ike.getDropped(),
                 ike.getRekeys(),
+                ike.getCookiesSent(),
                 net.getTcpFlows(),
                 net.getUdpFlows(),
                 net.getTcpFlowsOpened(),
@@ -365,6 +370,8 @@ public final class VpnServer implements CuracaoComponent {
      *     replaced by a rekey)
      * @param halfOpen IKE SAs past IKE_SA_INIT but not (yet) authenticated; each expires after
      *     {@code espresso.ike.half-open-timeout}
+     * @param addressesInUse virtual IPs allocated from the pool
+     * @param bufferedBytes TCP data the network stack holds right now, both directions
      * @param datagrams every datagram received, on either port
      * @param ikeMessages IKE messages handed to the responder
      * @param espPackets UDP encapsulated ESP packets
@@ -378,6 +385,7 @@ public final class VpnServer implements CuracaoComponent {
      * @param ikeAuthFailures IKE_AUTH requests that failed authentication
      * @param ikeDropped IKE messages dropped by the responder
      * @param rekeys IKE and Child SA rekeys
+     * @param cookiesSent COOKIE challenges sent to IKE_SA_INIT requests under load
      * @param tcpFlows open TCP flows
      * @param udpFlows open UDP flows
      * @param tcpFlowsOpened TCP flows opened since startup
@@ -387,6 +395,8 @@ public final class VpnServer implements CuracaoComponent {
     public record Stats(
             int connected,
             int halfOpen,
+            int addressesInUse,
+            long bufferedBytes,
             long datagrams,
             long ikeMessages,
             long espPackets,
@@ -400,6 +410,7 @@ public final class VpnServer implements CuracaoComponent {
             long ikeAuthFailures,
             long ikeDropped,
             long rekeys,
+            long cookiesSent,
             int tcpFlows,
             int udpFlows,
             long tcpFlowsOpened,

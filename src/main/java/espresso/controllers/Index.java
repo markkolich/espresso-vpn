@@ -206,6 +206,9 @@ public final class Index {
         return ImmutableList.of(
                 new Row("Connected clients", String.valueOf(s.connected())),
                 new Row("Half-open IKE SAs", String.valueOf(s.halfOpen())),
+                new Row("Virtual IPs in use", String.valueOf(s.addressesInUse())),
+                new Row("COOKIE challenges sent", String.valueOf(s.cookiesSent())),
+                new Row("TCP data buffered", bytes(s.bufferedBytes())),
                 new Row("IKE SAs established", String.valueOf(s.ikeSasEstablished())),
                 new Row("Authentication failures", String.valueOf(s.ikeAuthFailures())),
                 new Row("Rekeys", String.valueOf(s.rekeys())),

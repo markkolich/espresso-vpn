@@ -1,0 +1,386 @@
+/*
+ * Copyright (c) 2026 Mark S. Kolich
+ * https://mark.koli.ch
+ *
+ * Permission is hereby granted, free of charge, to any person
+ * obtaining a copy of this software and associated documentation
+ * files (the "Software"), to deal in the Software without
+ * restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following
+ * conditions:
+ *
+ * The above copyright notice and this permission notice shall be
+ * included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+ * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+ * OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+package espresso;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.Lists;
+import espresso.crypto.Bytes;
+import espresso.ike.ExchangeType;
+import espresso.ike.IkeHeader;
+import espresso.ike.IkeMessage;
+import espresso.ike.NotifyType;
+import espresso.ike.Payload;
+import espresso.ike.PayloadType;
+import espresso.ike.payload.AuthPayload;
+import espresso.ike.payload.KePayload;
+import espresso.ike.payload.NotifyPayload;
+import espresso.ike.payload.SaPayload;
+import espresso.net.Ipv4;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.util.List;
+import java.util.function.UnaryOperator;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Hostile and malformed input on the VPN side, modelled on recent IPsec CVEs. Each test feeds
+ * the server what crashed, leaked or confused another implementation, and checks that Espresso
+ * drops or rejects it, leaves no state behind, and keeps serving.
+ */
+public final class HardeningEndToEndTest extends AbstractEndToEndTest {
+
+    private static final String ALICE = "alice";
+    private static final String ALICE_KEY = "alice-test-key-0123456789abcdef";
+
+    /**
+     * Long enough for the server to answer on loopback, short enough to assert silence.
+     */
+    private static final int SILENCE_MILLIS = 500;
+
+    public HardeningEndToEndTest() {
+        super("espresso-test.conf");
+    }
+
+    /**
+     * Libreswan CVE-2023-23009 crashed on traffic selectors with invalid parameters. In Espresso an
+     * IPv4 selector with 1 byte "addresses" used to throw half way through IKE_AUTH: the SA was
+     * already established and an address allocated, but no response went out. It must now be
+     * rejected before anything changes, so a correct retry on the same SA still works.
+     */
+    @Test
+    public void malformedTrafficSelectorChangesNothing() throws Exception {
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            final int addressesBefore = stats().path("addressesInUse").asInt();
+            phone.setTimeout(SILENCE_MILLIS);
+            assertThrows(IOException.class, () -> phone.connect(ALICE, ALICE_KEY,
+                    replace(PayloadType.TSI, shortIpv4Selector())), "a malformed IKE_AUTH gets no answer");
+
+            assertNull(findEstablished(ALICE), "nothing was established");
+            assertEquals(addressesBefore, stats().path("addressesInUse").asInt(), "no address leaked");
+
+            // The SA is untouched: a correct IKE_AUTH on it (the same message ID) still works.
+            phone.setTimeout(5_000);
+            final IkeMessage response = phone.auth(ALICE, ALICE_KEY, UnaryOperator.identity());
+            assertTrue(response.first(PayloadType.AUTH).isPresent());
+            assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 1)).source());
+            phone.disconnect();
+        }
+    }
+
+    /**
+     * Libreswan CVE-2023-38710 crashed on a REKEY_SA notify with an invalid SPI size.
+     */
+    @Test
+    public void rekeyNotifyWithWrongSpiSizeIsRejected() throws Exception {
+        try (TestIkeInitiator phone = connected("bob@example.com", "bob-test-key-0123456789abcdef")) {
+            final IkeMessage response = phone.rawRequest(ExchangeType.CREATE_CHILD_SA, ImmutableList.of(
+                    Payload.of(PayloadType.NOTIFY, new NotifyPayload(SaPayload.PROTOCOL_ESP, Bytes.random(8),
+                    NotifyType.REKEY_SA, new byte[0]).encode()),
+                    Payload.of(PayloadType.SA, espProposalWithSpi(0x12345)),
+                    Payload.of(PayloadType.NONCE, Bytes.random(32))));
+
+            assertTrue(response.findNotify(NotifyType.INVALID_SYNTAX).isPresent(), "got " + response.payloads());
+            assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 1)).source(), "the tunnel is unaffected");
+        }
+    }
+
+    /**
+     * A Child SA already replaced by a rekey must not be rekeyed again (RFC 7296 2.25), the area
+     * of strongSwan's rekey-collision bugs: the client gets CHILD_SA_NOT_FOUND.
+     */
+    @Test
+    public void retiredChildSaCannotBeRekeyedAgain() throws Exception {
+        try (TestIkeInitiator phone = connected("carol", "carol-test-key-0123456789abcdef")) {
+            final int retired = phone.childInboundSpi();
+            assertTrue(phone.rekeyChildKeepingOld().first(PayloadType.SA).isPresent());
+
+            final IkeMessage again = phone.rekeyChild(retired);
+            assertTrue(again.findNotify(NotifyType.CHILD_SA_NOT_FOUND).isPresent(), "got " + again.payloads());
+            assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 1)).source());
+        }
+    }
+
+    /**
+     * Rekeying without ever deleting the old SAs cannot pile up Child SAs without bound.
+     */
+    @Test
+    public void childSasPerIkeSaAreBounded() throws Exception {
+        try (TestIkeInitiator phone = connected("dave", "dave-test-key-0123456789abcdef")) {
+            int rekeys = 0;
+            boolean refused = false;
+            for (int i = 0; i < 10 && !refused; i++) {
+                final IkeMessage response = phone.rekeyChildKeepingOld();
+                if (response.findNotify(NotifyType.TEMPORARY_FAILURE).isPresent()) {
+                    refused = true;
+                } else {
+                    assertTrue(response.first(PayloadType.SA).isPresent());
+                    rekeys++;
+                }
+            }
+            assertTrue(refused, "the server must eventually refuse more Child SAs");
+            assertEquals(3, rekeys, "the first SA plus three replacements, then no more");
+            assertTrue(findEstablished("dave").path("children").size() <= 4);
+            assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 1)).source(), "the current tunnel still works");
+        }
+    }
+
+    /**
+     * One client connecting again and again (without INITIAL_CONTACT) cannot hold more than four
+     * IKE SAs, or drain the address pool: the oldest are removed.
+     */
+    @Test
+    public void ikeSasPerClientAreBounded() throws Exception {
+        final List<TestIkeInitiator> phones = Lists.newArrayList();
+        try {
+            for (int i = 0; i < 6; i++) {
+                final TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
+                phones.add(phone);
+                final IkeMessage response = phone.connect("erin", "erin-test-key-0123456789abcdef",
+                        without(NotifyType.INITIAL_CONTACT));
+                assertTrue(response.first(PayloadType.AUTH).isPresent());
+            }
+
+            long active = 0;
+            for (final JsonNode sa : getJson("/sas").path("sas")) {
+                if ("erin".equals(sa.path("identity").asText())) {
+                    active++;
+                }
+            }
+            assertEquals(4, active, "at most four IKE SAs per client");
+
+            // The newest works; the oldest was removed, so its tunnel no longer answers.
+            assertEquals(GATEWAY, Ipv4.parseHeader(ping(phones.get(5), 1)).source());
+            phones.get(0).setTimeout(SILENCE_MILLIS);
+            assertThrows(IOException.class, () -> ping(phones.get(0), 2));
+        } finally {
+            phones.forEach(TestIkeInitiator::close);
+        }
+    }
+
+    /**
+     * RFC 7296 2.1: the initiator's SPI is never zero.
+     */
+    @Test
+    public void zeroInitiatorSpiCreatesNoState() throws Exception {
+        try (TestIkeInitiator scanner = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            final long dropped = stats().path("ikeDropped").asLong();
+            final int halfOpen = stats().path("halfOpen").asInt();
+            final IkeHeader header = new IkeHeader(0L, 0L, 0, 2, 0, ExchangeType.IKE_SA_INIT.getValue(),
+                    IkeHeader.FLAG_INITIATOR, 0L, 0L);
+            scanner.sendRaw(IkeMessage.encode(header,
+                    ImmutableList.of(Payload.of(PayloadType.NONCE, Bytes.random(32)))));
+
+            awaitStat("ikeDropped", dropped + 1);
+            assertEquals(halfOpen, stats().path("halfOpen").asInt());
+        }
+    }
+
+    /**
+     * ESP SPI 0 is reserved, and on the NAT-T port it is the non-ESP marker: sending ESP with it
+     * would make the client read our packets as IKE. Such a proposal gets no Child SA, and no
+     * address is allocated for it.
+     */
+    @Test
+    public void reservedEspSpiIsRefused() throws Exception {
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            final int addressesBefore = stats().path("addressesInUse").asInt();
+            final IkeMessage response = phone.connect("bob@example.com", "bob-test-key-0123456789abcdef",
+                    replace(PayloadType.SA, espProposalWithSpi(0)));
+
+            assertTrue(response.first(PayloadType.AUTH).isPresent(), "the IKE SA itself is fine");
+            assertTrue(response.first(PayloadType.SA).isEmpty(), "but there is no Child SA");
+            assertTrue(response.findNotify(NotifyType.NO_PROPOSAL_CHOSEN).isPresent());
+            assertEquals(addressesBefore, stats().path("addressesInUse").asInt());
+            phone.disconnect();
+        }
+    }
+
+    /**
+     * Libreswan CVE-2026-12413 crashed reassembling malformed IKE fragments. Espresso does not
+     * offer fragmentation (RFC 7383), so an SKF payload is never reassembled: the message is
+     * dropped, and the half-open SA is unaffected.
+     */
+    @Test
+    public void ikeFragmentsAreNeverReassembled() throws Exception {
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            phone.initOnly();
+            final long dropped = stats().path("ikeDropped").asLong();
+            final byte[] fragmentBody = Bytes.concat(new byte[] {0, 1, 0, 2}, Bytes.random(80));
+            phone.sendRawIke(IkeMessage.encode(phone.header(ExchangeType.IKE_AUTH, 1L),
+                    ImmutableList.of(Payload.of(PayloadType.SKF, fragmentBody))));
+
+            awaitStat("ikeDropped", dropped + 1);
+            final IkeMessage response = phone.auth("carol", "carol-test-key-0123456789abcdef",
+                    UnaryOperator.identity());
+            assertTrue(response.first(PayloadType.AUTH).isPresent(), "a real IKE_AUTH still works afterwards");
+            phone.disconnect();
+        }
+    }
+
+    /**
+     * Libreswan CVE-2026-50722 crashed on certain signature AUTH payloads. Espresso only does PSK:
+     * any other method, or garbage data, is an authentication failure; an AUTH payload too short
+     * to parse is dropped without touching the SA.
+     */
+    @Test
+    public void unexpectedAuthPayloadsAreRejected() throws Exception {
+        final byte[] rsaGarbage = new AuthPayload(1, Bytes.random(2048)).encode();
+        final byte[] emptyPsk = new AuthPayload(AuthPayload.SHARED_KEY, new byte[0]).encode();
+        for (final byte[] auth : ImmutableList.of(rsaGarbage, emptyPsk)) {
+            try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+                final IkeMessage response = phone.connect(ALICE, ALICE_KEY, replace(PayloadType.AUTH, auth));
+                assertTrue(response.findNotify(NotifyType.AUTHENTICATION_FAILED).isPresent());
+            }
+        }
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            phone.setTimeout(SILENCE_MILLIS);
+            assertThrows(IOException.class, () -> phone.connect(ALICE, ALICE_KEY,
+                    replace(PayloadType.AUTH, new byte[] {2, 0})));
+            phone.setTimeout(5_000);
+            assertTrue(phone.auth(ALICE, ALICE_KEY, UnaryOperator.identity()).first(PayloadType.AUTH).isPresent());
+            phone.disconnect();
+        }
+    }
+
+    /**
+     * strongSwan CVE-2023-41913 overflowed a buffer on a KE payload of the wrong size. Espresso
+     * checks the size for the group and creates no state.
+     */
+    @Test
+    public void wrongSizeKeyExchangeCreatesNoState() throws Exception {
+        try (TestIkeInitiator scanner = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            final long dropped = stats().path("ikeDropped").asLong();
+            final int halfOpen = stats().path("halfOpen").asInt();
+            final IkeHeader header = new IkeHeader(Bytes.randomLong(), 0L, 0, 2, 0,
+                    ExchangeType.IKE_SA_INIT.getValue(), IkeHeader.FLAG_INITIATOR, 0L, 0L);
+            final SaPayload sa = new SaPayload(ImmutableList.of(new SaPayload.Proposal(1, SaPayload.PROTOCOL_IKE,
+                    new byte[0], TestIkeInitiator.PROFILE_SUITE.transforms())));
+            scanner.sendRaw(IkeMessage.encode(header, ImmutableList.of(
+                    Payload.of(PayloadType.SA, sa.encode()),
+                    Payload.of(PayloadType.KE, new KePayload(19, Bytes.random(10)).encode()),
+                    Payload.of(PayloadType.NONCE, Bytes.random(32)))));
+
+            awaitStat("ikeDropped", dropped + 1);
+            assertEquals(halfOpen, stats().path("halfOpen").asInt());
+        }
+    }
+
+    /**
+     * Requests out of order for the SA's state (the class of strongSwan's IKEv2 state machine
+     * issues): nothing but IKE_AUTH is answered before authentication.
+     */
+    @Test
+    public void onlyIkeAuthIsAcceptedBeforeAuthentication() throws Exception {
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            phone.initOnly();
+            phone.setTimeout(SILENCE_MILLIS);
+            assertThrows(IOException.class, () -> phone.rawRequest(ExchangeType.CREATE_CHILD_SA,
+                    ImmutableList.of(Payload.of(PayloadType.NONCE, Bytes.random(32)))));
+            phone.setTimeout(5_000);
+            assertTrue(phone.auth("carol", "carol-test-key-0123456789abcdef", UnaryOperator.identity())
+                    .first(PayloadType.AUTH).isPresent());
+
+            // And IKE_AUTH is not accepted again once authenticated.
+            phone.setTimeout(SILENCE_MILLIS);
+            assertThrows(IOException.class, () -> phone.rawRequest(ExchangeType.IKE_AUTH, ImmutableList.of()));
+        }
+    }
+
+    // Helpers
+
+    private TestIkeInitiator connected(
+            final String identity,
+            final String psk) throws IOException {
+        final TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
+        assertTrue(phone.connect(identity, psk).first(PayloadType.AUTH).isPresent());
+        return phone;
+    }
+
+    private JsonNode stats() throws Exception {
+        return getJson("/status").path("ike").path("stats");
+    }
+
+    private void awaitStat(
+            final String name,
+            final long atLeast) throws Exception {
+        final long deadline = System.currentTimeMillis() + 5_000L;
+        while (stats().path(name).asLong() < atLeast && System.currentTimeMillis() < deadline) {
+            Thread.sleep(25L);
+        }
+        assertTrue(stats().path(name).asLong() >= atLeast, name + " never reached " + atLeast);
+    }
+
+    private JsonNode findEstablished(
+            final String identity) throws Exception {
+        for (final JsonNode sa : getJson("/sas").path("sas")) {
+            if (identity.equals(sa.path("identity").asText()) && "ESTABLISHED".equals(sa.path("state").asText())) {
+                return sa;
+            }
+        }
+        return null;
+    }
+
+    private static UnaryOperator<List<Payload>> replace(
+            final int type,
+            final byte[] body) {
+        return payloads -> payloads.stream()
+                .map(p -> p.type() == type ? Payload.of(type, body) : p)
+                .collect(ImmutableList.toImmutableList());
+    }
+
+    private static UnaryOperator<List<Payload>> without(
+            final int notifyType) {
+        return payloads -> payloads.stream()
+                .filter(p -> p.type() != PayloadType.NOTIFY || NotifyPayload.parse(p.body()).type() != notifyType)
+                .collect(ImmutableList.toImmutableList());
+    }
+
+    /**
+     * A TS payload whose one IPv4 selector carries 1 byte addresses.
+     */
+    private static byte[] shortIpv4Selector() {
+        return ByteBuffer.allocate(14)
+                .put((byte) 1).put(new byte[3])
+                .put((byte) 7).put((byte) 0).putShort((short) 10).putShort((short) 0).putShort((short) 0xFFFF)
+                .put((byte) 10).put((byte) 10)
+                .array();
+    }
+
+    private static byte[] espProposalWithSpi(
+            final int spi) {
+        return new SaPayload(ImmutableList.of(new SaPayload.Proposal(1, SaPayload.PROTOCOL_ESP, Bytes.intToBytes(spi),
+                TestIkeInitiator.PROFILE_CHILD_SUITE.transforms()))).encode();
+    }
+
+}

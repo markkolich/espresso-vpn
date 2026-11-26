@@ -75,6 +75,7 @@ public final class EspressoNetworkConfig implements NetworkConfig {
     private final Duration tcpIdleTimeout_;
     private final Duration udpIdleTimeout_;
     private final Duration dnsIdleTimeout_;
+    private final long maxBufferedBytes_;
 
     @Injectable
     public EspressoNetworkConfig(
@@ -99,6 +100,7 @@ public final class EspressoNetworkConfig implements NetworkConfig {
         tcpIdleTimeout_ = config.getDuration(TCP_IDLE_TIMEOUT_PROP);
         udpIdleTimeout_ = config.getDuration(UDP_IDLE_TIMEOUT_PROP);
         dnsIdleTimeout_ = config.getDuration(DNS_IDLE_TIMEOUT_PROP);
+        maxBufferedBytes_ = config.getBytes(MAX_BUFFERED_BYTES_PROP);
     }
 
     private static InetSocketAddress resolveDns(
@@ -167,6 +169,11 @@ public final class EspressoNetworkConfig implements NetworkConfig {
     @Override
     public Duration getDnsIdleTimeout() {
         return dnsIdleTimeout_;
+    }
+
+    @Override
+    public long getMaxBufferedBytes() {
+        return maxBufferedBytes_;
     }
 
 }

@@ -48,6 +48,7 @@ public final class NotifyType {
     public static final int INITIAL_CONTACT = 16384;
     public static final int NAT_DETECTION_SOURCE_IP = 16388;
     public static final int NAT_DETECTION_DESTINATION_IP = 16389;
+    public static final int COOKIE = 16390;
     public static final int USE_TRANSPORT_MODE = 16391;
     public static final int REKEY_SA = 16393;
     public static final int MOBIKE_SUPPORTED = 16396;

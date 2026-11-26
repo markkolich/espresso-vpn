@@ -57,6 +57,7 @@ public final class EspressoIkeConfig implements IkeConfig {
     private final int halfOpenLimit_;
     private final Duration halfOpenTimeout_;
     private final Duration idleTimeout_;
+    private final int cookieThreshold_;
 
     @Injectable
     public EspressoIkeConfig(
@@ -74,6 +75,7 @@ public final class EspressoIkeConfig implements IkeConfig {
         halfOpenLimit_ = config.getInt(HALF_OPEN_LIMIT_PROP);
         halfOpenTimeout_ = config.getDuration(HALF_OPEN_TIMEOUT_PROP);
         idleTimeout_ = config.getDuration(IDLE_TIMEOUT_PROP);
+        cookieThreshold_ = config.getInt(COOKIE_THRESHOLD_PROP);
     }
 
     /* package */ static InetSocketAddress toSocketAddress(
@@ -128,6 +130,11 @@ public final class EspressoIkeConfig implements IkeConfig {
     @Override
     public Duration getIdleTimeout() {
         return idleTimeout_;
+    }
+
+    @Override
+    public int getCookieThreshold() {
+        return cookieThreshold_;
     }
 
 }

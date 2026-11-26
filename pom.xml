@@ -171,21 +171,6 @@
         </dependency>
 
         <!--
-            The JDK's JCA provides the IKEv2 and ESP crypto (AES-GCM/CBC, HMAC-SHA2, ECDH, X25519,
-            RSA). Bouncy Castle covers what it does not: X.509/PEM handling for the server
-            certificate and .mobileconfig signing (bcpkix), and MD4/DES for EAP-MSCHAPv2 (bcprov).
-            Both are pinned to one version by kolich-parent; mixed versions break PEM key loading.
-        -->
-        <dependency>
-            <groupId>org.bouncycastle</groupId>
-            <artifactId>bcprov-jdk18on</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.bouncycastle</groupId>
-            <artifactId>bcpkix-jdk18on</artifactId>
-        </dependency>
-
-        <!--
             Netty drives Espresso's single event loop: the IKE/ESP UDP sockets, and the upstream
             TCP/UDP sockets the userspace network stack opens on behalf of VPN clients. Only the NIO
             transport is used, so the same JAR runs anywhere (Netty ships no 32-bit ARM epoll).

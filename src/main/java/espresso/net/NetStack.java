@@ -27,6 +27,7 @@
 package espresso.net;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.Sets;
 import com.google.common.collect.Maps;
 import espresso.loop.NettyLoop;
 import espresso.loop.Scheduler.Cancellable;
@@ -43,6 +44,8 @@ import org.slf4j.LoggerFactory;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.util.Map;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -94,6 +97,13 @@ public final class NetStack {
     private final Map<FlowKey, UdpFlow> udp_ = Maps.newHashMap();
     private final Map<Integer, Integer> flowsPerClient_ = Maps.newHashMap();
 
+    /**
+     * TCP data held right now across every flow: unacknowledged data for clients plus data
+     * accepted from clients that the upstream sockets have not written yet.
+     */
+    private long bufferedBytes_;
+    private final Set<TcpFlow> waitingForBudget_ = Sets.newLinkedHashSet();
+
     private int ipId_;
     private Cancellable reaper_;
 
@@ -120,6 +130,7 @@ public final class NetStack {
      * @param tcpIdleTimeoutMillis how long an established TCP flow may be idle
      * @param udpIdleTimeoutMillis how long a UDP flow may be idle
      * @param dnsIdleTimeoutMillis how long a UDP flow to port 53 may be idle
+     * @param maxBufferedBytes the most TCP data held for all clients together, both directions
      */
     public record Settings(
             Cidr pool,
@@ -129,7 +140,8 @@ public final class NetStack {
             int connectTimeoutMillis,
             long tcpIdleTimeoutMillis,
             long udpIdleTimeoutMillis,
-            long dnsIdleTimeoutMillis) {
+            long dnsIdleTimeoutMillis,
+            long maxBufferedBytes) {
 
     }
 
@@ -406,6 +418,38 @@ public final class NetStack {
         reaper_ = loop_.schedule(REAP_INTERVAL_MILLIS, this::reapIdleFlows);
     }
 
+    // Buffer budget: without it one client opening many flows to fast servers, and never
+    // acknowledging, could make the stack hold more than the heap.
+
+    /* package */ long remainingBufferBudget() {
+        return settings_.maxBufferedBytes() - bufferedBytes_;
+    }
+
+    public long getBufferedBytes() {
+        return bufferedBytes_;
+    }
+
+    /* package */ void reserveBuffered(
+            final long bytes) {
+        bufferedBytes_ += bytes;
+    }
+
+    /* package */ void releaseBuffered(
+            final long bytes) {
+        bufferedBytes_ = Math.max(0L, bufferedBytes_ - bytes);
+        // Wake waiting flows once a quarter of the budget is free, not on every byte.
+        if (!waitingForBudget_.isEmpty() && remainingBufferBudget() >= settings_.maxBufferedBytes() / 4) {
+            final List<TcpFlow> waiting = ImmutableList.copyOf(waitingForBudget_);
+            waitingForBudget_.clear();
+            waiting.forEach(TcpFlow::onBufferBudgetAvailable);
+        }
+    }
+
+    /* package */ void waitForBufferBudget(
+            final TcpFlow flow) {
+        waitingForBudget_.add(flow);
+    }
+
     // Plumbing for flows
 
     /* package */ long now() {
@@ -460,6 +504,7 @@ public final class NetStack {
 
     /* package */ void removeTcp(
             final TcpFlow flow) {
+        waitingForBudget_.remove(flow);
         if (tcp_.remove(flow.getKey(), flow)) {
             releaseFlow(flow.getKey().clientIp());
             stats_.tcpFlows_ = tcp_.size();

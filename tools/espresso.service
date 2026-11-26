@@ -11,7 +11,7 @@
 #
 # To deploy a new build, scp the JAR over the old one and: sudo systemctl restart espresso
 [Unit]
-Description=Espresso
+Description=Espresso VPN
 After=network.target dnsmasq.service
 
 [Service]

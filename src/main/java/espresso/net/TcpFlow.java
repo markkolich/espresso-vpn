@@ -233,7 +233,9 @@ final class TcpFlow {
                 finAcked_ = true;
                 acked--;
             }
-            sendBuffer_.skipBytes(Math.min(acked, sendBuffer_.readableBytes()));
+            final int released = Math.min(acked, sendBuffer_.readableBytes());
+            sendBuffer_.skipBytes(released);
+            stack_.releaseBuffered(released);
             sendBuffer_.discardSomeReadBytes();
             sndUna_ = ack;
 
@@ -287,7 +289,10 @@ final class TcpFlow {
         final int fresh = payload.length - skip;
         final int accepted = Math.min(fresh, window());
         if (accepted > 0) {
-            channel_.writeAndFlush(Unpooled.wrappedBuffer(payload, skip, accepted));
+            // Counted against the stack's buffer budget until the socket has written it.
+            stack_.reserveBuffered(accepted);
+            channel_.writeAndFlush(Unpooled.wrappedBuffer(payload, skip, accepted))
+                    .addListener(f -> stack_.releaseBuffered(accepted));
             rcvNxt_ += accepted;
         }
         if (fin && accepted == fresh) {
@@ -452,14 +457,33 @@ final class TcpFlow {
         if (channel_ == null || !channel_.isActive() || clientFin_) {
             return clientFin_ ? 0 : MAX_WINDOW;
         }
-        return (int) Math.max(0L, Math.min(MAX_WINDOW, channel_.bytesBeforeUnwritable()));
+        // The smaller of the socket's room and what is left of the stack-wide buffer budget.
+        final long room = Math.min(channel_.bytesBeforeUnwritable(), stack_.remainingBufferBudget());
+        return (int) Math.max(0L, Math.min(MAX_WINDOW, room));
     }
 
     private void requestRead() {
-        if (state_ == State.ESTABLISHED && !upstreamEof_ && !readPending_ && channel_.isActive()
-                && sendBuffer_.readableBytes() < MAX_SEND_BUFFER) {
-            readPending_ = true;
-            channel_.read();
+        if (state_ != State.ESTABLISHED || upstreamEof_ || readPending_ || !channel_.isActive()
+                || sendBuffer_.readableBytes() >= MAX_SEND_BUFFER) {
+            return;
+        }
+        if (stack_.remainingBufferBudget() <= 0L) {
+            // Every flow together is holding as much as the stack allows: wait to be woken.
+            stack_.waitForBufferBudget(this);
+            return;
+        }
+        readPending_ = true;
+        channel_.read();
+    }
+
+    /**
+     * Called by the stack once buffer budget is free again: resume reading, and tell the client
+     * the window may have reopened.
+     */
+    /* package */ void onBufferBudgetAvailable() {
+        if (state_ == State.ESTABLISHED) {
+            sendAck();
+            requestRead();
         }
     }
 
@@ -496,6 +520,7 @@ final class TcpFlow {
             channel_.close();
         }
         if (sendBuffer_.refCnt() > 0) {
+            stack_.releaseBuffered(sendBuffer_.readableBytes());
             sendBuffer_.release();
         }
         stack_.removeTcp(this);
@@ -530,6 +555,7 @@ final class TcpFlow {
             final ByteBuf data = (ByteBuf) msg;
             try {
                 if (state_ != State.CLOSED) {
+                    stack_.reserveBuffered(data.readableBytes());
                     sendBuffer_.writeBytes(data);
                     lastActivity_ = stack_.now();
                 }

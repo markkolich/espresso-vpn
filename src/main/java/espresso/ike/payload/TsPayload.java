@@ -48,6 +48,7 @@ public record TsPayload(
     private static final int FIXED_LENGTH = 4;
     private static final int SELECTOR_HEADER_LENGTH = 8;
     private static final int IPV4_LENGTH = 4;
+    private static final int IPV6_LENGTH = 16;
     private static final int MAX_PORT = 0xFFFF;
 
     /**
@@ -125,6 +126,13 @@ public record TsPayload(
                 if (length < SELECTOR_HEADER_LENGTH || (length - SELECTOR_HEADER_LENGTH) % 2 != 0
                         || start + length > body.length) {
                     throw new IkeParseException("Invalid traffic selector length " + length);
+                }
+                // An address range of the wrong size is malformed, not merely unusual: later code
+                // reads IPv4 selectors as 4 byte addresses (cf. Libreswan CVE-2023-23009).
+                if ((type == TS_IPV4_ADDR_RANGE && addressLength != IPV4_LENGTH)
+                        || (type == TS_IPV6_ADDR_RANGE && addressLength != IPV6_LENGTH)) {
+                    throw new IkeParseException("Traffic selector type " + type + " with " + addressLength
+                            + " byte addresses");
                 }
                 final byte[] startAddress = new byte[addressLength];
                 final byte[] endAddress = new byte[addressLength];
