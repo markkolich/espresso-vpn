@@ -43,6 +43,7 @@ public interface ClientsConfig {
     String PSK_PROP = "psk";
     String PPK_PROP = "ppk";
     String PPK_REQUIRED_PROP = "ppk-required";
+    String ON_DEMAND_PROP = "on-demand";
 
     /**
      * One allowed device.
@@ -52,12 +53,15 @@ public interface ClientsConfig {
      * @param ppk its post-quantum preshared key (RFC 8784), base64 as configured, or null for
      *     none; the decoded bytes are the key
      * @param ppkRequired whether, having a PPK, the device must use it to connect
+     * @param onDemand whether this device's profile turns on Connect On Demand, overriding
+     *     {@code espresso.profile.on-demand}; null to follow it
      */
     record Client(
             String id,
             String psk,
             String ppk,
-            boolean ppkRequired) {
+            boolean ppkRequired,
+            Boolean onDemand) {
 
         /**
          * A device with only a pre-shared key.
@@ -65,7 +69,27 @@ public interface ClientsConfig {
         public Client(
                 final String id,
                 final String psk) {
-            this(id, psk, null, false);
+            this(id, psk, null, false, null);
+        }
+
+        /**
+         * A device with a pre-shared key and a post-quantum preshared key.
+         */
+        public Client(
+                final String id,
+                final String psk,
+                final String ppk,
+                final boolean ppkRequired) {
+            this(id, psk, ppk, ppkRequired, null);
+        }
+
+        /**
+         * Whether this device's profile turns on Connect On Demand: its own setting if it has one,
+         * else {@code defaultOnDemand} ({@code espresso.profile.on-demand}).
+         */
+        public boolean isOnDemand(
+                final boolean defaultOnDemand) {
+            return onDemand != null ? onDemand : defaultOnDemand;
         }
 
         /**

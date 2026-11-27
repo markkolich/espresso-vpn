@@ -77,4 +77,16 @@ public final class ConfigSummaryTest {
         assertEquals("1 of 2 devices (1 required)", ConfigSummary.ppks(ImmutableList.of(none, required)));
     }
 
+    @Test
+    public void describesOnDemandPerDevice() {
+        final ClientsConfig.Client foo = new ClientsConfig.Client("foo", "foo-test-key-0123456789abcdef");
+        final ClientsConfig.Client bar = new ClientsConfig.Client("bar", "bar-test-key-0123456789abcdef", null,
+                false, true);
+        final ClientsConfig.Client baz = new ClientsConfig.Client("baz", "baz-test-key-0123456789abcdef", null,
+                false, false);
+        assertEquals("off", ConfigSummary.onDemand(false, ImmutableList.of(foo)));
+        assertEquals("off; on for bar", ConfigSummary.onDemand(false, ImmutableList.of(foo, bar, baz)));
+        assertEquals("on; off for baz", ConfigSummary.onDemand(true, ImmutableList.of(foo, bar, baz)));
+    }
+
 }

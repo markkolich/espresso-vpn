@@ -117,7 +117,9 @@ profile. Packets a device sends anywhere else are dropped.
 
 `espresso.profile.on-demand = true` turns on Connect On Demand in new profiles: the device brings
 the VPN up whenever it has a network, and brings it back after it drops, for example when Espresso
-or the server restarts. `espresso.profile.dead-peer-detection` sets how often an idle device checks
+or the server restarts. Turning the VPN off by hand doesn't stop it, unless Connect On Demand is also
+switched off on the device (Settings → VPN → (i)). A device can set its own `on-demand = true` or
+`false` in `espresso.clients`, so, say, your phone connects always and the rest of the family's don't. `espresso.profile.dead-peer-detection` sets how often an idle device checks
 the tunnel is still up, and so how soon it notices a restart: `"None"`, `"Low"` (every 30 minutes),
 `"Medium"` (10, the default) or `"High"` (1).
 

@@ -29,7 +29,9 @@ package espresso.components.clients;
 import espresso.exceptions.EspressoException;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public final class EspressoClientsConfigTest {
 
@@ -49,6 +51,14 @@ public final class EspressoClientsConfigTest {
                 new ClientsConfig.Client("foobar", PSK, "AAECAwQFBgcICQoLDA0ODw==", true)));
         assertThrows(EspressoException.class, () -> EspressoClientsConfig.checkPpk(
                 new ClientsConfig.Client("foobar", PSK, "not base64!", true)));
+    }
+
+    @Test
+    public void onDemandFollowsTheDefaultUnlessSet() {
+        assertTrue(new ClientsConfig.Client("foobar", PSK).isOnDemand(true));
+        assertFalse(new ClientsConfig.Client("foobar", PSK).isOnDemand(false));
+        assertTrue(new ClientsConfig.Client("foobar", PSK, null, false, true).isOnDemand(false));
+        assertFalse(new ClientsConfig.Client("foobar", PSK, null, false, false).isOnDemand(true));
     }
 
 }

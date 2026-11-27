@@ -111,7 +111,8 @@ public final class ConfigSummary {
                         setting("profile.remote-address", "Devices connect to", profile.getRemoteAddress()),
                         setting("profile.display-name", "Name in Settings", profile.getDisplayName()),
                         setting("profile.encryption", "Encryption", profile.getEncryption()),
-                        setting("profile.on-demand", "Connect On Demand", onOff(profile.isOnDemand())),
+                        setting("profile.on-demand", "Connect On Demand",
+                                onDemand(profile.isOnDemand(), clients.getClients())),
                         setting("profile.dead-peer-detection", "Dead peer detection",
                                 deadPeerDetection(profile.getDeadPeerDetection())),
                         setting("profile.kill-switch", "Kill switch", onOff(profile.isKillSwitch())),
@@ -191,6 +192,25 @@ public final class ConfigSummary {
             final int threads) {
         return threads == 1 ? "1 (everything on one thread)"
                 : threads + " (1 main, " + (threads - 1) + " encrypting)";
+    }
+
+    /**
+     * The default, and the devices that set their own, e.g. "off; on for iphone".
+     */
+    /* package */ static String onDemand(
+            final boolean defaultOnDemand,
+            final List<ClientsConfig.Client> clients) {
+        final List<String> on = clients.stream()
+                .filter(c -> c.onDemand() != null && c.onDemand() != defaultOnDemand && c.onDemand())
+                .map(ClientsConfig.Client::id)
+                .collect(ImmutableList.toImmutableList());
+        final List<String> off = clients.stream()
+                .filter(c -> c.onDemand() != null && c.onDemand() != defaultOnDemand && !c.onDemand())
+                .map(ClientsConfig.Client::id)
+                .collect(ImmutableList.toImmutableList());
+        return onOff(defaultOnDemand)
+                + (on.isEmpty() ? "" : "; on for " + String.join(", ", on))
+                + (off.isEmpty() ? "" : "; off for " + String.join(", ", off));
     }
 
     /* package */ static String ppks(
