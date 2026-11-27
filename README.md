@@ -4,7 +4,7 @@ Espresso is a self-hosted IKEv2 VPN server, written in Java, that works with the
 iOS and macOS (Settings → VPN). No app needed.
 
 Espresso speaks standard IPsec: IKEv2 negotiates keys, and every packet between the phone and the server
-is encrypted and authenticated with ESP (AES-256-GCM). What's different is *where* that happens. Most
+is encrypted and authenticated with ESP (ChaCha20-Poly1305 or AES-256-GCM). What's different is *where* that happens. Most
 Linux VPN servers hand the negotiated keys to the kernel's built-in IPsec (XFRM), which encrypts packets.
 Espresso does the ESP encryption itself, in Java. It also gets tunnel traffic onto your network itself,
 through a small userspace network stack that turns each connection from the phone into an ordinary
@@ -31,15 +31,32 @@ The HTTP admin API listens on http://localhost:8080/espresso (`--host` and `--po
 
 | | |
 |---|---|
-| `GET /espresso/` | status page: connected clients, tunnels, counters (refreshes every 10s) |
+| `GET /espresso/` | status pages: an overview (each device and its last 24 hours, recent activity, warnings), then devices (each with its own page), activity, configuration and diagnostics |
+| `GET /espresso/api/v1/config` | how the server is configured: each setting, and whether it's a default or set in the config file |
 | `GET /espresso/api/v1/status` | listeners and counters |
 | `GET /espresso/api/v1/sas` | connected clients: virtual IPs, algorithms, traffic |
 | `GET /espresso/api/v1/psk` | a new random pre-shared key for a new client |
 | `GET /espresso/api/v1/clients` | configured client ids (never keys) |
 | `GET /espresso/api/v1/clients/{id}/mobileconfig` | the client's iOS/macOS profile |
+| `GET /espresso/api/v1/clients/{id}/activity` | the client's traffic over the last 24 hours (per minute) and its connection log |
+| `GET /espresso/api/v1/events` | every connection and failed authentication, newest first |
+| `GET /espresso/metrics` | Prometheus metrics: server counters, per-client traffic and connections, JVM basics |
+
+Activity, traffic history and metrics are kept in memory only, bounded per client (24 hours of traffic, the
+last 100 events), and start again from zero when Espresso restarts. Prometheus treats that as a counter
+reset. Failed logins with identities that aren't configured clients share one log, so strangers can't make
+it grow.
 
 The profile contains the client's key, which is why the admin API listens on localhost only by default.
-VPN clients can't reach the server's localhost through the tunnel either.
+
+### The status page from your phone
+
+Devices on the VPN can open the status page at the VPN's gateway address, `http://<gateway>/espresso/`
+(`http://10.77.0.1/espresso/` for the default pool), without any port opened on the server or the LAN.
+The gateway address exists only inside the tunnel, and Espresso relays its port 80 to the admin API.
+
+Every device on the VPN can then use all of the admin API, including every device's profile and key. To
+turn this off: `espresso.network.admin.enabled = false`.
 
 ### Configuration
 
@@ -69,14 +86,63 @@ espresso {
 
 ### Choosing the encryption
 
-Profiles ask for AES-256-GCM by default. On a server without AES instructions, such as a Raspberry Pi,
-ChaCha20-Poly1305 is usually much faster. Measure on the server itself:
+Profiles ask for ChaCha20-Poly1305 by default. On a server without AES instructions, such as a
+Raspberry Pi, it is several times faster than AES-256-GCM; on a server with them, AES-256-GCM may win.
+Measure on the server itself:
 
     java tools/CryptoBench.java
 
-If ChaCha20-Poly1305 wins, set `espresso.profile.encryption = "ChaCha20Poly1305"` and reinstall each
-device's profile. Espresso accepts both either way. For the full 4 MiB UDP socket buffers on Linux,
+If AES-256-GCM wins, set `espresso.profile.encryption = "AES-256-GCM"` and reinstall each device's
+profile. Espresso accepts both either way. For the full 4 MiB UDP socket buffers on Linux,
 raise `net.core.rmem_max` and `net.core.wmem_max` to at least 4194304.
+
+Espresso runs the whole tunnel on one thread by default. `espresso.network.threads = 2` moves encryption
+onto a second thread, so a device can use two cores; more threads let several devices spread further.
+Each device's tunnel stays on one encryption thread, so its packets stay in order.
+
+### Split tunnelling
+
+By default everything from a device goes through the VPN. To send only some networks through it,
+for example just your home network, list them:
+
+```hocon
+espresso.network.routes = ["192.168.1.0/24"]
+```
+
+Everything else then goes straight out of the device. Espresso hands these to the device as IKEv2
+traffic selectors when it connects, so a change needs only a restart and a reconnect, not a new
+profile. Packets a device sends anywhere else are dropped.
+
+### Staying connected
+
+`espresso.profile.on-demand = true` turns on Connect On Demand in new profiles: the device brings
+the VPN up whenever it has a network, and brings it back after it drops, for example when Espresso
+or the server restarts. `espresso.profile.dead-peer-detection` sets how often an idle device checks
+the tunnel is still up, and so how soon it notices a restart: `"None"`, `"Low"` (every 30 minutes),
+`"Medium"` (10, the default) or `"High"` (1).
+
+`espresso.profile.kill-switch = true` makes devices send all traffic into the tunnel (iOS's
+IncludeAllNetworks, iOS 14+), so nothing goes out directly while the VPN is down or reconnecting. The
+trade-off: if the server is down, a device has no internet until you turn its VPN off. It needs a full
+tunnel, so Espresso refuses to start with it and a split `network.routes`. By default the local network's
+own traffic (printers, AirPlay) still bypasses the tunnel; `kill-switch-allow-lan = false` is stricter, at
+the cost of reaching local devices only through the VPN.
+
+All of these are in the profile, so reinstall each device's profile after changing them.
+
+### Post-quantum protection
+
+A device on iOS 18 or macOS 15 (or later) can use a second, post-quantum preshared key (a PPK, RFC 8784).
+It is mixed into the session keys, so traffic someone records today can't be decrypted later, even with
+a quantum computer. Generate one like a PSK and add it to the device's entry:
+
+```hocon
+{ id = "iphone", psk = "<key>", ppk = "<curl http://localhost:8080/espresso/api/v1/psk>" }
+```
+
+Then reinstall that device's profile, which carries the PPK. A device with a PPK must use it, so it can't
+be stripped off in transit; `ppk-required = false` lets it connect without while it still has an old
+profile. The status page shows which connections are post-quantum.
 
 ### Adding a device
 

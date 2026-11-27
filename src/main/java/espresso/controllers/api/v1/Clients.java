@@ -27,21 +27,26 @@
 package espresso.controllers.api.v1;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.net.HttpHeaders;
 import com.kolich.security.encrypt.SecretKeys;
 import curacao.annotations.Controller;
 import curacao.annotations.Injectable;
 import curacao.annotations.Route;
 import curacao.annotations.parameters.Path;
+import curacao.core.servlet.HttpResponse;
 import curacao.entities.CuracaoEntity;
 import espresso.components.EspressoJacksonObjectMapper;
 import espresso.components.clients.ClientsConfig;
 import espresso.components.ike.IkeConfig;
 import espresso.components.profile.ProfileConfig;
+import espresso.components.vpn.VpnServer;
 import espresso.controllers.api.AbstractApiController;
 import espresso.entities.api.response.ApiResponseEntity;
 import espresso.entities.api.response.MobileConfigEntity;
 import espresso.entities.api.response.v1.ClientsResponse;
+import espresso.metrics.Activity;
 import espresso.profile.MobileConfig;
+import espresso.util.PathSegments;
 
 import java.util.List;
 import java.util.Optional;
@@ -59,7 +64,8 @@ import static curacao.core.servlet.HttpStatus.SC_NOT_FOUND;
  * </pre>
  *
  * <p>A profile contains its client's key, so these routes live on the admin API, which listens
- * on localhost only by default and which VPN clients cannot reach through the tunnel.
+ * on localhost only by default. Devices on the VPN can reach it through the gateway unless
+ * {@code espresso.network.admin.enabled} is false.
  */
 @Controller
 public final class Clients extends AbstractApiController {
@@ -67,17 +73,20 @@ public final class Clients extends AbstractApiController {
     private final ClientsConfig clientsConfig_;
     private final IkeConfig ikeConfig_;
     private final ProfileConfig profileConfig_;
+    private final VpnServer vpnServer_;
 
     @Injectable
     public Clients(
             final EspressoJacksonObjectMapper espressoJacksonObjectMapper,
             final ClientsConfig clientsConfig,
             final IkeConfig ikeConfig,
-            final ProfileConfig profileConfig) {
+            final ProfileConfig profileConfig,
+            final VpnServer vpnServer) {
         super(espressoJacksonObjectMapper);
         clientsConfig_ = clientsConfig;
         ikeConfig_ = ikeConfig;
         profileConfig_ = profileConfig;
+        vpnServer_ = vpnServer;
     }
 
     /**
@@ -100,13 +109,32 @@ public final class Clients extends AbstractApiController {
     }
 
     /**
+     * The client's activity since startup: traffic totals, the last 24 hours of traffic in
+     * one-minute buckets (oldest first), and its connection log (newest first). Kept in memory
+     * only, so it starts empty after a restart.
+     */
+    @Route(value = "^/api/v1/clients/(?<id>[^/]+)/activity$",
+            methods = GET)
+    public CuracaoEntity activity(
+            @Path("id") final String encodedId) throws Exception {
+        final String id = PathSegments.decode(encodedId);
+        final Optional<Activity.ClientSnapshot> activity = vpnServer_.getActivity(id);
+        if (activity.isEmpty()) {
+            return status(SC_NOT_FOUND, new ClientsResponse.Error("No client '" + id + "' in espresso.clients"));
+        }
+        return ok(activity.get());
+    }
+
+    /**
      * The client's iOS/macOS profile. AirDrop it to the device (or open it there) and install it
      * in Settings.
      */
     @Route(value = "^/api/v1/clients/(?<id>[^/]+)/mobileconfig$",
             methods = GET)
-    public CuracaoEntity mobileconfig(
-            @Path("id") final String id) {
+    public CuracaoEntity getMobileConfigForClient(
+            @Path("id") final String encodedId,
+            final HttpResponse response) {
+        final String id = PathSegments.decode(encodedId);
         final Optional<ClientsConfig.Client> client = clientsConfig_.find(id);
         if (client.isEmpty()) {
             return status(SC_NOT_FOUND, new ClientsResponse.Error("No client '" + id + "' in espresso.clients"));
@@ -117,7 +145,15 @@ public final class Clients extends AbstractApiController {
                 ikeConfig_.getServerId(),
                 client.get().id(),
                 client.get().psk(),
-                profileConfig_.getEncryption());
+                profileConfig_.getEncryption(),
+                profileConfig_.isOnDemand(),
+                profileConfig_.getDeadPeerDetection().getProfileValue(),
+                profileConfig_.isKillSwitch(),
+                profileConfig_.isKillSwitchAllowLan(),
+                client.get().ppkBytes().orElse(null),
+                client.get().ppkRequired());
+        // Saved as <id>.mobileconfig, not as the URL's last segment ("mobileconfig").
+        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, MobileConfigEntity.contentDisposition(client.get().id()));
         return new MobileConfigEntity(profile.toXml());
     }
 

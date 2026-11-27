@@ -26,6 +26,7 @@
 
 package espresso.ike.sa;
 
+import com.google.common.collect.ImmutableList;
 import espresso.crypto.Bytes;
 import espresso.crypto.CryptoException;
 import espresso.crypto.PacketCipher;
@@ -34,6 +35,7 @@ import espresso.ike.payload.TsPayload;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.List;
 
 /**
  * One ESP Child SA in tunnel mode, and the ESP packet format itself (RFC 4303).
@@ -43,7 +45,13 @@ import java.util.Arrays;
  * </pre>
  *
  * <p>For AES-GCM the IV is the 64-bit sequence counter, unique per key as GCM requires, and
- * the associated data is {@code SPI | Sequence Number} (RFC 4106). Confined to the event loop.
+ * the associated data is {@code SPI | Sequence Number} (RFC 4106).
+ *
+ * <p>Two threads may share an SA. {@link #seal} and {@link #open} (the sequence counter, the
+ * replay window, the ciphers and the scratch buffer) run on one thread only: the event loop, or
+ * the crypto thread the SA is pinned to ({@code espresso.network.threads}). Everything else
+ * (ownership, retirement) is the event loop's. The traffic counters are written by the former and
+ * read by the latter.
  */
 public final class ChildSa {
 
@@ -66,6 +74,10 @@ public final class ChildSa {
     private final PacketCipher outbound_;
     private final TsPayload tsi_;
     private final TsPayload tsr_;
+    // TSr's IPv4 ranges, unpacked so the per-packet destination check allocates nothing.
+    private final int[] destinationStarts_;
+    private final int[] destinationEnds_;
+    private final boolean anyDestination_;
     private final ReplayWindow replay_ = new ReplayWindow();
     private final long createdAt_;
 
@@ -74,10 +86,12 @@ public final class ChildSa {
     private byte[] scratch_ = new byte[SCRATCH_LENGTH];
     private boolean retired_;
 
-    private long packetsIn_;
-    private long bytesIn_;
-    private long packetsOut_;
-    private long bytesOut_;
+    // Written only by the thread that seals and opens this SA's packets; volatile so the status
+    // API, on the event loop, reads whole values (a long is not atomic on a 32-bit JVM).
+    private volatile long packetsIn_;
+    private volatile long bytesIn_;
+    private volatile long packetsOut_;
+    private volatile long bytesOut_;
 
     /**
      * What {@link #open} found inside an authentic packet.
@@ -122,6 +136,30 @@ public final class ChildSa {
         tsi_ = tsi;
         tsr_ = tsr;
         createdAt_ = createdAt;
+        final List<TsPayload.TrafficSelector> ipv4 = tsr.selectors().stream()
+                .filter(TsPayload.TrafficSelector::isIpv4)
+                .collect(ImmutableList.toImmutableList());
+        destinationStarts_ = ipv4.stream().mapToInt(TsPayload.TrafficSelector::startIpv4).toArray();
+        destinationEnds_ = ipv4.stream().mapToInt(TsPayload.TrafficSelector::endIpv4).toArray();
+        anyDestination_ = ipv4.stream().anyMatch(ts -> ts.startIpv4() == 0 && ts.endIpv4() == -1);
+    }
+
+    /**
+     * Whether TSr covers {@code destination}: packets from the client to anywhere else are not
+     * this SA's to carry (RFC 4301 5.2), which is what makes a split tunnel one.
+     */
+    public boolean allowsDestination(
+            final int destination) {
+        if (anyDestination_) {
+            return true;
+        }
+        for (int i = 0; i < destinationStarts_.length; i++) {
+            if (Integer.compareUnsigned(destinationStarts_[i], destination) <= 0
+                    && Integer.compareUnsigned(destination, destinationEnds_[i]) <= 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

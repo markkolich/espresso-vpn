@@ -27,20 +27,22 @@
 package espresso.controllers;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Lists;
 import com.google.common.net.InetAddresses;
+import com.google.common.primitives.Longs;
 import com.kolich.buildversion.BuildVersion;
 import curacao.annotations.Controller;
 import curacao.annotations.Injectable;
 import curacao.annotations.Route;
+import curacao.annotations.parameters.Path;
 import curacao.freemarker.entities.FreeMarkerContent;
-import espresso.components.clients.ClientsConfig;
+import espresso.components.config.ConfigSummary;
 import espresso.components.freemarker.EspressoFreeMarkerContent;
-import espresso.components.ike.IkeConfig;
-import espresso.components.network.NetworkConfig;
-import espresso.components.profile.ProfileConfig;
 import espresso.components.vpn.VpnServer;
-import espresso.net.Ipv4;
+import espresso.metrics.Activity;
+import espresso.metrics.TrafficHistory;
+import espresso.util.AdminAddress;
+import espresso.util.PathSegments;
 
 import java.lang.management.ManagementFactory;
 import java.net.InetSocketAddress;
@@ -48,50 +50,97 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
+import java.util.Optional;
 
 import static curacao.annotations.Route.Method.GET;
+import static curacao.core.servlet.HttpStatus.SC_NOT_FOUND;
+import static curacao.core.servlet.HttpStatus.SC_OK;
 
 /**
- * The status page at the web root: a quick, self-contained look at the server, its connected
- * clients and their tunnels, and the counters. Like the rest of the admin API it listens on
- * localhost only, so it can link to each client's profile.
+ * The status pages, under one navigation bar: an overview (devices with their traffic, recent
+ * activity, and any warnings), each device in detail, the full activity log, the configuration,
+ * and diagnostics (the server and its counters). Like the rest of the admin API they listen on
+ * localhost, and devices on the VPN reach them through the gateway
+ * ({@code http://192.168.3.1/espresso/}, say), so they link to each client's profile.
+ *
+ * <p>Controllers pass preformatted strings (records), so the templates do no formatting.
  */
 @Controller
 public final class Index {
 
-    private static final String TEMPLATE = "templates/index.ftl";
+    /**
+     * Where the pages live; absolute, so links work from any page, through the VPN's gateway
+     * too.
+     */
+    private static final String BASE = "/espresso/";
 
-    private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss z",
-            Locale.US).withZone(ZoneId.systemDefault());
+    private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.US)
+            .withZone(ZoneId.systemDefault());
+
+    private static final DateTimeFormatter EVENT_TIME = DateTimeFormatter.ofPattern("MMM d HH:mm:ss", Locale.US)
+            .withZone(ZoneId.systemDefault());
+
+    /**
+     * The overview shows this many of the newest events; the Activity page has them all.
+     */
+    private static final int RECENT_EVENTS = 5;
+
+    /**
+     * The overview's charts: 96 points (15 minutes each) across the last 24 hours, stretched to
+     * the page's width, so every device's chart lines up with the next.
+     */
+    /* package */ static final Chart OVERVIEW_CHART = new Chart(96, 288, 36);
+
+    /**
+     * A device's own page: 288 points, 5 minutes each.
+     */
+    /* package */ static final Chart DEVICE_CHART = new Chart(288, 720, 160);
+
+    /**
+     * The overview's chart of every device together: the same 96 points as each device's, so the
+     * three line up, drawn taller.
+     */
+    /* package */ static final Chart TOTAL_CHART = new Chart(96, 288, 72);
+
+    private static final double BITS_PER_BYTE = 8.0;
+    private static final double SECONDS_PER_MINUTE = 60.0;
+    private static final double KILO = 1_000.0;
+    private static final double MEGA = 1_000_000.0;
 
     private static final long KIB = 1024L;
     private static final String[] UNITS = {"B", "KiB", "MiB", "GiB", "TiB"};
+    private static final String ESTABLISHED = "ESTABLISHED";
 
     private final VpnServer vpnServer_;
-    private final IkeConfig ikeConfig_;
-    private final NetworkConfig networkConfig_;
-    private final ProfileConfig profileConfig_;
-    private final ClientsConfig clientsConfig_;
+    private final ConfigSummary configSummary_;
 
     @Injectable
     public Index(
             final VpnServer vpnServer,
-            final IkeConfig ikeConfig,
-            final NetworkConfig networkConfig,
-            final ProfileConfig profileConfig,
-            final ClientsConfig clientsConfig) {
+            final ConfigSummary configSummary) {
         vpnServer_ = vpnServer;
-        ikeConfig_ = ikeConfig;
-        networkConfig_ = networkConfig;
-        profileConfig_ = profileConfig;
-        clientsConfig_ = clientsConfig;
+        configSummary_ = configSummary;
     }
 
     /**
-     * A label and its value, for the two summary tables.
+     * A chart's size: how many points, and the SVG viewBox they are drawn in.
+     *
+     * @param points the number of points across 24 hours
+     * @param width the viewBox width
+     * @param height the viewBox height
+     */
+    public record Chart(
+            int points,
+            int width,
+            int height) {
+
+    }
+
+    /**
+     * A label and its value.
      *
      * @param label the label
      * @param value the value
@@ -111,6 +160,7 @@ public final class Index {
      * @param state the SA state
      * @param suite the IKE algorithms
      * @param mobike "yes" or "no"
+     * @param postQuantum "yes" if a post-quantum preshared key is mixed into its keys, else "no"
      * @param age how long ago the SA was created
      * @param idle how long since the client was heard from
      * @param tunnels the Child SAs
@@ -122,6 +172,7 @@ public final class Index {
             String state,
             String suite,
             String mobike,
+            String postQuantum,
             String age,
             String idle,
             List<Tunnel> tunnels) {
@@ -147,43 +198,234 @@ public final class Index {
     }
 
     /**
-     * A configured client.
+     * A configured device, with what it is doing now and has done since startup.
      *
-     * @param id the client's identity
+     * @param id the device's identity
      * @param connected whether it has an established SA right now
+     * @param postQuantum whether that SA has a post-quantum preshared key mixed in
+     * @param virtualIp its tunnel address while connected, else "-"
+     * @param peer where it connects from while connected, else "-"
+     * @param connectedFor how long its current SA has been up, else "-"
+     * @param downDay traffic sent to it in the last 24 hours
+     * @param upDay traffic received from it in the last 24 hours
+     * @param downTotal traffic sent to it since startup
+     * @param upTotal traffic received from it since startup
+     * @param connections successful connections since startup
+     * @param authFailures failed authentications with its identity since startup
+     * @param traffic its last 24 hours, as a chart
      */
-    public record Client(
+    public record Device(
             String id,
-            boolean connected) {
+            boolean connected,
+            boolean postQuantum,
+            String virtualIp,
+            String peer,
+            String connectedFor,
+            String downDay,
+            String upDay,
+            String downTotal,
+            String upTotal,
+            long connections,
+            long authFailures,
+            Sparkline traffic) {
 
     }
+
+    /**
+     * Two polylines, traffic to and from a device, for an inline SVG in a {@link Chart}'s
+     * viewBox.
+     *
+     * @param down the points of the line for traffic to the device
+     * @param up the points of the line for traffic from it
+     * @param summary the totals and peak, in words
+     * @param peak the busiest minute's average rate, either way, e.g. "74.3 Mbit/s", or empty if
+     *     there was no traffic
+     */
+    public record Sparkline(
+            String down,
+            String up,
+            String summary,
+            String peak) {
+
+    }
+
+    /**
+     * One entry of the activity log, formatted for display.
+     *
+     * @param time when
+     * @param client who
+     * @param what what happened, in words
+     * @param style the CSS class for it: ok, warn or muted
+     * @param peer from where
+     * @param detail more about it
+     */
+    public record Event(
+            String time,
+            String client,
+            String what,
+            String style,
+            String peer,
+            String detail) {
+
+    }
+
+    // Pages
 
     @Route(value = "^/$",
             methods = GET)
-    public FreeMarkerContent index() throws Exception {
+    public FreeMarkerContent overview() throws Exception {
         final VpnServer.Stats stats = vpnServer_.getStats();
-        final List<VpnServer.SaView> sas = vpnServer_.listSas();
-        final Set<String> connected = sas.stream()
-                .filter(sa -> "ESTABLISHED".equals(sa.state()) && sa.identity() != null)
-                .map(VpnServer.SaView::identity)
-                .collect(ImmutableSet.toImmutableSet());
-
-        return EspressoFreeMarkerContent.newHtmlBuilder(TEMPLATE)
-                .withAttr("server", server())
-                .withAttr("counters", counters(stats))
-                .withAttr("sas", sas.stream().map(Index::toSa).collect(ImmutableList.toImmutableList()))
-                .withAttr("clients", clientsConfig_.getClients().stream()
-                        .map(c -> new Client(c.id(), connected.contains(c.id())))
-                        .collect(ImmutableList.toImmutableList()))
-                .withAttr("connected", stats.connected())
-                .withAttr("halfOpen", stats.halfOpen())
-                .withAttr("now", TIMESTAMP.format(Instant.now()))
+        final List<Activity.ClientSnapshot> activity = vpnServer_.getActivity();
+        final List<Device> devices = devices(activity, OVERVIEW_CHART);
+        final TrafficHistory.Snapshot total = combine(activity.stream()
+                .map(Activity.ClientSnapshot::traffic)
+                .collect(ImmutableList.toImmutableList()));
+        final long[] totalDay = dayTotals(total);
+        return page("templates/overview.ftl", "overview", "Espresso VPN", SC_OK)
+                .withAttr("total", chart(total, TOTAL_CHART))
+                .withAttr("totalChart", TOTAL_CHART)
+                .withAttr("totalDown", bytes(totalDay[0]))
+                .withAttr("totalUp", bytes(totalDay[1]))
+                .withAttr("devices", devices)
+                .withAttr("connected", devices.stream().filter(Device::connected).count())
+                .withAttr("uptime", duration(Duration.ofMillis(ManagementFactory.getRuntimeMXBean().getUptime())))
+                .withAttr("build", BuildVersion.getInstance().getBuildNumber())
+                .withAttr("warnings", warnings(stats))
+                .withAttr("events", events(vpnServer_.getRecentEvents(RECENT_EVENTS)))
+                .withAttr("chart", OVERVIEW_CHART)
                 .build();
     }
 
+    @Route(value = "^/devices$",
+            methods = GET)
+    public FreeMarkerContent devicesPage() throws Exception {
+        return page("templates/devices.ftl", "devices", "Devices · Espresso VPN", SC_OK)
+                .withAttr("devices", devices(vpnServer_.getActivity(), OVERVIEW_CHART))
+                .build();
+    }
+
+    @Route(value = "^/devices/(?<id>[^/]+)$",
+            methods = GET)
+    public FreeMarkerContent device(
+            @Path("id") final String encodedId) throws Exception {
+        final String id = PathSegments.decode(encodedId);
+        final Optional<Device> device = devices(vpnServer_.getActivity(), DEVICE_CHART).stream()
+                .filter(d -> d.id().equals(id))
+                .findFirst();
+        if (device.isEmpty()) {
+            return page("templates/device.ftl", "devices", "Not found · Espresso VPN", SC_NOT_FOUND)
+                    .withAttr("missing", id)
+                    .build();
+        }
+        final List<Sa> sas = vpnServer_.listSas().stream()
+                .filter(sa -> id.equals(sa.identity()))
+                .map(Index::toSa)
+                .collect(ImmutableList.toImmutableList());
+        final Activity.ClientSnapshot activity = vpnServer_.getActivity(id).orElseThrow();
+        return page("templates/device.ftl", "devices", id + " · Espresso VPN", SC_OK)
+                .withAttr("device", device.get())
+                .withAttr("sas", sas)
+                .withAttr("packets", activity.packetsSent() + " / " + activity.packetsReceived())
+                .withAttr("events", events(activity.events()))
+                .withAttr("chart", DEVICE_CHART)
+                .build();
+    }
+
+    @Route(value = "^/activity$",
+            methods = GET)
+    public FreeMarkerContent activity() throws Exception {
+        return page("templates/activity.ftl", "activity", "Activity · Espresso VPN", SC_OK)
+                .withAttr("events", events(vpnServer_.getRecentEvents(Integer.MAX_VALUE)))
+                .build();
+    }
+
+    @Route(value = "^/config$",
+            methods = GET)
+    public FreeMarkerContent config() {
+        return page("templates/config.ftl", "config", "Configuration · Espresso VPN", SC_OK)
+                .withAttr("config", configSummary_.getSections())
+                .build();
+    }
+
+    @Route(value = "^/diagnostics$",
+            methods = GET)
+    public FreeMarkerContent diagnostics() throws Exception {
+        return page("templates/diagnostics.ftl", "diagnostics", "Diagnostics · Espresso VPN", SC_OK)
+                .withAttr("server", server())
+                .withAttr("counters", counters(vpnServer_.getStats()))
+                .build();
+    }
+
+    private static FreeMarkerContent.Builder page(
+            final String template,
+            final String active,
+            final String title,
+            final int status) {
+        return EspressoFreeMarkerContent.newHtmlBuilder(template, status)
+                .withAttr("base", BASE)
+                .withAttr("active", active)
+                .withAttr("title", title)
+                .withAttr("now", TIMESTAMP.format(Instant.now()));
+    }
+
+    // Building blocks
+
+    /**
+     * Every configured device, connected ones first, then by name.
+     */
+    private List<Device> devices(
+            final List<Activity.ClientSnapshot> activity,
+            final Chart chart) throws Exception {
+        final List<VpnServer.SaView> sas = vpnServer_.listSas();
+        final Instant now = Instant.now();
+        return activity.stream()
+                .map(client -> {
+                    // A client may briefly hold two (a rekey); its newest established one is current.
+                    final Optional<VpnServer.SaView> sa = sas.stream()
+                            .filter(s -> client.id().equals(s.identity()) && ESTABLISHED.equals(s.state()))
+                            .max(Comparator.comparing(VpnServer.SaView::created));
+                    final long[] day = dayTotals(client.traffic());
+                    return new Device(client.id(), sa.isPresent(), sa.map(VpnServer.SaView::postQuantum).orElse(false),
+                            sa.map(VpnServer.SaView::virtualIp).orElse("-"),
+                            sa.map(s -> peer(s.peer())).orElse("-"),
+                            sa.map(s -> duration(Duration.between(s.created(), now))).orElse("-"),
+                            bytes(day[0]), bytes(day[1]), bytes(client.bytesSent()), bytes(client.bytesReceived()),
+                            client.connections(), client.authFailures(), chart(client.traffic(), chart));
+                })
+                .sorted(Comparator.comparing((Device d) -> !d.connected()).thenComparing(Device::id))
+                .collect(ImmutableList.toImmutableList());
+    }
+
+    /**
+     * Only what needs attention: nothing at all when everything is fine.
+     */
+    private static List<String> warnings(
+            final VpnServer.Stats s) {
+        final List<String> warnings = Lists.newArrayList();
+        if (s.ikeAuthFailures() > 0) {
+            warnings.add(s.ikeAuthFailures() + " failed login" + (s.ikeAuthFailures() == 1 ? "" : "s")
+                    + " since startup");
+        }
+        if (s.espAuthFailures() > 0) {
+            warnings.add(s.espAuthFailures() + " ESP packets failed authentication");
+        }
+        if (s.cryptoDropped() > 0) {
+            warnings.add(s.cryptoDropped() + " packets dropped by a busy crypto thread");
+        }
+        return ImmutableList.copyOf(warnings);
+    }
+
+    private static List<Event> events(
+            final List<Activity.Event> events) {
+        return events.stream().map(Index::toEvent).collect(ImmutableList.toImmutableList());
+    }
+
+    /**
+     * The running server itself; how it is configured is in {@link ConfigSummary}.
+     */
     private List<Row> server() {
         final BuildVersion build = BuildVersion.getInstance();
-        final int gateway = networkConfig_.getPool().network() + 1;
+        final InetSocketAddress admin = AdminAddress.get();
         return ImmutableList.of(
                 new Row("Version", build.getVersion() + " (" + build.getBuildNumber() + ", built "
                         + build.getTimestamp() + ")"),
@@ -192,13 +434,9 @@ public final class Index {
                         + bytes(Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) + " of "
                         + bytes(Runtime.getRuntime().maxMemory()) + " heap"),
                 new Row("Uptime", duration(Duration.ofMillis(ManagementFactory.getRuntimeMXBean().getUptime()))),
-                new Row("Server identity", ikeConfig_.getServerId()),
-                new Row("Profiles connect to", profileConfig_.getRemoteAddress()),
-                new Row("IKE", address(vpnServer_.getListenAddress())),
-                new Row("NAT-T and ESP", address(vpnServer_.getNatTraversalListenAddress())),
-                new Row("Address pool", networkConfig_.getPool() + " (gateway " + Ipv4.format(gateway) + ")"),
-                new Row("DNS forwarded to", address(networkConfig_.getDnsUpstream())),
-                new Row("MOBIKE", ikeConfig_.isMobike() ? "enabled" : "disabled"));
+                new Row("IKE listening on", address(vpnServer_.getListenAddress())),
+                new Row("NAT-T and ESP listening on", address(vpnServer_.getNatTraversalListenAddress())),
+                new Row("Admin API listening on", admin != null ? address(admin) : "-"));
     }
 
     private static List<Row> counters(
@@ -208,6 +446,7 @@ public final class Index {
                 new Row("Half-open IKE SAs", String.valueOf(s.halfOpen())),
                 new Row("Virtual IPs in use", String.valueOf(s.addressesInUse())),
                 new Row("COOKIE challenges sent", String.valueOf(s.cookiesSent())),
+                new Row("Unknown SPI notifications sent", String.valueOf(s.unknownSpiNotifies())),
                 new Row("TCP data buffered", bytes(s.bufferedBytes())),
                 new Row("IKE SAs established", String.valueOf(s.ikeSasEstablished())),
                 new Row("Authentication failures", String.valueOf(s.ikeAuthFailures())),
@@ -221,7 +460,8 @@ public final class Index {
                 new Row("Refused by the network stack", String.valueOf(s.netRefused())),
                 new Row("Datagrams / NAT keepalives / malformed",
                         s.datagrams() + " / " + s.natKeepalives() + " / " + s.malformed()),
-                new Row("Packets not sent", String.valueOf(s.sendDropped())));
+                new Row("Packets not sent", String.valueOf(s.sendDropped())),
+                new Row("Dropped by a busy crypto thread", String.valueOf(s.cryptoDropped())));
     }
 
     private static Sa toSa(
@@ -230,10 +470,11 @@ public final class Index {
         return new Sa(
                 sa.identity() != null ? sa.identity() : "-",
                 sa.virtualIp() != null ? sa.virtualIp() : "-",
-                sa.peer().startsWith("/") ? sa.peer().substring(1) : sa.peer(),
+                peer(sa.peer()),
                 sa.state(),
                 sa.suite(),
                 sa.mobike() ? "yes" : "no",
+                sa.postQuantum() ? "yes" : "no",
                 duration(Duration.between(sa.created(), now)),
                 duration(Duration.ofSeconds(sa.idleSeconds())),
                 sa.children().stream()
@@ -244,6 +485,149 @@ public final class Index {
                                 c.packetsIn() + " pkts, " + bytes(c.bytesIn()),
                                 c.packetsOut() + " pkts, " + bytes(c.bytesOut())))
                         .collect(ImmutableList.toImmutableList()));
+    }
+
+    private static String peer(
+            final String peer) {
+        return peer.startsWith("/") ? peer.substring(1) : peer;
+    }
+
+    /**
+     * Traffic down (to the device) and up over the last 24 hours.
+     */
+    private static long[] dayTotals(
+            final TrafficHistory.Snapshot traffic) {
+        return new long[] {
+            traffic.sent().stream().mapToLong(Long::longValue).sum(),
+            traffic.received().stream().mapToLong(Long::longValue).sum(),
+        };
+    }
+
+    /**
+     * Sums the per-minute history into the chart's points and scales both lines to the busier
+     * one's peak, so they compare.
+     */
+    /* package */ static Sparkline chart(
+            final TrafficHistory.Snapshot traffic,
+            final Chart chart) {
+        final long[] down = downsample(traffic.sent(), chart.points());
+        final long[] up = downsample(traffic.received(), chart.points());
+        long peak = 0L;
+        long totalDown = 0L;
+        long totalUp = 0L;
+        for (int i = 0; i < chart.points(); i++) {
+            peak = Math.max(peak, Math.max(down[i], up[i]));
+            totalDown += down[i];
+            totalUp += up[i];
+        }
+        // The peak rate comes from the per-minute history, the finest there is: averaged over a whole
+        // chart point, a minute's burst would read as a fraction of what it was.
+        final long busiestMinute = Math.max(max(traffic.sent()), max(traffic.received()));
+        final String peakRate = busiestMinute > 0 ? rate(busiestMinute, 1) : "";
+        final String summary = "Last 24 hours: " + bytes(totalDown) + " down, " + bytes(totalUp) + " up"
+                + (busiestMinute > 0 ? "; busiest minute " + bytes(busiestMinute) + " (" + peakRate + ")" : "");
+        return new Sparkline(points(down, peak, chart), points(up, peak, chart), summary, peakRate);
+    }
+
+    private static long max(
+            final List<Long> values) {
+        return values.stream().mapToLong(Long::longValue).max().orElse(0L);
+    }
+
+    /**
+     * Every device's traffic together, minute by minute.
+     */
+    /* package */ static TrafficHistory.Snapshot combine(
+            final List<TrafficHistory.Snapshot> snapshots) {
+        final long[] sent = new long[TrafficHistory.BUCKETS];
+        final long[] received = new long[TrafficHistory.BUCKETS];
+        for (final TrafficHistory.Snapshot snapshot : snapshots) {
+            for (int i = 0; i < TrafficHistory.BUCKETS; i++) {
+                sent[i] += snapshot.sent().get(i);
+                received[i] += snapshot.received().get(i);
+            }
+        }
+        return new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, Longs.asList(received), Longs.asList(sent));
+    }
+
+    /**
+     * The average rate of {@code bytes} over {@code minutes}, in bits per second as network speeds
+     * are given: "74.3 Mbit/s", "512 kbit/s".
+     */
+    /* package */ static String rate(
+            final long bytes,
+            final long minutes) {
+        final double bitsPerSecond = bytes * BITS_PER_BYTE / (minutes * SECONDS_PER_MINUTE);
+        if (bitsPerSecond >= MEGA) {
+            return String.format(Locale.US, "%.1f Mbit/s", bitsPerSecond / MEGA);
+        }
+        if (bitsPerSecond >= KILO) {
+            return String.format(Locale.US, "%.0f kbit/s", bitsPerSecond / KILO);
+        }
+        return String.format(Locale.US, "%.0f bit/s", bitsPerSecond);
+    }
+
+    private static long[] downsample(
+            final List<Long> buckets,
+            final int count) {
+        final long[] points = new long[count];
+        final int perPoint = Math.max(1, buckets.size() / count);
+        for (int i = 0; i < buckets.size(); i++) {
+            points[Math.min(count - 1, i / perPoint)] += buckets.get(i);
+        }
+        return points;
+    }
+
+    private static String points(
+            final long[] values,
+            final long peak,
+            final Chart chart) {
+        // A 1 unit margin top and bottom, so a line at either edge isn't clipped.
+        final double height = chart.height() - 2.0;
+        final double step = (double) chart.width() / (values.length - 1);
+        final StringBuilder sb = new StringBuilder(values.length * 10);
+        for (int i = 0; i < values.length; i++) {
+            final double y = 1.0 + height - (peak > 0 ? values[i] * height / peak : 0.0);
+            if (i > 0) {
+                sb.append(' ');
+            }
+            sb.append(String.format(Locale.US, "%.1f,%.1f", i * step, y));
+        }
+        return sb.toString();
+    }
+
+    private static Event toEvent(
+            final Activity.Event event) {
+        final String what;
+        final String style;
+        switch (event.kind()) {
+            case CONNECTED -> {
+                what = "connected";
+                style = "ok";
+            }
+            case DISCONNECTED -> {
+                what = "disconnected";
+                style = "muted";
+            }
+            case TIMED_OUT -> {
+                what = "timed out";
+                style = "warn";
+            }
+            case REPLACED -> {
+                what = "replaced by a new connection";
+                style = "muted";
+            }
+            case MOVED -> {
+                what = "moved";
+                style = "muted";
+            }
+            default -> {
+                what = "authentication failed";
+                style = "warn";
+            }
+        }
+        return new Event(EVENT_TIME.format(event.time()), event.client(), what, style, event.peer(),
+                event.detail());
     }
 
     /**

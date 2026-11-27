@@ -26,8 +26,12 @@
 
 package espresso.components.profile;
 
+import com.google.common.collect.ImmutableList;
 import espresso.exceptions.EspressoException;
+import espresso.net.Cidr;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -48,6 +52,30 @@ public final class EspressoProfileConfigTest {
     public void rejectsAnythingElse() {
         assertThrows(EspressoException.class, () -> EspressoProfileConfig.toProfileEncryption("AES-128-GCM"));
         assertThrows(EspressoException.class, () -> EspressoProfileConfig.toProfileEncryption("3DES"));
+    }
+
+    @Test
+    public void acceptsEachDeadPeerDetectionRateInAnyCase() {
+        assertEquals(ProfileConfig.DeadPeerDetection.NONE, EspressoProfileConfig.toDeadPeerDetection("None"));
+        assertEquals(ProfileConfig.DeadPeerDetection.LOW, EspressoProfileConfig.toDeadPeerDetection("low"));
+        assertEquals(ProfileConfig.DeadPeerDetection.MEDIUM, EspressoProfileConfig.toDeadPeerDetection("Medium"));
+        assertEquals(ProfileConfig.DeadPeerDetection.HIGH, EspressoProfileConfig.toDeadPeerDetection(" HIGH "));
+        assertEquals("High", ProfileConfig.DeadPeerDetection.HIGH.getProfileValue());
+    }
+
+    @Test
+    public void rejectsOtherDeadPeerDetectionRates() {
+        assertThrows(EspressoException.class, () -> EspressoProfileConfig.toDeadPeerDetection("Fast"));
+        assertThrows(EspressoException.class, () -> EspressoProfileConfig.toDeadPeerDetection("1m"));
+    }
+
+    @Test
+    public void killSwitchNeedsAFullTunnel() {
+        final List<Cidr> full = ImmutableList.of(Cidr.parse("0.0.0.0/0"));
+        final List<Cidr> split = ImmutableList.of(Cidr.parse("192.168.1.0/24"), Cidr.parse("10.77.0.0/24"));
+        EspressoProfileConfig.checkKillSwitch(true, full);
+        EspressoProfileConfig.checkKillSwitch(false, split);
+        assertThrows(EspressoException.class, () -> EspressoProfileConfig.checkKillSwitch(true, split));
     }
 
 }

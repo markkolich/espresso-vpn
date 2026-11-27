@@ -27,15 +27,25 @@
 package espresso.profile;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.UUID;
 
 /**
  * Generates an Apple configuration profile ({@code .mobileconfig}) that sets up the built-in
  * IKEv2 VPN client on iOS and macOS for one Espresso client.
  *
- * <p>The profile pins the one cipher suite Espresso prefers (AES-256-GCM, PRF SHA2-256, DH group
- * 19, for both the IKE and Child SAs, with PFS), so iOS offers exactly that. It authenticates
- * with the client's pre-shared key and sends all IPv4 traffic through the tunnel.
+ * <p>The profile pins one cipher suite (the configured encryption, PRF SHA2-256, DH group 19, for
+ * both the IKE and Child SAs, with PFS), so iOS offers exactly that. It authenticates with the
+ * client's pre-shared key and sends all IPv4 traffic through the tunnel.
+ *
+ * <p>With {@code onDemand}, Connect On Demand is on with a single rule, connect always, so the
+ * device brings the tunnel back by itself after it drops. Which destinations go through the
+ * tunnel is not in the profile: iOS routes whatever the server's traffic selectors cover.
+ *
+ * <p>With {@code killSwitch}, IncludeAllNetworks (iOS 14+, macOS 10.15+) sends all traffic into the
+ * tunnel, so none goes out directly while the VPN is down or connecting: no internet until it is up
+ * again or turned off. {@code killSwitchAllowLan} lets the local network's own traffic (printers,
+ * AirPlay) bypass it (ExcludeLocalNetworks), which is also how TunnelCrack's LocalNet attack leaks.
  *
  * <p>The profile contains the key in clear text: treat the file like a password.
  *
@@ -44,7 +54,14 @@ import java.util.UUID;
  * @param serverId the server's IKE identity (RemoteIdentifier)
  * @param clientId the device's IKE identity (LocalIdentifier)
  * @param psk the device's pre-shared key
- * @param encryption the EncryptionAlgorithm for the IKE and Child SAs, e.g. "AES-256-GCM"
+ * @param encryption the EncryptionAlgorithm for the IKE and Child SAs, "ChaCha20Poly1305" or "AES-256-GCM"
+ * @param onDemand whether to turn on Connect On Demand, connecting always
+ * @param deadPeerDetectionRate the DeadPeerDetectionRate: "None", "Low", "Medium" or "High"
+ * @param killSwitch whether all traffic must go through the tunnel, or nowhere
+ * @param killSwitchAllowLan with the kill switch, whether local network traffic may bypass it
+ * @param ppk the device's post-quantum preshared key (RFC 8784, iOS 18+), or null for none;
+ *     its identifier is the client id
+ * @param ppkMandatory with a PPK, whether the device must use it (PPKMandatory)
  */
 public record MobileConfig(
         String displayName,
@@ -52,7 +69,13 @@ public record MobileConfig(
         String serverId,
         String clientId,
         String psk,
-        String encryption) {
+        String encryption,
+        boolean onDemand,
+        String deadPeerDetectionRate,
+        boolean killSwitch,
+        boolean killSwitchAllowLan,
+        byte[] ppk,
+        boolean ppkMandatory) {
 
     /**
      * Child SAs are rekeyed this often; iOS allows up to 1440 (a day).
@@ -80,6 +103,23 @@ public record MobileConfig(
                       <key>DiffieHellmanGroup</key><integer>%d</integer>
                       <key>LifeTimeInMinutes</key><integer>%d</integer>
                     </dict>""";
+        final String onDemandKeys = onDemand
+                ? """
+                  <key>OnDemandEnabled</key><integer>1</integer>
+                  <key>OnDemandRules</key>
+                  <array>
+                    <dict>
+                      <key>Action</key><string>Connect</string>
+                    </dict>
+                  </array>"""
+                : """
+                  <key>OnDemandEnabled</key><integer>0</integer>""";
+        final String killSwitchKeys = killSwitch
+                ? """
+                  <key>IncludeAllNetworks</key><integer>1</integer>
+                  <key>ExcludeLocalNetworks</key><integer>%d</integer>""".formatted(killSwitchAllowLan ? 1 : 0)
+                : """
+                  <key>IncludeAllNetworks</key><integer>0</integer>""";
         return """
                 <?xml version="1.0" encoding="UTF-8"?>
                 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -98,12 +138,13 @@ public record MobileConfig(
                         <key>ExtendedAuthEnabled</key><integer>0</integer>
                         <key>AuthName</key><string>%s</string>
                         <key>AuthPassword</key><string>%s</string>
-                        <key>DeadPeerDetectionRate</key><string>Medium</string>
+                        <key>DeadPeerDetectionRate</key><string>%s</string>
                         <key>DisableMOBIKE</key><integer>0</integer>
                         <key>DisableRedirect</key><integer>1</integer>
                         <key>EnablePFS</key><integer>1</integer>
                         <key>EnableCertificateRevocationCheck</key><integer>0</integer>
                         <key>UseConfigurationAttributeInternalIPSubnet</key><integer>0</integer>
+                %s
                         <key>IKESecurityAssociationParameters</key>
                 %s
                         <key>ChildSecurityAssociationParameters</key>
@@ -133,10 +174,27 @@ public record MobileConfig(
                 </plist>
                 """.formatted(
                 xml(remoteAddress), xml(serverId), xml(clientId), xml(psk), xml(clientId), UNUSED_PASSWORD,
+                xml(deadPeerDetectionRate),
+                (onDemandKeys + "\n" + killSwitchKeys + ppkKeys()).stripLeading().indent(8).stripTrailing(),
                 suite.formatted(xml(encryption), DH_GROUP, IKE_LIFETIME_MINUTES).indent(8).stripTrailing(),
                 suite.formatted(xml(encryption), DH_GROUP, CHILD_LIFETIME_MINUTES).indent(8).stripTrailing(),
                 xml(displayName), xml(displayName), vpnUuid, vpnUuid, xml(displayName),
                 xml(displayName), profileUuid, profileUuid);
+    }
+
+    /**
+     * The PPK, PPKIdentifier and PPKMandatory keys, or nothing for a device without a PPK.
+     */
+    private String ppkKeys() {
+        if (ppk == null) {
+            return "";
+        }
+        return """
+
+                <key>PPK</key><data>%s</data>
+                <key>PPKIdentifier</key><string>%s</string>
+                <key>PPKMandatory</key><integer>%d</integer>""".formatted(Base64.getEncoder().encodeToString(ppk),
+                xml(clientId), ppkMandatory ? 1 : 0);
     }
 
     private String uuid(

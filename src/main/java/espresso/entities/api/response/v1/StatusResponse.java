@@ -26,7 +26,9 @@
 
 package espresso.entities.api.response.v1;
 
+import espresso.components.config.ConfigSummary;
 import espresso.components.vpn.VpnServer;
+import espresso.metrics.Activity;
 
 import java.util.List;
 
@@ -44,6 +46,26 @@ public record StatusResponse(
 
     public record Sas(
             List<VpnServer.SaView> sas) {
+
+    }
+
+    /**
+     * How the server is configured, grouped, each setting with where its value came from.
+     *
+     * @param sections the groups of settings
+     */
+    public record Configuration(
+            List<ConfigSummary.Section> sections) {
+
+    }
+
+    /**
+     * Connection and authentication events, newest first.
+     *
+     * @param events the events
+     */
+    public record Events(
+            List<Activity.Event> events) {
 
     }
 

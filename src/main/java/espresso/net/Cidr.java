@@ -63,6 +63,21 @@ public record Cidr(
         return (address & mask(prefixLength)) == network;
     }
 
+    /**
+     * Whether every address of {@code other} is in this network.
+     */
+    public boolean covers(
+            final Cidr other) {
+        return prefixLength <= other.prefixLength && contains(other.network);
+    }
+
+    /**
+     * The network's last address (the broadcast address, for prefixes shorter than /31).
+     */
+    public int last() {
+        return network | ~mask(prefixLength);
+    }
+
     public long size() {
         return 1L << (BITS - prefixLength);
     }

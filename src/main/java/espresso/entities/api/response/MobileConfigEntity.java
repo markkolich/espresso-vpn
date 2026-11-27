@@ -40,12 +40,28 @@ import static curacao.core.servlet.HttpStatus.SC_OK;
 public final class MobileConfigEntity implements CuracaoEntity {
 
     private static final String CONTENT_TYPE = "application/x-apple-aspen-config; charset=utf-8";
+    private static final String EXTENSION = ".mobileconfig";
+
+    /**
+     * What a file name keeps, as in Curacao's {@code ContentDisposition}; runs of anything else
+     * become one '_'.
+     */
+    private static final String UNSAFE_FILE_NAME_CHARACTERS = "[^a-zA-Z0-9-_]+";
 
     private final byte[] body_;
 
     public MobileConfigEntity(
             final String xml) {
         body_ = xml.getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * The Content-Disposition that saves a profile as {@code <id>.mobileconfig}, e.g.
+     * {@code attachment; filename="iphone.mobileconfig"}.
+     */
+    public static String contentDisposition(
+            final String id) {
+        return "attachment; filename=\"" + id.replaceAll(UNSAFE_FILE_NAME_CHARACTERS, "_") + EXTENSION + "\"";
     }
 
     @Override

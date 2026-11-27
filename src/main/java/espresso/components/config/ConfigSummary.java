@@ -1,0 +1,246 @@
+/*
+ * Copyright (c) 2026 Mark S. Kolich
+ * https://mark.koli.ch
+ *
+ * Permission is hereby granted, free of charge, to any person
+ * obtaining a copy of this software and associated documentation
+ * files (the "Software"), to deal in the Software without
+ * restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following
+ * conditions:
+ *
+ * The above copyright notice and this permission notice shall be
+ * included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+ * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+ * OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+package espresso.components.config;
+
+import com.google.common.collect.ImmutableList;
+import com.google.common.net.InetAddresses;
+import com.typesafe.config.Config;
+import com.typesafe.config.ConfigOrigin;
+import curacao.annotations.Component;
+import curacao.annotations.Injectable;
+import espresso.components.clients.ClientsConfig;
+import espresso.components.ike.IkeConfig;
+import espresso.components.network.NetworkConfig;
+import espresso.components.profile.ProfileConfig;
+import espresso.net.Cidr;
+import espresso.net.Ipv4;
+
+import java.net.InetSocketAddress;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.stream.Collectors;
+
+/**
+ * The settings worth knowing about a running server, for the status page and
+ * {@code api/v1/config}: what profiles hand out, how the tunnel is set up, and the limits. Each
+ * says where its value came from: Espresso's defaults, the config file, or system properties.
+ * Keys are never included.
+ *
+ * <p>The configuration is read once at startup, so this is built once too.
+ */
+@Component
+public final class ConfigSummary {
+
+    /**
+     * Where the defaults live: {@code src/main/resources/application.conf}.
+     */
+    private static final String DEFAULTS_RESOURCE = "application.conf";
+    private static final String DEFAULT = "default";
+    private static final String ON = "on";
+    private static final String OFF = "off";
+    private static final String PREFIX = "espresso.";
+
+    private final Config config_;
+    private final List<Section> sections_;
+
+    /**
+     * One setting.
+     *
+     * @param key the full config key, e.g. {@code espresso.profile.kill-switch}
+     * @param label what it is, in words
+     * @param value its value, formatted for reading
+     * @param source where the value came from: "default", the config file's name (e.g.
+     *     "espresso.conf"), or "system properties"
+     */
+    public record Setting(
+            String key,
+            String label,
+            String value,
+            String source) {
+
+    }
+
+    /**
+     * A group of settings.
+     *
+     * @param name the group's name
+     * @param settings its settings
+     */
+    public record Section(
+            String name,
+            List<Setting> settings) {
+
+    }
+
+    @Injectable
+    public ConfigSummary(
+            final EspressoConfig espressoConfig,
+            final IkeConfig ike,
+            final NetworkConfig network,
+            final ProfileConfig profile,
+            final ClientsConfig clients) {
+        config_ = espressoConfig.getEspressoConfig();
+        final int gateway = network.getPool().network() + 1;
+        sections_ = ImmutableList.of(
+                new Section("Profiles", ImmutableList.of(
+                        setting("profile.remote-address", "Devices connect to", profile.getRemoteAddress()),
+                        setting("profile.display-name", "Name in Settings", profile.getDisplayName()),
+                        setting("profile.encryption", "Encryption", profile.getEncryption()),
+                        setting("profile.on-demand", "Connect On Demand", onOff(profile.isOnDemand())),
+                        setting("profile.dead-peer-detection", "Dead peer detection",
+                                deadPeerDetection(profile.getDeadPeerDetection())),
+                        setting("profile.kill-switch", "Kill switch", onOff(profile.isKillSwitch())),
+                        setting("profile.kill-switch-allow-lan", "Kill switch lets the LAN bypass",
+                                onOff(profile.isKillSwitchAllowLan())
+                                        + (profile.isKillSwitch() ? "" : " (applies only with the kill switch)")))),
+                new Section("Tunnel", ImmutableList.of(
+                        setting("network.routes", "Routes", routes(network.getRoutes())),
+                        setting("network.pool", "Address pool",
+                                network.getPool() + " (gateway " + Ipv4.format(gateway) + ")"),
+                        setting("network.dns", "DNS forwarded to", dns(config_.getString("network.dns"),
+                                network.getDnsUpstream())),
+                        setting("network.admin.enabled", "Admin API over the VPN", network.isAdminEnabled()
+                                ? "on: http://" + Ipv4.format(gateway) + "/espresso/" : OFF),
+                        setting("network.tcp-mss", "TCP MSS", network.getTcpMss() + " bytes"),
+                        setting("clients", "Devices", clients.getClients().size() + " configured"),
+                        new Setting(PREFIX + "clients[*].ppk", "Post-quantum PPK", ppks(clients.getClients()),
+                                source(config_.getValue("clients").origin())))),
+                new Section("IKE", ImmutableList.of(
+                        setting("ike.server-id", "Server identity", ike.getServerId()),
+                        setting("ike.bind", "IKE listener", address(ike.getBindAddress())),
+                        setting("ike.nat-t-bind", "NAT-T and ESP listener", address(ike.getNatTraversalBindAddress())),
+                        setting("ike.mobike", "MOBIKE", onOff(ike.isMobike())),
+                        setting("ike.idle-timeout", "Idle clients removed after", raw("ike.idle-timeout")),
+                        setting("ike.cookie-threshold", "COOKIEs past", ike.getCookieThreshold() + " half-open SAs"),
+                        setting("ike.half-open-limit", "Half-open SAs, at most",
+                                String.valueOf(ike.getHalfOpenLimit())),
+                        setting("ike.half-open-per-address", "Half-open SAs per address",
+                                String.valueOf(ike.getHalfOpenPerAddress())),
+                        setting("ike.half-open-timeout", "Half-open SAs expire after", raw("ike.half-open-timeout")))),
+                new Section("Limits and timeouts", ImmutableList.of(
+                        setting("network.threads", "Tunnel threads", threads(network.getThreads())),
+                        setting("network.max-flows-per-client", "Flows per device, at most",
+                                String.valueOf(network.getMaxFlowsPerClient())),
+                        setting("network.max-buffered-bytes", "TCP data buffered, at most",
+                                raw("network.max-buffered-bytes")),
+                        setting("network.connect-timeout", "Connect timeout", raw("network.connect-timeout")),
+                        setting("network.tcp-idle-timeout", "Idle TCP flows closed after",
+                                raw("network.tcp-idle-timeout")),
+                        setting("network.udp-idle-timeout", "Idle UDP flows closed after",
+                                raw("network.udp-idle-timeout")),
+                        setting("network.dns-idle-timeout", "Idle DNS flows closed after",
+                                raw("network.dns-idle-timeout")))));
+    }
+
+    public List<Section> getSections() {
+        return sections_;
+    }
+
+    private Setting setting(
+            final String path,
+            final String label,
+            final String value) {
+        return new Setting(PREFIX + path, label, value, source(config_.getValue(path).origin()));
+    }
+
+    /**
+     * The value as written, e.g. "30m" for a duration or "32m" for a size.
+     */
+    private String raw(
+            final String path) {
+        return config_.getString(path);
+    }
+
+    /* package */ static String source(
+            final ConfigOrigin origin) {
+        if (DEFAULTS_RESOURCE.equals(origin.resource())) {
+            return DEFAULT;
+        }
+        if (origin.filename() != null) {
+            return Path.of(origin.filename()).getFileName().toString();
+        }
+        return origin.resource() != null ? origin.resource() : origin.description();
+    }
+
+    /* package */ static String threads(
+            final int threads) {
+        return threads == 1 ? "1 (everything on one thread)"
+                : threads + " (1 main, " + (threads - 1) + " encrypting)";
+    }
+
+    /* package */ static String ppks(
+            final List<ClientsConfig.Client> clients) {
+        final long withPpk = clients.stream().filter(c -> c.ppk() != null).count();
+        if (withPpk == 0) {
+            return OFF;
+        }
+        final long required = clients.stream().filter(c -> c.ppk() != null && c.ppkRequired()).count();
+        return withPpk + " of " + clients.size() + " devices (" + required + " required)";
+    }
+
+    private static String onOff(
+            final boolean value) {
+        return value ? ON : OFF;
+    }
+
+    /* package */ static String deadPeerDetection(
+            final ProfileConfig.DeadPeerDetection rate) {
+        return rate.getInterval()
+                .map(interval -> rate.getProfileValue() + " (every " + minutes(interval) + ")")
+                .orElse(rate.getProfileValue() + " (never checks)");
+    }
+
+    private static String minutes(
+            final Duration interval) {
+        final long minutes = interval.toMinutes();
+        return minutes == 1 ? "minute" : minutes + " minutes";
+    }
+
+    /* package */ static String routes(
+            final List<Cidr> routes) {
+        final String listed = routes.stream().map(Cidr::toString).collect(Collectors.joining(", "));
+        return routes.stream().anyMatch(route -> route.prefixLength() == 0)
+                ? "full tunnel (" + listed + ")"
+                : "split tunnel: " + listed + ", plus the pool";
+    }
+
+    private static String dns(
+            final String configured,
+            final InetSocketAddress upstream) {
+        final String resolved = address(upstream);
+        return "system".equals(configured) ? resolved + " (from /etc/resolv.conf)" : resolved;
+    }
+
+    private static String address(
+            final InetSocketAddress address) {
+        final String host = address.getAddress() != null
+                ? InetAddresses.toAddrString(address.getAddress()) : address.getHostString();
+        return (host.contains(":") ? "[" + host + "]" : host) + ":" + address.getPort();
+    }
+
+}

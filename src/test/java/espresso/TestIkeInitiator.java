@@ -27,6 +27,7 @@
 package espresso;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.Lists;
 import espresso.crypto.Bytes;
 import espresso.crypto.EncryptionAlgorithm;
 import espresso.crypto.IntegrityAlgorithm;
@@ -125,6 +126,13 @@ final class TestIkeInitiator implements AutoCloseable {
     private int virtualIp_;
     private int dnsServer_;
 
+    // A post-quantum preshared key to offer (RFC 8784), and how the exchange went.
+    private byte[] ppk_;
+    private String ppkId_;
+    private boolean noPpkAuth_;
+    private boolean ppkAgreed_;
+    private boolean ppkUsed_;
+
     /* package */ TestIkeInitiator(
             final InetSocketAddress ikeAddress,
             final InetSocketAddress natTraversalAddress) throws IOException {
@@ -142,6 +150,35 @@ final class TestIkeInitiator implements AutoCloseable {
         socket_.setSoTimeout(TIMEOUT_MILLIS);
         ikeAddress_ = ikeAddress;
         natTraversalAddress_ = natTraversalAddress;
+    }
+
+    /**
+     * Offers a post-quantum preshared key: USE_PPK in IKE_SA_INIT and, if the server agrees,
+     * PPK_IDENTITY ({@code PPK_ID_FIXED} and {@code ppkId}; none if null) in IKE_AUTH, plus
+     * NO_PPK_AUTH if {@code noPpkAuth}.
+     */
+    /* package */ TestIkeInitiator withPpk(
+            final String ppkId,
+            final byte[] ppk,
+            final boolean noPpkAuth) {
+        ppkId_ = ppkId;
+        ppk_ = ppk;
+        noPpkAuth_ = noPpkAuth;
+        return this;
+    }
+
+    /**
+     * Whether the server answered USE_PPK in IKE_SA_INIT.
+     */
+    /* package */ boolean wasPpkAgreed() {
+        return ppkAgreed_;
+    }
+
+    /**
+     * Whether the server confirmed the PPK (an empty PPK_IDENTITY) in IKE_AUTH.
+     */
+    /* package */ boolean wasPpkUsed() {
+        return ppkUsed_;
     }
 
     /* package */ int getLocalPort() {
@@ -319,10 +356,22 @@ final class TestIkeInitiator implements AutoCloseable {
             final UnaryOperator<List<Payload>> edit) throws IOException {
         final IdPayload idi = IdPayload.forIdentity(identity);
         final byte[] padKey = suite_.prf().apply(psk.getBytes(StandardCharsets.UTF_8), KEY_PAD);
-        final byte[] macedIdI = suite_.prf().apply(keys_.skPi(), idi.encode());
+        // RFC 8784: with a PPK agreed, AUTH uses SK_pi and SK_pr with the PPK mixed in; NO_PPK_AUTH
+        // is the AUTH data computed without it.
+        final IkeKeys authKeys = ppkAgreed_ ? keys_.withPpk(suite_.prf(), ppk_) : keys_;
+        final byte[] macedIdI = suite_.prf().apply(authKeys.skPi(), idi.encode());
         final byte[] auth = suite_.prf().apply(padKey, initRequest_, nonceR_, macedIdI);
+        final List<Payload> ppkPayloads = Lists.newArrayList();
+        if (ppkAgreed_ && ppkId_ != null) {
+            ppkPayloads.add(notify(NotifyPayload.of(NotifyType.PPK_IDENTITY,
+                    Bytes.concat(new byte[] {2}, ppkId_.getBytes(StandardCharsets.UTF_8)))));
+        }
+        if (ppkAgreed_ && noPpkAuth_) {
+            ppkPayloads.add(notify(NotifyPayload.of(NotifyType.NO_PPK_AUTH, suite_.prf().apply(padKey, initRequest_,
+                    nonceR_, suite_.prf().apply(keys_.skPi(), idi.encode())))));
+        }
         final int ourSpi = Bytes.randomInt() | 0x10000;
-        final List<Payload> payloads = edit.apply(ImmutableList.of(
+        final List<Payload> payloads = edit.apply(ImmutableList.<Payload>builder().addAll(ImmutableList.of(
                 Payload.of(PayloadType.IDI, idi.encode()),
                 Payload.of(PayloadType.AUTH, new AuthPayload(AuthPayload.SHARED_KEY, auth).encode()),
                 Payload.of(PayloadType.CP, new CpPayload(CpPayload.CFG_REQUEST, ImmutableList.of(
@@ -332,14 +381,19 @@ final class TestIkeInitiator implements AutoCloseable {
                 Payload.of(PayloadType.TSI, everything().encode()),
                 Payload.of(PayloadType.TSR, everything().encode()),
                 notify(NotifyPayload.of(NotifyType.INITIAL_CONTACT)),
-                notify(NotifyPayload.of(NotifyType.MOBIKE_SUPPORTED))));
+                notify(NotifyPayload.of(NotifyType.MOBIKE_SUPPORTED)))).addAll(ppkPayloads).build());
         nextMessageId_ = 1L;
         final IkeMessage authResponse = request(ExchangeType.IKE_AUTH, payloads);
+        ppkUsed_ = ppkAgreed_ && authResponse.findNotify(NotifyType.PPK_IDENTITY).isPresent();
+        if (ppkUsed_) {
+            // Child SAs and rekeys derive from the mixed SK_d from here on.
+            keys_ = authKeys;
+        }
 
         if (authResponse.first(PayloadType.AUTH).isPresent()) {
             final IdPayload idr = IdPayload.parse(authResponse.first(PayloadType.IDR).orElseThrow().body());
             final byte[] expected = suite_.prf().apply(padKey, initResponse_, nonceI_,
-                    suite_.prf().apply(keys_.skPr(), idr.encode()));
+                    suite_.prf().apply((ppkUsed_ ? authKeys : keys_).skPr(), idr.encode()));
             if (!Arrays.equals(expected, AuthPayload.parse(authResponse.first(PayloadType.AUTH).orElseThrow().body())
                     .data())) {
                 throw new IOException("The server's AUTH payload does not verify");
@@ -370,12 +424,17 @@ final class TestIkeInitiator implements AutoCloseable {
         spiI_ = Bytes.randomLong();
         keyExchange_ = KeyExchange.generate(suite_.dhGroup());
         nonceI_ = Bytes.random(32);
-        final List<Payload> payloads = ImmutableList.of(
-                Payload.of(PayloadType.SA, ikeProposal(suite_).encode()),
-                Payload.of(PayloadType.KE, new KePayload(suite_.dhGroup(), keyExchange_.getPublicValue()).encode()),
-                Payload.of(PayloadType.NONCE, nonceI_),
-                notify(NotifyPayload.of(NotifyType.NAT_DETECTION_SOURCE_IP, Bytes.random(20))),
-                notify(NotifyPayload.of(NotifyType.NAT_DETECTION_DESTINATION_IP, Bytes.random(20))));
+        final ImmutableList.Builder<Payload> initPayloads = ImmutableList.<Payload>builder()
+                .add(Payload.of(PayloadType.SA, ikeProposal(suite_).encode()))
+                .add(Payload.of(PayloadType.KE,
+                        new KePayload(suite_.dhGroup(), keyExchange_.getPublicValue()).encode()))
+                .add(Payload.of(PayloadType.NONCE, nonceI_))
+                .add(notify(NotifyPayload.of(NotifyType.NAT_DETECTION_SOURCE_IP, Bytes.random(20))))
+                .add(notify(NotifyPayload.of(NotifyType.NAT_DETECTION_DESTINATION_IP, Bytes.random(20))));
+        if (ppk_ != null) {
+            initPayloads.add(notify(NotifyPayload.of(NotifyType.USE_PPK)));
+        }
+        final List<Payload> payloads = initPayloads.build();
         initRequest_ = IkeMessage.encode(requestHeader(ExchangeType.IKE_SA_INIT, 0L, 0L), payloads);
         initResponse_ = exchange(initRequest_, ikeAddress_, false);
         IkeMessage response = IkeMessage.parse(initResponse_).plain();
@@ -395,6 +454,8 @@ final class TestIkeInitiator implements AutoCloseable {
             response = IkeMessage.parse(initResponse_).plain();
         }
 
+        ppkAgreed_ = ppk_ != null && response.findNotify(NotifyType.USE_PPK).isPresent();
+        ppkUsed_ = false;
         if (response.first(PayloadType.KE).isPresent()) {
             spiR_ = response.header().responderSpi();
             nonceR_ = response.first(PayloadType.NONCE).orElseThrow().body();
@@ -535,6 +596,41 @@ final class TestIkeInitiator implements AutoCloseable {
                 return datagram;
             }
         }
+    }
+
+    /**
+     * Sends a liveness check (an empty INFORMATIONAL) on this IKE SA but addressed to responder
+     * SPI {@code spiR}, as if the server had forgotten the SA, and returns the raw response.
+     */
+    /* package */ byte[] livenessCheckTo(
+            final long spiR) throws IOException {
+        final byte[] request = IkeMessage.encodeEncrypted(requestHeader(ExchangeType.INFORMATIONAL, spiR,
+                nextMessageId_), ImmutableList.of(), keys_.inbound());
+        return exchange(request, natTraversalAddress_, true);
+    }
+
+    /**
+     * Waits for the next IKE message on the NAT-T port, without its non-ESP marker.
+     */
+    /* package */ byte[] receiveIke() throws IOException {
+        while (true) {
+            final byte[] datagram = receive();
+            if (datagram.length > MARKER && ByteBuffer.wrap(datagram).getInt() == 0) {
+                return Arrays.copyOfRange(datagram, MARKER, datagram.length);
+            }
+        }
+    }
+
+    /* package */ long getInitiatorSpi() {
+        return spiI_;
+    }
+
+    /* package */ long getResponderSpi() {
+        return spiR_;
+    }
+
+    /* package */ long getNextMessageId() {
+        return nextMessageId_;
     }
 
     // ESP

@@ -78,6 +78,19 @@ public record IkeKeys(
         return expand(suite, skeyseed, nonceI, nonceR, spiI, spiR);
     }
 
+    /**
+     * Mixes a post-quantum preshared key into SK_d, SK_pi and SK_pr (RFC 8784 3):
+     * {@code SK_d = prf+(PPK, SK_d')}, likewise SK_pi and SK_pr, each as long as before. SK_e
+     * and SK_a are left alone. Done once, for the IKE SA IKE_AUTH creates: Child SAs and rekeyed
+     * IKE SAs derive from the mixed SK_d, so they inherit the protection without mixing again.
+     */
+    public IkeKeys withPpk(
+            final PrfAlgorithm prf,
+            final byte[] ppk) {
+        return new IkeKeys(prf.plus(ppk, skD, skD.length), prf.plus(ppk, skPi, skPi.length),
+                prf.plus(ppk, skPr, skPr.length), inbound, outbound);
+    }
+
     private static IkeKeys expand(
             final IkeSuite suite,
             final byte[] skeyseed,

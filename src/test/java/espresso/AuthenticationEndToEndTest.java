@@ -27,17 +27,13 @@
 package espresso;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.google.common.collect.ImmutableList;
 import espresso.ike.IkeMessage;
 import espresso.ike.NotifyType;
 import espresso.ike.PayloadType;
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -84,14 +80,31 @@ public final class AuthenticationEndToEndTest extends AbstractEndToEndTest {
         assertRejected("alice", ALICE_KEY, false);
     }
 
+    /**
+     * With no client configured with a PPK, a client offering one (USE_PPK) gets the usual IKEv2.
+     */
+    @Test
+    public void ppkIsNotAgreedWithoutAnyConfigured() throws Exception {
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)
+                .withPpk("alice", new byte[32], true)) {
+            final IkeMessage auth = phone.connect("alice", ALICE_KEY);
+            assertTrue(auth.first(PayloadType.AUTH).isPresent());
+            assertTrue(!phone.wasPpkAgreed());
+            assertTrue(!phone.wasPpkUsed());
+            phone.disconnect();
+        }
+    }
+
     @Test
     public void failedSaCannotBeUsedAfterwards() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("alice", "not-alices-key-0123456789abcdef");
-            phone.setTimeout(500);
 
-            // The server dropped the SA, so a request on it (message ID 2) gets no answer.
-            assertThrows(IOException.class, () -> phone.informational(ImmutableList.of()));
+            // The server dropped the SA: a request on it is answered only with an unprotected
+            // INVALID_IKE_SPI, the same as for any SA the server doesn't know.
+            final IkeMessage.Received response = IkeMessage.parse(phone.livenessCheckTo(phone.getResponderSpi()));
+            assertTrue(!response.isEncrypted());
+            assertTrue(response.plain().findNotify(NotifyType.INVALID_IKE_SPI).isPresent());
         }
     }
 

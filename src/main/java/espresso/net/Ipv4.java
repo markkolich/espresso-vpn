@@ -103,6 +103,15 @@ public final class Ipv4 {
     }
 
     /**
+     * The destination address of a packet, without parsing the rest of the header; 0 for a
+     * packet too short to have one (which {@link #parseHeader} then refuses).
+     */
+    public static int destination(
+            final byte[] packet) {
+        return packet.length < MIN_HEADER_LENGTH ? 0 : ByteBuffer.wrap(packet).getInt(16);
+    }
+
+    /**
      * Builds an IPv4 packet around a transport payload whose checksum is already filled in.
      */
     public static byte[] build(

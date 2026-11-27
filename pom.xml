@@ -274,6 +274,36 @@
                     </systemPropertyVariables>
                     <argLine>-Xshare:off -javaagent:${settings.localRepository}/org/mockito/mockito-core/${mockito-core.version}/mockito-core-${mockito-core.version}.jar</argLine>
                 </configuration>
+                <executions>
+                    <!--
+                        The tunnel tests again with ESP encryption on crypto threads
+                        (espresso.network.threads), so both ways of running are covered.
+                    -->
+                    <execution>
+                        <id>crypto-threads</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <includes>
+                                <include>**/TunnelEndToEndTest.java</include>
+                                <include>**/MobikeEndToEndTest.java</include>
+                                <include>**/HardeningEndToEndTest.java</include>
+                                <include>**/WindowScalingEndToEndTest.java</include>
+                                <include>**/BufferBudgetEndToEndTest.java</include>
+                                <include>**/SplitTunnelEndToEndTest.java</include>
+                                <include>**/MetricsEndToEndTest.java</include>
+                                <include>**/UnknownSpiEndToEndTest.java</include>
+                                <include>**/AdminOverTunnelEndToEndTest.java</include>
+                            </includes>
+                            <systemPropertyVariables>
+                                <espresso.network.threads>3</espresso.network.threads>
+                            </systemPropertyVariables>
+                            <reportsDirectory>${project.build.directory}/surefire-reports-crypto-threads</reportsDirectory>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>

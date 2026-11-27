@@ -22,6 +22,8 @@ ExecStart=/opt/espresso/java/latest/bin/java -Xms64m -Xmx256m -Dconfig.file=/opt
 KillMode=process
 Restart=on-failure
 RestartPreventExitStatus=255
+# The JVM exits with 143 (128 + SIGTERM) when systemd stops it: a clean stop, not a failure.
+SuccessExitStatus=143
 Type=simple
 
 [Install]

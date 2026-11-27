@@ -28,11 +28,17 @@ package espresso;
 
 import com.kolich.buildversion.BuildVersion;
 import curacao.jetty12.CuracaoJettyServer;
+import espresso.util.AdminAddress;
 import org.eclipse.jetty.server.Server;
+import org.eclipse.jetty.server.ServerConnector;
+import org.eclipse.jetty.util.component.LifeCycle;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import picocli.CommandLine;
 import picocli.CommandLine.Option;
+
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 
 /**
  * Entry point. Boots a Jetty web-server hosting the Curacao dispatcher (the HTTP admin API);
@@ -88,7 +94,29 @@ public final class Application {
                 .setThreadNameFormat(THREAD_NAME_FORMAT)
                 .setHost(host)
                 .setPort(port)
+                .customizeServer(server -> {
+                    server.addEventListener(new LifeCycle.Listener() {
+                        @Override
+                        public void lifeCycleStarted(
+                                final LifeCycle event) {
+                            AdminAddress.set(localAddress(server, host));
+                        }
+                    });
+                })
                 .build();
+    }
+
+    /**
+     * Where the started server can be reached from this host: its connector's port, on its
+     * host, or on loopback if it listens on every address.
+     */
+    private static InetSocketAddress localAddress(
+            final Server server,
+            final String host) {
+        final int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
+        final InetSocketAddress bound = new InetSocketAddress(host, port);
+        return bound.getAddress() == null || bound.getAddress().isAnyLocalAddress()
+                ? new InetSocketAddress(InetAddress.getLoopbackAddress(), port) : bound;
     }
 
 }

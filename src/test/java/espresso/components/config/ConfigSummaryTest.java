@@ -1,0 +1,80 @@
+/*
+ * Copyright (c) 2026 Mark S. Kolich
+ * https://mark.koli.ch
+ *
+ * Permission is hereby granted, free of charge, to any person
+ * obtaining a copy of this software and associated documentation
+ * files (the "Software"), to deal in the Software without
+ * restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following
+ * conditions:
+ *
+ * The above copyright notice and this permission notice shall be
+ * included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+ * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+ * OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+package espresso.components.config;
+
+import com.google.common.collect.ImmutableList;
+import com.typesafe.config.ConfigFactory;
+import espresso.components.clients.ClientsConfig;
+import com.typesafe.config.ConfigOriginFactory;
+import espresso.components.profile.ProfileConfig;
+import espresso.net.Cidr;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+public final class ConfigSummaryTest {
+
+    @Test
+    public void namesWhereAValueCameFrom() {
+        assertEquals("default", ConfigSummary.source(ConfigFactory.parseResources("application.conf")
+                .getValue("espresso.dev-mode").origin()));
+        assertEquals("espresso-test.conf", ConfigSummary.source(ConfigFactory.parseResources("espresso-test.conf")
+                .getValue("espresso.dev-mode").origin()));
+        assertEquals("espresso.conf", ConfigSummary.source(ConfigOriginFactory.newFile("/opt/foobar/espresso.conf")));
+        assertEquals("system properties", ConfigSummary.source(ConfigOriginFactory.newSimple("system properties")));
+    }
+
+    @Test
+    public void describesRoutes() {
+        assertEquals("full tunnel (0.0.0.0/0)", ConfigSummary.routes(ImmutableList.of(Cidr.parse("0.0.0.0/0"))));
+        assertEquals("split tunnel: 192.168.1.0/24, 10.0.0.0/8, plus the pool", ConfigSummary.routes(
+                ImmutableList.of(Cidr.parse("192.168.1.0/24"), Cidr.parse("10.0.0.0/8"))));
+    }
+
+    @Test
+    public void describesDeadPeerDetection() {
+        assertEquals("High (every minute)", ConfigSummary.deadPeerDetection(ProfileConfig.DeadPeerDetection.HIGH));
+        assertEquals("Low (every 30 minutes)", ConfigSummary.deadPeerDetection(ProfileConfig.DeadPeerDetection.LOW));
+        assertEquals("None (never checks)", ConfigSummary.deadPeerDetection(ProfileConfig.DeadPeerDetection.NONE));
+    }
+
+    @Test
+    public void describesThreads() {
+        assertEquals("1 (everything on one thread)", ConfigSummary.threads(1));
+        assertEquals("2 (1 main, 1 encrypting)", ConfigSummary.threads(2));
+    }
+
+    @Test
+    public void describesPpks() {
+        final ClientsConfig.Client none = new ClientsConfig.Client("foo", "foo-test-key-0123456789abcdef");
+        final ClientsConfig.Client required = new ClientsConfig.Client("bar", "bar-test-key-0123456789abcdef",
+                "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", true);
+        assertEquals("off", ConfigSummary.ppks(ImmutableList.of(none)));
+        assertEquals("1 of 2 devices (1 required)", ConfigSummary.ppks(ImmutableList.of(none, required)));
+    }
+
+}

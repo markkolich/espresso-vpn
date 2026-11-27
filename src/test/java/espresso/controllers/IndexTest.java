@@ -26,14 +26,22 @@
 
 package espresso.controllers;
 
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.Lists;
+import espresso.metrics.TrafficHistory;
 import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;
 import java.time.Duration;
+import java.util.Collections;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public final class IndexTest {
+
+    private static final Index.Chart SMALL = new Index.Chart(96, 192, 28);
 
     @Test
     public void formatsBytes() {
@@ -58,6 +66,67 @@ public final class IndexTest {
         assertEquals("2h 05m", Index.duration(Duration.ofMinutes(125)));
         assertEquals("1d 02h 03m", Index.duration(Duration.ofMinutes(24 * 60 + 2 * 60 + 3)));
         assertEquals("0s", Index.duration(Duration.ofSeconds(-5)));
+    }
+
+    @Test
+    public void drawsChartsScaledToTheBusierDirection() {
+        final List<Long> quiet = Collections.nCopies(TrafficHistory.BUCKETS, 0L);
+        final List<Long> busy = Lists.newArrayList(quiet);
+        // The newest 15 minutes: 1 KiB a minute down.
+        for (int i = TrafficHistory.BUCKETS - 15; i < TrafficHistory.BUCKETS; i++) {
+            busy.set(i, 1024L);
+        }
+        final Index.Sparkline line = Index.chart(new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS,
+                quiet, busy), SMALL);
+        final String[] down = line.down().split(" ");
+        assertEquals(96, down.length);
+        assertEquals("0.0,27.0", down[0]);
+        assertEquals("192.0,1.0", down[95]);
+        assertTrue(line.up().endsWith("192.0,27.0"));
+        assertEquals("Last 24 hours: 15.0 KiB down, 0 B up; busiest minute 1.0 KiB (137 bit/s)", line.summary());
+        final TrafficHistory.Snapshot none = new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, quiet, quiet);
+        assertEquals("Last 24 hours: 0 B down, 0 B up", Index.chart(none, SMALL).summary());
+    }
+
+    @Test
+    public void peakRateComesFromTheBusiestMinute() {
+        final List<Long> busy = Collections.nCopies(TrafficHistory.BUCKETS, 1024L);
+        final TrafficHistory.Snapshot day = new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, busy, busy);
+        assertTrue(Index.chart(day, Index.OVERVIEW_CHART).summary().endsWith("busiest minute 1.0 KiB (137 bit/s)"));
+        assertEquals("137 bit/s", Index.chart(day, Index.DEVICE_CHART).peak());
+        assertEquals(288, Index.chart(day, Index.DEVICE_CHART).down().split(" ").length);
+    }
+
+    @Test
+    public void combinesEveryDevicesTraffic() {
+        final List<Long> one = Collections.nCopies(TrafficHistory.BUCKETS, 1L);
+        final List<Long> two = Collections.nCopies(TrafficHistory.BUCKETS, 2L);
+        final TrafficHistory.Snapshot total = Index.combine(ImmutableList.of(
+                new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, one, two),
+                new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, two, one)));
+        assertEquals(Collections.nCopies(TrafficHistory.BUCKETS, 3L), total.received());
+        assertEquals(Collections.nCopies(TrafficHistory.BUCKETS, 3L), total.sent());
+        assertEquals(Collections.nCopies(TrafficHistory.BUCKETS, 0L), Index.combine(ImmutableList.of()).sent());
+    }
+
+    @Test
+    public void ratesAreInBitsPerSecond() {
+        // 150 MB in 15 minutes is 1.33 Mbit/s; 10 MB a second is 80 Mbit/s.
+        assertEquals("1.3 Mbit/s", Index.rate(150_000_000L, 15));
+        assertEquals("80.0 Mbit/s", Index.rate(10_000_000L * 60, 1));
+        assertEquals("16 kbit/s", Index.rate(2_000L * 60, 1));
+        assertEquals("8 bit/s", Index.rate(60L, 1));
+    }
+
+    @Test
+    public void burstIsNotAveragedAway() {
+        final List<Long> burst = Lists.newArrayList(Collections.nCopies(TrafficHistory.BUCKETS, 0L));
+        // 600 MB in the last minute alone: 80 Mbit/s, whatever the chart's point size.
+        burst.set(TrafficHistory.BUCKETS - 1, 600_000_000L);
+        final TrafficHistory.Snapshot day = new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS,
+                Collections.nCopies(TrafficHistory.BUCKETS, 0L), burst);
+        assertEquals("80.0 Mbit/s", Index.chart(day, Index.TOTAL_CHART).peak());
+        assertEquals("80.0 Mbit/s", Index.chart(day, Index.DEVICE_CHART).peak());
     }
 
 }

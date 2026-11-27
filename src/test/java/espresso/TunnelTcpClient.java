@@ -145,6 +145,29 @@ final class TunnelTcpClient {
         sndNxt_++;
     }
 
+    /**
+     * Reads everything the server sends until it closes its side, e.g. an HTTP response with
+     * {@code Connection: close}.
+     */
+    /* package */ byte[] readToFin() throws IOException {
+        final ByteArrayOutputStream received = new ByteArrayOutputStream();
+        while (!finReceived_) {
+            final TcpSegment segment = next();
+            if (segment.payload().length > 0 && segment.sequence() == rcvNxt_) {
+                received.writeBytes(segment.payload());
+                rcvNxt_ += segment.payload().length;
+            }
+            if (segment.has(TcpSegment.FIN) && segment.sequence() + segment.payload().length == rcvNxt_) {
+                rcvNxt_++;
+                finReceived_ = true;
+            }
+            if (segment.payload().length > 0 || segment.has(TcpSegment.FIN)) {
+                sendSegment(TcpSegment.ACK, new byte[0], -1);
+            }
+        }
+        return received.toByteArray();
+    }
+
     /* package */ boolean awaitFin() throws IOException {
         while (!finReceived_) {
             final TcpSegment segment = next();

@@ -1,0 +1,119 @@
+/*
+ * Copyright (c) 2026 Mark S. Kolich
+ * https://mark.koli.ch
+ *
+ * Permission is hereby granted, free of charge, to any person
+ * obtaining a copy of this software and associated documentation
+ * files (the "Software"), to deal in the Software without
+ * restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following
+ * conditions:
+ *
+ * The above copyright notice and this permission notice shall be
+ * included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+ * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+ * OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+package espresso;
+
+import espresso.net.Ipv4;
+import org.junit.jupiter.api.Test;
+
+import java.net.URLEncoder;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * The status pages: an overview, devices (and each device), activity, configuration and
+ * diagnostics, under one navigation bar.
+ */
+public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
+
+    public StatusPagesEndToEndTest() {
+        super("espresso-test.conf");
+    }
+
+    @Test
+    public void everyPageHasTheNavigationWithItselfSelected() throws Exception {
+        assertPage("/", "Overview");
+        assertPage("/devices", "Devices");
+        assertPage("/activity", "Activity");
+        assertPage("/config", "Configuration");
+        assertPage("/diagnostics", "Diagnostics");
+    }
+
+    @Test
+    public void overviewStacksEveryDeviceWithItsChart() throws Exception {
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            phone.connect("carol", "carol-test-key-0123456789abcdef");
+            ping(phone, 1);
+            final String html = getPage("/").body();
+            assertTrue(html.contains("1 of 5 devices connected"));
+            // Connected devices first, each with its chart.
+            assertTrue(html.indexOf("<strong>carol</strong>") < html.indexOf("<strong>alice</strong>"));
+            assertEquals(5, count(html, "<svg class=\"chart\""));
+            // And every device together, above them.
+            assertTrue(html.contains("<strong>All devices</strong>"));
+            assertTrue(html.indexOf("<svg class=\"chart total\"") < html.indexOf("<svg class=\"chart\""));
+            assertTrue(html.contains("Recent activity"));
+            phone.disconnect();
+        }
+    }
+
+    @Test
+    public void eachDeviceHasItsOwnPage() throws Exception {
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            phone.connect("dave", "dave-test-key-0123456789abcdef");
+            ping(phone, 1);
+            final HttpResponse<String> page = getPage("/devices/dave");
+            assertEquals(200, page.statusCode());
+            final String html = page.body();
+            assertTrue(html.contains("<title>dave · Espresso VPN</title>"));
+            assertTrue(html.contains("<svg class=\"chart big\""));
+            assertTrue(html.contains(Ipv4.format(phone.getVirtualIp())));
+            assertTrue(html.contains(">connected<"), "its activity");
+            assertTrue(html.contains("/espresso/api/v1/clients/dave/mobileconfig"));
+            phone.disconnect();
+        }
+        // Ids that need escaping in a URL work too.
+        final String bob = URLEncoder.encode("bob@example.com", StandardCharsets.UTF_8);
+        assertTrue(getPage("/devices").body().contains("/espresso/devices/" + bob));
+        assertEquals(200, getPage("/devices/" + bob).statusCode());
+        assertEquals(200, get("/clients/" + bob + "/mobileconfig").statusCode(), "and its profile link");
+        assertEquals(404, getPage("/devices/mallory").statusCode());
+    }
+
+    private void assertPage(
+            final String path,
+            final String name) throws Exception {
+        final HttpResponse<String> page = getPage(path);
+        assertEquals(200, page.statusCode(), path);
+        assertTrue(page.body().contains("class=\"active\">" + name + "</a>"), path);
+        assertEquals(1, count(page.body(), "class=\"active\""), path);
+        assertTrue(page.body().contains("<a href=\"/espresso/diagnostics\""), path);
+    }
+
+    private static int count(
+            final String haystack,
+            final String needle) {
+        int count = 0;
+        for (int i = haystack.indexOf(needle); i >= 0; i = haystack.indexOf(needle, i + 1)) {
+            count++;
+        }
+        return count;
+    }
+
+}

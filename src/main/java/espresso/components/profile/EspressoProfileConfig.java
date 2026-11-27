@@ -30,24 +30,81 @@ import com.typesafe.config.Config;
 import curacao.annotations.Component;
 import curacao.annotations.Injectable;
 import espresso.components.config.EspressoConfig;
+import espresso.components.ike.IkeConfig;
+import espresso.components.network.NetworkConfig;
 import espresso.exceptions.EspressoException;
+import espresso.net.Cidr;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 
 @Component
 public final class EspressoProfileConfig implements ProfileConfig {
 
+    private static final Logger LOG = LoggerFactory.getLogger(EspressoProfileConfig.class);
+
     private final String remoteAddress_;
     private final String displayName_;
     private final String encryption_;
+    private final boolean onDemand_;
+    private final DeadPeerDetection deadPeerDetection_;
+    private final boolean killSwitch_;
+    private final boolean killSwitchAllowLan_;
 
     @Injectable
     public EspressoProfileConfig(
-            final EspressoConfig espressoConfig) {
+            final EspressoConfig espressoConfig,
+            final IkeConfig ikeConfig,
+            final NetworkConfig networkConfig) {
         final Config config = espressoConfig.getEspressoConfig().getConfig(PROFILE_CONFIG_PATH);
         remoteAddress_ = config.getString(REMOTE_ADDRESS_PROP);
         displayName_ = config.getString(DISPLAY_NAME_PROP);
         encryption_ = toProfileEncryption(config.getString(ENCRYPTION_PROP));
+        onDemand_ = config.getBoolean(ON_DEMAND_PROP);
+        deadPeerDetection_ = toDeadPeerDetection(config.getString(DEAD_PEER_DETECTION_PROP));
+        killSwitch_ = config.getBoolean(KILL_SWITCH_PROP);
+        killSwitchAllowLan_ = config.getBoolean(KILL_SWITCH_ALLOW_LAN_PROP);
+        checkKillSwitch(killSwitch_, networkConfig.getRoutes());
+        // Espresso removes a client it hasn't heard from in idle-timeout. A device that checks less
+        // often than that loses its tunnel while idle without noticing, until it next checks.
+        final Duration idleTimeout = ikeConfig.getIdleTimeout();
+        final Optional<Duration> interval = deadPeerDetection_.getInterval();
+        if (interval.isEmpty() || interval.get().compareTo(idleTimeout) >= 0) {
+            LOG.warn("'espresso.profile.dead-peer-detection' is {}, but 'espresso.ike.idle-timeout' is {}: "
+                    + "idle devices will keep a dead tunnel; use a faster rate or a longer timeout",
+                    deadPeerDetection_.getProfileValue(), idleTimeout);
+        }
+    }
+
+    /**
+     * The kill switch sends all of a device's traffic into the tunnel, and a split tunnel drops
+     * whatever is outside its routes: together, no internet at all. Refused at startup.
+     */
+    /* package */ static void checkKillSwitch(
+            final boolean killSwitch,
+            final List<Cidr> routes) {
+        if (killSwitch && routes.stream().noneMatch(route -> route.prefixLength() == 0)) {
+            throw new EspressoException("'espresso.profile.kill-switch' sends all traffic into the tunnel, but "
+                    + "'espresso.network.routes' " + routes + " is a split tunnel that drops the rest: devices would "
+                    + "have no internet. Use routes = [\"0.0.0.0/0\"] or turn the kill switch off");
+        }
+    }
+
+    /**
+     * The DeadPeerDetectionRate for a configured name, in any case.
+     */
+    /* package */ static DeadPeerDetection toDeadPeerDetection(
+            final String configured) {
+        return Arrays.stream(DeadPeerDetection.values())
+                .filter(rate -> rate.getProfileValue().equalsIgnoreCase(configured.trim()))
+                .findFirst()
+                .orElseThrow(() -> new EspressoException("'espresso.profile.dead-peer-detection' must be "
+                        + "\"None\", \"Low\", \"Medium\" or \"High\": " + configured));
     }
 
     /**
@@ -80,6 +137,26 @@ public final class EspressoProfileConfig implements ProfileConfig {
     @Override
     public String getEncryption() {
         return encryption_;
+    }
+
+    @Override
+    public boolean isOnDemand() {
+        return onDemand_;
+    }
+
+    @Override
+    public DeadPeerDetection getDeadPeerDetection() {
+        return deadPeerDetection_;
+    }
+
+    @Override
+    public boolean isKillSwitch() {
+        return killSwitch_;
+    }
+
+    @Override
+    public boolean isKillSwitchAllowLan() {
+        return killSwitchAllowLan_;
     }
 
 }

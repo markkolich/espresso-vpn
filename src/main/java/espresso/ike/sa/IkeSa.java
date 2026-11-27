@@ -55,7 +55,7 @@ public final class IkeSa {
     private final long initiatorSpi_;
     private final long responderSpi_;
     private final IkeSuite suite_;
-    private final IkeKeys keys_;
+    private IkeKeys keys_;
     private final long createdAt_;
 
     // IKE_SA_INIT material that IKE_AUTH needs.
@@ -83,6 +83,9 @@ public final class IkeSa {
     private String identity_;
     private int virtualIp_;
     private boolean mobike_;
+    // Both sides sent USE_PPK in IKE_SA_INIT (RFC 8784), and IKE_AUTH mixed a PPK in.
+    private boolean ppkOffered_;
+    private boolean ppk_;
     private boolean cookieVerified_;
     private Cancellable halfOpenTimer_;
 
@@ -125,6 +128,14 @@ public final class IkeSa {
 
     public IkeSuite getSuite() {
         return suite_;
+    }
+
+    /**
+     * Replaces the keys after IKE_AUTH mixed a post-quantum preshared key into them.
+     */
+    public void setKeys(
+            final IkeKeys keys) {
+        keys_ = keys;
     }
 
     public IkeKeys getKeys() {
@@ -272,6 +283,31 @@ public final class IkeSa {
 
     public boolean isMobike() {
         return mobike_;
+    }
+
+    /**
+     * Whether the client offered a post-quantum preshared key (USE_PPK) and Espresso agreed.
+     */
+    public boolean isPpkOffered() {
+        return ppkOffered_;
+    }
+
+    public void setPpkOffered(
+            final boolean ppkOffered) {
+        ppkOffered_ = ppkOffered;
+    }
+
+    /**
+     * Whether this SA's keys have a post-quantum preshared key mixed in (or descend from ones
+     * that did, after a rekey).
+     */
+    public boolean isPpk() {
+        return ppk_;
+    }
+
+    public void setPpk(
+            final boolean ppk) {
+        ppk_ = ppk;
     }
 
     public void setMobike(

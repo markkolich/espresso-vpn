@@ -26,6 +26,9 @@
 
 package espresso.components.profile;
 
+import java.time.Duration;
+import java.util.Optional;
+
 /**
  * Settings for generated {@code .mobileconfig} profiles, read from {@code espresso.profile}.
  */
@@ -36,6 +39,10 @@ public interface ProfileConfig {
     String REMOTE_ADDRESS_PROP = "remote-address";
     String DISPLAY_NAME_PROP = "display-name";
     String ENCRYPTION_PROP = "encryption";
+    String ON_DEMAND_PROP = "on-demand";
+    String DEAD_PEER_DETECTION_PROP = "dead-peer-detection";
+    String KILL_SWITCH_PROP = "kill-switch";
+    String KILL_SWITCH_ALLOW_LAN_PROP = "kill-switch-allow-lan";
 
     String AES_256_GCM = "AES-256-GCM";
     String CHACHA20_POLY1305 = "ChaCha20Poly1305";
@@ -55,5 +62,66 @@ public interface ProfileConfig {
      * {@link #CHACHA20_POLY1305}, which is much faster on a server without AES instructions.
      */
     String getEncryption();
+
+    /**
+     * Whether profiles turn on Connect On Demand with a single rule, connect always: the device
+     * brings the tunnel up whenever it has a network, and again after it drops, e.g. when the
+     * server restarts.
+     */
+    boolean isOnDemand();
+
+    /**
+     * The profile's DeadPeerDetectionRate: how often an idle device checks that the tunnel is
+     * still up, and so how soon it notices the server restarted. One of {@link DeadPeerDetection}.
+     */
+    DeadPeerDetection getDeadPeerDetection();
+
+    /**
+     * Whether profiles send all traffic into the tunnel (IncludeAllNetworks), so none goes out
+     * directly while the VPN is down: no internet then, rather than internet without the VPN.
+     */
+    boolean isKillSwitch();
+
+    /**
+     * With the kill switch on, whether the local network's own traffic (printers, AirPlay) may
+     * bypass the tunnel (ExcludeLocalNetworks).
+     */
+    boolean isKillSwitchAllowLan();
+
+    /**
+     * Apple's DeadPeerDetectionRate values, with how often each checks an idle tunnel.
+     */
+    enum DeadPeerDetection {
+
+        NONE("None", null),
+        LOW("Low", Duration.ofMinutes(30)),
+        MEDIUM("Medium", Duration.ofMinutes(10)),
+        HIGH("High", Duration.ofMinutes(1));
+
+        private final String profileValue_;
+        private final Duration interval_;
+
+        DeadPeerDetection(
+                final String profileValue,
+                final Duration interval) {
+            profileValue_ = profileValue;
+            interval_ = interval;
+        }
+
+        /**
+         * The value as a profile spells it, e.g. "Medium".
+         */
+        public String getProfileValue() {
+            return profileValue_;
+        }
+
+        /**
+         * How often an idle device checks the tunnel; empty for {@link #NONE}, which never does.
+         */
+        public Optional<Duration> getInterval() {
+            return Optional.ofNullable(interval_);
+        }
+
+    }
 
 }

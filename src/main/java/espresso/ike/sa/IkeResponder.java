@@ -50,6 +50,7 @@ import espresso.ike.payload.TsPayload;
 import espresso.ike.payload.TsPayload.TrafficSelector;
 import espresso.loop.Scheduler;
 import espresso.net.AddressPool;
+import espresso.net.Cidr;
 import espresso.net.Ipv4;
 import espresso.util.Logs;
 import org.slf4j.Logger;
@@ -83,7 +84,8 @@ import java.util.function.IntConsumer;
  *   to UDP 4500 and sends ESP UDP-encapsulated, which is the only ESP Espresso can receive
  *   without kernel help (RFC 3948).</li>
  *   <li>Traffic selectors are narrowed to IPv4: the client's virtual address on one side and
- *   everything ({@code 0.0.0.0/0}) on the other, a full tunnel.</li>
+ *   the configured routes on the other, {@code 0.0.0.0/0} for a full tunnel or a few networks
+ *   for a split one.</li>
  * </ul>
  *
  * <p>Confined to the event loop.
@@ -117,6 +119,18 @@ public final class IkeResponder {
     private static final int MAX_CHILD_SAS_PER_IKE_SA = 4;
 
     /**
+     * The most selectors in a narrowed TSr. A TS payload's count is one byte, and a client
+     * offering many selectors must not multiply past it with many routes.
+     */
+    private static final int MAX_TRAFFIC_SELECTORS = 64;
+
+    /**
+     * PPK_ID types (RFC 8784 5.1).
+     */
+    private static final int PPK_ID_OPAQUE = 1;
+    private static final int PPK_ID_FIXED = 2;
+
+    /**
      * Stands in for the key of an unknown identity, so a failed IKE_AUTH costs the same work
      * whether or not the identity exists, and timing does not reveal which ones do.
      */
@@ -130,13 +144,22 @@ public final class IkeResponder {
      */
     private static final long REKEYED_LINGER_MILLIS = 60_000L;
 
+    /**
+     * An unprotected INVALID_SPI hint, ESP's SPI included: header, Notify payload header, the
+     * Notify's fixed fields and the 4 byte SPI, plus the non-ESP marker. Only an ESP packet at
+     * least this long gets one, so a hint is never larger than what solicited it.
+     */
+    private static final int INVALID_SPI_HINT_LENGTH = IkeHeader.LENGTH + 4 + 4 + 4 + 4;
+
     private final Settings settings_;
     private final SaRegistry registry_;
     private final AddressPool pool_;
     private final Transport transport_;
     private final Scheduler scheduler_;
     private final IntConsumer clientGone_;
+    private final Listener listener_;
     private final Stats stats_ = new Stats();
+    private final NotifyLimiter unknownSpiLimiter_ = new NotifyLimiter(1_000L, 20);
 
     // COOKIE secrets (RFC 7296 2.6): the current one and the one before, so a cookie handed out
     // just before a rotation still verifies.
@@ -159,6 +182,70 @@ public final class IkeResponder {
     }
 
     /**
+     * Told what happens to clients, for the activity log and per-client metrics. Called on the
+     * event loop.
+     */
+    public interface Listener {
+
+        Listener NONE = new Listener() {
+        };
+
+        /**
+         * {@code sa} has just authenticated and is established.
+         */
+        default void connected(
+                final IkeSa sa) {
+        }
+
+        /**
+         * IKE_AUTH from {@code peer} claiming {@code identity} failed; the identity is whatever
+         * the peer sent, so possibly not a configured client.
+         */
+        default void authenticationFailed(
+                final String identity,
+                final InetSocketAddress peer) {
+        }
+
+        /**
+         * An established {@code sa} is gone, for {@code reason}. Not called for SAs a rekey
+         * replaced, which the client never sees go.
+         */
+        default void closed(
+                final IkeSa sa,
+                final Closed reason) {
+        }
+
+        /**
+         * {@code sa}'s client moved from {@code from} to its current address (MOBIKE).
+         */
+        default void moved(
+                final IkeSa sa,
+                final InetSocketAddress from) {
+        }
+
+    }
+
+    /**
+     * Why an established IKE SA went away.
+     */
+    public enum Closed {
+
+        /**
+         * The client deleted it: it disconnected.
+         */
+        DISCONNECTED,
+        /**
+         * Not heard from for {@code idle-timeout}.
+         */
+        TIMED_OUT,
+        /**
+         * The client connected again (INITIAL_CONTACT), or held too many IKE SAs.
+         */
+        REPLACED
+
+    }
+
+    /**
      * Responder settings.
      *
      * @param serverIdentity our IDr, which must equal the profile's RemoteIdentifier
@@ -173,6 +260,10 @@ public final class IkeResponder {
      *     return a COOKIE (RFC 7296 2.6), which a spoofed source cannot
      * @param halfOpenPerAddress the most half-open IKE SAs one source IP may hold without
      *     answering a COOKIE, and again the most it may hold that did
+     * @param routes what TSr is narrowed to: {@code 0.0.0.0/0} for a full tunnel, or the split
+     *     tunnel's networks plus the pool
+     * @param ppks the post-quantum preshared key (RFC 8784) for a client identity, if it has one
+     * @param ppkConfigured whether any client has one, and so whether to agree to USE_PPK
      */
     public record Settings(
             String serverIdentity,
@@ -183,7 +274,22 @@ public final class IkeResponder {
             long idleTimeoutMillis,
             int dnsServer,
             int cookieThreshold,
-            int halfOpenPerAddress) {
+            int halfOpenPerAddress,
+            List<Cidr> routes,
+            Function<String, Optional<Ppk>> ppks,
+            boolean ppkConfigured) {
+
+    }
+
+    /**
+     * A client's post-quantum preshared key (RFC 8784).
+     *
+     * @param key the key
+     * @param required whether the client must use it: true refuses to authenticate it without
+     */
+    public record Ppk(
+            byte[] key,
+            boolean required) {
 
     }
 
@@ -197,6 +303,7 @@ public final class IkeResponder {
         private final LongAdder dropped_ = new LongAdder();
         private final LongAdder rekeys_ = new LongAdder();
         private final LongAdder cookiesSent_ = new LongAdder();
+        private final LongAdder unknownSpiNotifies_ = new LongAdder();
 
         public long getEstablished() {
             return established_.sum();
@@ -216,6 +323,14 @@ public final class IkeResponder {
 
         public long getCookiesSent() {
             return cookiesSent_.sum();
+        }
+
+        /**
+         * INVALID_IKE_SPI and INVALID_SPI notifications sent for SAs Espresso doesn't know, e.g.
+         * to clients still connected to it from before a restart.
+         */
+        public long getUnknownSpiNotifies() {
+            return unknownSpiNotifies_.sum();
         }
 
     }
@@ -251,13 +366,15 @@ public final class IkeResponder {
             final AddressPool pool,
             final Transport transport,
             final Scheduler scheduler,
-            final IntConsumer clientGone) {
+            final IntConsumer clientGone,
+            final Listener listener) {
         settings_ = settings;
         registry_ = registry;
         pool_ = pool;
         transport_ = transport;
         scheduler_ = scheduler;
         clientGone_ = clientGone;
+        listener_ = listener;
     }
 
     public Stats getStats() {
@@ -393,6 +510,11 @@ public final class IkeResponder {
         if (request.findNotify(NotifyType.NAT_DETECTION_DESTINATION_IP).isPresent()) {
             payloads.addAll(natDetection(spiI, spiR, peer));
         }
+        // RFC 8784 3: agree to a post-quantum preshared key only if any client has one.
+        final boolean ppkOffered = settings_.ppkConfigured() && request.findNotify(NotifyType.USE_PPK).isPresent();
+        if (ppkOffered) {
+            payloads.add(notifyPayload(NotifyPayload.of(NotifyType.USE_PPK)));
+        }
 
         final byte[] response = IkeMessage.encode(responseHeader(spiI, spiR, ExchangeType.IKE_SA_INIT, 0L), payloads);
         final IkeKeys keys = IkeKeys.derive(suite, sharedSecret, nonceI, nonceR, spiI, spiR);
@@ -401,6 +523,7 @@ public final class IkeResponder {
                 scheduler_.now());
         ikeSa.recordResponse(0L, response);
         ikeSa.setCookieVerified(cookieVerified);
+        ikeSa.setPpkOffered(ppkOffered);
         registry_.addHalfOpen(ikeSa);
         ikeSa.setHalfOpenTimer(scheduler_.schedule(settings_.halfOpenTimeoutMillis(), () -> {
             if (ikeSa.getState() == IkeSa.State.INIT_DONE) {
@@ -528,6 +651,9 @@ public final class IkeResponder {
         final Optional<IkeSa> found = registry_.findByResponderSpi(header.responderSpi());
         if (found.isEmpty() || found.get().getInitiatorSpi() != header.initiatorSpi()) {
             drop("unknown IKE SPI", peer);
+            if (received.isEncrypted() && header.responderSpi() != 0L) {
+                notifyInvalidIkeSpi(header, peer, natTraversal);
+            }
             return;
         }
         final IkeSa sa = found.get();
@@ -599,6 +725,17 @@ public final class IkeResponder {
      * its virtual IP leaked (the Java counterpart of the parsing crashes in Libreswan's
      * CVE-2023-23009 and CVE-2023-38710).
      */
+    /**
+     * How IKE_AUTH authenticates: with which keys, checking which AUTH data, and whether a
+     * post-quantum preshared key is mixed in.
+     */
+    private record PpkDecision(
+            IkeKeys keys,
+            byte[] authData,
+            boolean used) {
+
+    }
+
     private record AuthRequest(
             IdPayload idi,
             AuthPayload auth,
@@ -609,7 +746,9 @@ public final class IkeResponder {
             TsPayload tsr,
             boolean initialContact,
             boolean mobike,
-            boolean transportMode) {
+            boolean transportMode,
+            byte[] ppkIdentity,
+            byte[] noPpkAuth) {
 
         public static AuthRequest parse(
                 final IkeMessage request) {
@@ -624,7 +763,15 @@ public final class IkeResponder {
                     request.first(PayloadType.TSR).map(p -> TsPayload.parse(p.body())).orElse(null),
                     notifies.stream().anyMatch(n -> n.type() == NotifyType.INITIAL_CONTACT),
                     notifies.stream().anyMatch(n -> n.type() == NotifyType.MOBIKE_SUPPORTED),
-                    notifies.stream().anyMatch(n -> n.type() == NotifyType.USE_TRANSPORT_MODE));
+                    notifies.stream().anyMatch(n -> n.type() == NotifyType.USE_TRANSPORT_MODE),
+                    notifyData(notifies, NotifyType.PPK_IDENTITY),
+                    notifyData(notifies, NotifyType.NO_PPK_AUTH));
+        }
+
+        private static byte[] notifyData(
+                final List<NotifyPayload> notifies,
+                final int type) {
+            return notifies.stream().filter(n -> n.type() == type).findFirst().map(NotifyPayload::data).orElse(null);
         }
 
     }
@@ -645,9 +792,14 @@ public final class IkeResponder {
         // signed octets are RealMessage1 | NonceRData | prf(SK_pi, RestOfInitIDPayload). Computed
         // even for an unknown identity, so a rejection takes as long either way.
         final IkeSuite suite = sa.getSuite();
+        final Optional<PpkDecision> ppk = decidePpk(sa, parsed, identity);
+        if (ppk.isEmpty()) {
+            return authenticationFailed(sa, identity);
+        }
+        final IkeKeys keys = ppk.get().keys();
         final byte[] padKey = suite.prf().apply(psk.orElse(UNKNOWN_CLIENT_KEY), KEY_PAD);
-        final byte[] macedIdI = suite.prf().apply(sa.getKeys().skPi(), parsed.idi().encode());
-        final boolean verified = suite.prf().verify(parsed.auth().data(), padKey, sa.getInitRequest(),
+        final byte[] macedIdI = suite.prf().apply(keys.skPi(), parsed.idi().encode());
+        final boolean verified = suite.prf().verify(ppk.get().authData(), padKey, sa.getInitRequest(),
                 sa.getNonceR(), macedIdI);
         if (psk.isEmpty() || parsed.auth().method() != AuthPayload.SHARED_KEY || !verified) {
             return authenticationFailed(sa, identity);
@@ -658,10 +810,12 @@ public final class IkeResponder {
             LOG.warn(MISMATCHED_SERVER_ID, Logs.safe(identity), Logs.safe(parsed.requestedServerId()),
                     settings_.serverIdentity());
         }
-        final byte[] macedIdR = suite.prf().apply(sa.getKeys().skPr(), idr.encode());
+        final byte[] macedIdR = suite.prf().apply(keys.skPr(), idr.encode());
         final byte[] ourAuth = suite.prf().apply(padKey, sa.getInitResponse(), sa.getNonceI(), macedIdR);
 
         // Authenticated: from here on nothing parses, so nothing can fail half way.
+        sa.setKeys(keys);
+        sa.setPpk(ppk.get().used());
         sa.cancelHalfOpenTimer();
         registry_.promote(sa);
         sa.setIdentity(identity);
@@ -674,7 +828,7 @@ public final class IkeResponder {
             for (final IkeSa stale : registry_.findActive(identity)) {
                 if (stale != sa) {
                     LOG.info("Removing stale {} after INITIAL_CONTACT", stale);
-                    delete(stale);
+                    close(stale, Closed.REPLACED);
                 }
             }
         }
@@ -683,16 +837,73 @@ public final class IkeResponder {
         final List<Payload> payloads = Lists.newArrayList();
         payloads.add(Payload.of(PayloadType.IDR, idr.encode()));
         payloads.add(Payload.of(PayloadType.AUTH, new AuthPayload(AuthPayload.SHARED_KEY, ourAuth).encode()));
+        if (ppk.get().used()) {
+            // RFC 8784 3: an empty PPK_IDENTITY tells the client the PPK was used.
+            payloads.add(notifyPayload(NotifyPayload.of(NotifyType.PPK_IDENTITY)));
+        }
         payloads.addAll(createFirstChild(sa, parsed, identity));
         if (settings_.mobike() && parsed.mobike()) {
             sa.setMobike(true);
             payloads.add(notifyPayload(NotifyPayload.of(NotifyType.MOBIKE_SUPPORTED)));
         }
 
-        LOG.info("{} connected from {} with virtual IP {}", Logs.safe(identity), sa.getPeer(),
-                sa.getVirtualIp() != 0 ? Ipv4.format(sa.getVirtualIp()) : "-");
+        LOG.info("{} connected from {} with virtual IP {}{}", Logs.safe(identity), sa.getPeer(),
+                sa.getVirtualIp() != 0 ? Ipv4.format(sa.getVirtualIp()) : "-",
+                sa.isPpk() ? ", post-quantum PPK" : "");
         scheduleIdleCheck(sa);
+        listener_.connected(sa);
         return Response.of(payloads);
+    }
+
+    /**
+     * Decides how IKE_AUTH authenticates (RFC 8784 3, Table 1): with which keys and which AUTH
+     * data, or, if empty, not at all.
+     * <ul>
+     *   <li>Both sent USE_PPK and the client names its PPK: mix it in, check AUTH. A wrong PPK
+     *   then fails AUTH, required or not.</li>
+     *   <li>Both sent USE_PPK but the client names a PPK it doesn't have here: if its PPK isn't
+     *   required and it sent NO_PPK_AUTH, check that (computed without a PPK) instead; otherwise
+     *   refuse. No PPK_IDENTITY at all: refuse.</li>
+     *   <li>No USE_PPK: the usual keys, unless this client is required to use its PPK.</li>
+     * </ul>
+     */
+    private Optional<PpkDecision> decidePpk(
+            final IkeSa sa,
+            final AuthRequest parsed,
+            final String identity) {
+        final Optional<Ppk> ppk = settings_.ppks().apply(identity);
+        final boolean required = ppk.isPresent() && ppk.get().required();
+        if (!sa.isPpkOffered()) {
+            return required ? Optional.empty()
+                    : Optional.of(new PpkDecision(sa.getKeys(), parsed.auth().data(), false));
+        }
+        if (parsed.ppkIdentity() == null) {
+            return Optional.empty();
+        }
+        if (ppk.isPresent() && namesPpk(parsed.ppkIdentity(), identity)) {
+            return Optional.of(new PpkDecision(sa.getKeys().withPpk(sa.getSuite().prf(), ppk.get().key()),
+                    parsed.auth().data(), true));
+        }
+        if (!required && parsed.noPpkAuth() != null) {
+            return Optional.of(new PpkDecision(sa.getKeys(), parsed.noPpkAuth(), false));
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Whether a PPK_IDENTITY names this client's PPK, whose identifier is the client's identity:
+     * PPK_ID_OPAQUE (1) or PPK_ID_FIXED (2) followed by it, or (leniently) the identity alone.
+     * A wrong PPK fails AUTH regardless, so leniency here costs nothing.
+     */
+    /* package */ static boolean namesPpk(
+            final byte[] ppkIdentity,
+            final String identity) {
+        final byte[] id = identity.getBytes(StandardCharsets.UTF_8);
+        if (ppkIdentity.length == id.length + 1 && (ppkIdentity[0] == PPK_ID_OPAQUE || ppkIdentity[0] == PPK_ID_FIXED)
+                && Arrays.equals(ppkIdentity, 1, ppkIdentity.length, id, 0, id.length)) {
+            return true;
+        }
+        return Arrays.equals(ppkIdentity, id);
     }
 
     /**
@@ -707,7 +918,7 @@ public final class IkeResponder {
                 .collect(ImmutableList.toImmutableList());
         for (int i = 0; i <= others.size() - MAX_IKE_SAS_PER_CLIENT; i++) {
             LOG.info("{} has too many IKE SAs; removing its oldest, {}", Logs.safe(identity), others.get(i));
-            delete(others.get(i));
+            close(others.get(i), Closed.REPLACED);
         }
     }
 
@@ -716,6 +927,7 @@ public final class IkeResponder {
             final String identity) {
         stats_.authFailures_.increment();
         LOG.warn("Authentication failed for '{}' from {}", Logs.safe(identity), sa.getPeer());
+        listener_.authenticationFailed(identity, sa.getPeer());
         return new Response(ImmutableList.of(notifyPayload(NotifyPayload.of(NotifyType.AUTHENTICATION_FAILED))),
                 () -> delete(sa));
     }
@@ -749,7 +961,7 @@ public final class IkeResponder {
         }
         final int virtualIp = allocated.getAsInt();
         final Optional<TsPayload> tsi = narrowInitiator(parsed.tsi(), virtualIp);
-        final Optional<TsPayload> tsr = narrowResponder(parsed.tsr());
+        final Optional<TsPayload> tsr = narrowResponder(parsed.tsr(), settings_.routes());
         if (tsi.isEmpty() || tsr.isEmpty()) {
             pool_.release(virtualIp);
             return ImmutableList.of(notifyPayload(NotifyPayload.of(NotifyType.TS_UNACCEPTABLE)));
@@ -815,14 +1027,41 @@ public final class IkeResponder {
     }
 
     /**
-     * TSr keeps the client's IPv4 selectors (normally {@code 0.0.0.0/0}) and drops IPv6.
+     * TSr becomes the overlap of the client's IPv4 selectors (normally {@code 0.0.0.0/0}) with
+     * the configured routes, one selector per overlapping pair, keeping the client's protocol and
+     * ports; IPv6 is dropped. iOS and macOS route exactly these through the tunnel, which is how
+     * a split tunnel works (RFC 7296 2.9). Empty if nothing overlaps.
      */
-    private static Optional<TsPayload> narrowResponder(
-            final TsPayload tsr) {
+    /* package */ static Optional<TsPayload> narrowResponder(
+            final TsPayload tsr,
+            final List<Cidr> routes) {
+        final List<TrafficSelector> narrowed = Lists.newArrayList();
         final List<TrafficSelector> ipv4 = tsr.selectors().stream()
                 .filter(TrafficSelector::isIpv4)
                 .collect(ImmutableList.toImmutableList());
-        return ipv4.isEmpty() ? Optional.empty() : Optional.of(new TsPayload(ipv4));
+        for (final TrafficSelector offered : ipv4) {
+            for (final Cidr route : routes) {
+                final int start = maxUnsigned(offered.startIpv4(), route.network());
+                final int end = minUnsigned(offered.endIpv4(), route.last());
+                if (Integer.compareUnsigned(start, end) <= 0 && narrowed.size() < MAX_TRAFFIC_SELECTORS) {
+                    narrowed.add(new TrafficSelector(TsPayload.TS_IPV4_ADDR_RANGE, offered.ipProtocol(),
+                            offered.startPort(), offered.endPort(), Ipv4.toBytes(start), Ipv4.toBytes(end)));
+                }
+            }
+        }
+        return narrowed.isEmpty() ? Optional.empty() : Optional.of(new TsPayload(ImmutableList.copyOf(narrowed)));
+    }
+
+    private static int maxUnsigned(
+            final int a,
+            final int b) {
+        return Integer.compareUnsigned(a, b) >= 0 ? a : b;
+    }
+
+    private static int minUnsigned(
+            final int a,
+            final int b) {
+        return Integer.compareUnsigned(a, b) <= 0 ? a : b;
     }
 
     // CREATE_CHILD_SA
@@ -880,6 +1119,7 @@ public final class IkeResponder {
         replacement.setIdentity(sa.getIdentity());
         replacement.setVirtualIp(sa.getVirtualIp());
         replacement.setMobike(sa.isMobike());
+        replacement.setPpk(sa.isPpk());
         for (final ChildSa child : sa.getChildren()) {
             child.setOwner(replacement);
             replacement.getChildren().add(child);
@@ -991,7 +1231,7 @@ public final class IkeResponder {
             final DeletePayload delete = DeletePayload.parse(payload.body());
             if (delete.protocolId() == SaPayload.PROTOCOL_IKE) {
                 LOG.info("{} disconnected", sa);
-                afterSend = () -> delete(sa);
+                afterSend = () -> close(sa, Closed.DISCONNECTED);
             } else if (delete.protocolId() == SaPayload.PROTOCOL_ESP) {
                 final List<Integer> ours = Lists.newArrayList();
                 for (final int spi : delete.spis()) {
@@ -1018,12 +1258,64 @@ public final class IkeResponder {
                 LOG.debug("{} confirmed its address {} (MOBIKE)", Logs.safe(sa.getIdentity()), sa.getPeer());
             } else {
                 LOG.info("{} moved from {} to {} (MOBIKE)", Logs.safe(sa.getIdentity()), previousPeer, sa.getPeer());
+                listener_.moved(sa, previousPeer);
             }
             payloads.addAll(natDetection(sa.getInitiatorSpi(), sa.getResponderSpi(), sa.getPeer()));
         }
         request.findNotify(NotifyType.COOKIE2).ifPresent(cookie -> payloads.add(notifyPayload(cookie)));
 
         return new Response(payloads, afterSend);
+    }
+
+    // SAs Espresso doesn't know
+
+    /**
+     * Answers an encrypted request on an IKE SA Espresso doesn't know, typically one from before
+     * a restart: an unprotected response with the request's SPIs and message ID and an
+     * INVALID_IKE_SPI notification (RFC 7296 2.21.4), so the client can tell the SA is gone and
+     * connect again rather than wait for its liveness checks to time out. Unprotected, it is only
+     * a hint that a client may ignore; rate limited, since anyone can solicit one.
+     */
+    private void notifyInvalidIkeSpi(
+            final IkeHeader request,
+            final InetSocketAddress peer,
+            final boolean natTraversal) {
+        if (!unknownSpiLimiter_.tryAcquire(peer, scheduler_.now())) {
+            return;
+        }
+        final IkeHeader header = new IkeHeader(request.initiatorSpi(), request.responderSpi(), 0,
+                IkeHeader.IKE_MAJOR_VERSION, 0, request.exchangeType(), IkeHeader.FLAG_RESPONSE, request.messageId(),
+                0L);
+        transport_.sendIke(IkeMessage.encode(header, ImmutableList.of(notifyPayload(
+                NotifyPayload.of(NotifyType.INVALID_IKE_SPI)))), peer, natTraversal);
+        stats_.unknownSpiNotifies_.increment();
+    }
+
+    /**
+     * Answers an ESP packet for a Child SA Espresso doesn't know, from an address with no IKE SA
+     * at all (a client connected from before a restart), with an unprotected INFORMATIONAL
+     * carrying INVALID_SPI and that SPI (RFC 7296 1.5): a hint the client may use to connect
+     * again. Not sent to an address that has an IKE SA, whose late packets for a Child SA just
+     * rekeyed away are expected; nor for an ESP packet shorter than the hint itself.
+     *
+     * @param length the UDP payload's length
+     */
+    public void onUnknownEsp(
+            final int spi,
+            final InetSocketAddress peer,
+            final int length) {
+        if (length < INVALID_SPI_HINT_LENGTH
+                || registry_.all().stream().anyMatch(sa -> peer.equals(sa.getPeer()))
+                || !unknownSpiLimiter_.tryAcquire(peer, scheduler_.now())) {
+            return;
+        }
+        // No SPIs mean anything to the client here; RFC 7296 1.5 allows random ones.
+        final IkeHeader header = new IkeHeader(Bytes.randomLong() | 1L, 0L, 0, IkeHeader.IKE_MAJOR_VERSION, 0,
+                ExchangeType.INFORMATIONAL.getValue(), IkeHeader.FLAG_INITIATOR, 0L, 0L);
+        final NotifyPayload invalidSpi = new NotifyPayload(SaPayload.PROTOCOL_ESP, Bytes.intToBytes(spi),
+                NotifyType.INVALID_SPI, new byte[0]);
+        transport_.sendIke(IkeMessage.encode(header, ImmutableList.of(notifyPayload(invalidSpi))), peer, true);
+        stats_.unknownSpiNotifies_.increment();
     }
 
     // Lifecycle
@@ -1056,6 +1348,19 @@ public final class IkeResponder {
         }
     }
 
+    /**
+     * Deletes an established IKE SA the client will notice is gone, and tells the listener.
+     */
+    private void close(
+            final IkeSa sa,
+            final Closed reason) {
+        final boolean established = sa.getState() == IkeSa.State.ESTABLISHED;
+        delete(sa);
+        if (established) {
+            listener_.closed(sa, reason);
+        }
+    }
+
     private void scheduleIdleCheck(
             final IkeSa sa) {
         final long timeout = settings_.idleTimeoutMillis();
@@ -1068,7 +1373,7 @@ public final class IkeResponder {
                 final long idle = scheduler_.now() - sa.getLastSeen();
                 if (idle >= timeout) {
                     LOG.info("{} idle for {}s; removing", sa, idle / 1000L);
-                    delete(sa);
+                    close(sa, Closed.TIMED_OUT);
                 } else {
                     scheduler_.schedule(timeout - idle, this);
                 }

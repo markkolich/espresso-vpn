@@ -30,6 +30,7 @@ import espresso.net.Cidr;
 
 import java.net.InetSocketAddress;
 import java.time.Duration;
+import java.util.List;
 
 /**
  * Settings for the tunnel's inside: the client address pool, DNS, and the userspace network
@@ -48,12 +49,33 @@ public interface NetworkConfig {
     String UDP_IDLE_TIMEOUT_PROP = "udp-idle-timeout";
     String DNS_IDLE_TIMEOUT_PROP = "dns-idle-timeout";
     String MAX_BUFFERED_BYTES_PROP = "max-buffered-bytes";
+    String ROUTES_PROP = "routes";
+    String ADMIN_ENABLED_PROP = "admin.enabled";
+    String THREADS_PROP = "threads";
 
     /**
      * The virtual address pool. Its first host address is the gateway, which clients use as
      * their DNS server.
      */
     Cidr getPool();
+
+    /**
+     * The destinations clients send through the tunnel: {@code 0.0.0.0/0} for everything (a full
+     * tunnel), or specific networks (a split tunnel). Excludes the pool, which is always routed.
+     */
+    List<Cidr> getRoutes();
+
+    /**
+     * Whether devices on the VPN reach the admin API and status page at the gateway's port 80,
+     * e.g. {@code http://192.168.3.1/espresso/}.
+     */
+    boolean isAdminEnabled();
+
+    /**
+     * Threads for the tunnel, in all: 1 runs everything on the event loop; more adds that many
+     * minus one threads that encrypt and decrypt ESP, each Child SA pinned to one of them.
+     */
+    int getThreads();
 
     /**
      * Where DNS queries sent to the gateway are forwarded.

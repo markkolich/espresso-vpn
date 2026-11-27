@@ -29,10 +29,12 @@ package espresso;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.net.HttpHeaders;
 import espresso.crypto.Bytes;
 import espresso.ike.IkeMessage;
 import espresso.ike.NotifyType;
 import espresso.ike.PayloadType;
+import espresso.ike.payload.TsPayload;
 import espresso.net.Ipv4;
 import espresso.net.TcpSegment;
 import org.junit.jupiter.api.AfterAll;
@@ -83,6 +85,11 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
             assertTrue(auth.findNotify(NotifyType.MOBIKE_SUPPORTED).isPresent());
             assertTrue(Ipv4.format(phone.getVirtualIp()).startsWith("10.77.0."));
             assertEquals(GATEWAY, phone.getDnsServer());
+            // By default a full tunnel: TSr is everything, with the pool inside it, not added again.
+            final TsPayload tsr = TsPayload.parse(auth.first(PayloadType.TSR).orElseThrow().body());
+            assertEquals(1, tsr.selectors().size());
+            assertEquals(0, tsr.selectors().get(0).startIpv4());
+            assertEquals(-1, tsr.selectors().get(0).endIpv4());
 
             final byte[] echo = ping(phone, 7);
             assertEquals(GATEWAY, Ipv4.parseHeader(echo).source());
@@ -294,15 +301,19 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
 
             final java.net.http.HttpResponse<String> page = getPage("/");
             assertEquals(200, page.statusCode());
-            assertTrue(page.headers().firstValue("Content-Type").orElse("").startsWith("text/html"));
+            assertTrue(page.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("").startsWith("text/html"));
             final String html = page.body();
             assertTrue(html.contains("<title>Espresso VPN</title>"));
             assertTrue(html.contains("☕"), "the coffee icon survives the template's UTF-8 round trip");
             assertTrue(html.contains("<strong>alice</strong>"), "the connected client is listed");
-            assertTrue(html.contains(Ipv4.format(phone.getVirtualIp())), "with its virtual IP");
-            assertTrue(html.contains("vpn.example.com"), "and the server identity");
-            assertTrue(html.contains("api/v1/clients/alice/mobileconfig"), "with a profile link");
-            assertTrue(!html.contains("alice-test-key"), "keys never appear on the page");
+            final String devices = getPage("/devices").body();
+            assertTrue(devices.contains(Ipv4.format(phone.getVirtualIp())), "with its virtual IP");
+            assertTrue(devices.contains("/espresso/api/v1/clients/alice/mobileconfig"), "with a profile link");
+            assertTrue(getPage("/config").body().contains("vpn.example.com"), "and the server identity");
+            for (final String path : new String[] {"/", "/devices", "/devices/alice", "/activity", "/config",
+                    "/diagnostics"}) {
+                assertTrue(!getPage(path).body().contains("alice-test-key"), "keys never appear on " + path);
+            }
         }
     }
 
@@ -318,8 +329,11 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
 
         final java.net.http.HttpResponse<String> profile = get("/clients/alice/mobileconfig");
         assertEquals(200, profile.statusCode());
-        assertTrue(profile.headers().firstValue("Content-Type").orElse("")
+        assertTrue(profile.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("")
                 .startsWith("application/x-apple-aspen-config"));
+        assertEquals("attachment; filename=\"alice.mobileconfig\"",
+                profile.headers().firstValue(HttpHeaders.CONTENT_DISPOSITION).orElse(""),
+                "saved as alice.mobileconfig");
         assertTrue(profile.body().contains("<key>LocalIdentifier</key><string>alice</string>"));
         assertTrue(profile.body().contains("<key>PayloadDisplayName</key><string>Espresso VPN</string>"));
         assertTrue(!profile.body().contains("(alice)"), "the client id stays out of display names");
@@ -328,6 +342,10 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
         assertTrue(profile.body().contains("<key>AuthPassword</key><string>unused</string>"));
         assertTrue(profile.body().contains("<key>RemoteIdentifier</key><string>vpn.example.com</string>"));
         assertTrue(profile.body().contains("alice-test-key-0123456789abcdef"));
+        // The defaults: no Connect On Demand, and a check every 10 minutes.
+        assertTrue(profile.body().contains("<key>OnDemandEnabled</key><integer>0</integer>"));
+        assertTrue(profile.body().contains("<key>DeadPeerDetectionRate</key><string>Medium</string>"));
+        assertTrue(profile.body().contains("<key>IncludeAllNetworks</key><integer>0</integer>"));
 
         assertEquals(404, get("/clients/mallory/mobileconfig").statusCode());
     }

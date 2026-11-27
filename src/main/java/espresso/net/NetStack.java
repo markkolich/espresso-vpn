@@ -47,6 +47,7 @@ import java.util.Map;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.Supplier;
 
 /**
  * The userspace network stack: turns the IPv4 packets VPN clients send through the tunnel into
@@ -57,19 +58,21 @@ import java.util.concurrent.atomic.LongAdder;
  *   <li><b>TCP</b> flows are terminated here ({@link TcpFlow}) and relayed over a socket.</li>
  *   <li><b>UDP</b> flows each get a socket ({@link UdpFlow}).</li>
  *   <li>The <b>gateway</b> address (the first address of the pool) answers ICMP echo, and
- *   forwards DNS (UDP and TCP port 53) to the configured upstream resolver.</li>
+ *   forwards DNS (UDP and TCP port 53) to the configured upstream resolver. With the admin API
+ *   enabled for the tunnel, it also relays its TCP port 80 to the admin API.</li>
  * </ul>
  *
  * <p>Destinations on loopback, link-local, in the client pool, multicast and other reserved
- * ranges are refused, so a client cannot reach services bound to the server's localhost (such
- * as the admin API), a cloud host's metadata service, or other clients. Confined to the event
- * loop.
+ * ranges are refused, so a client cannot reach services bound to the server's localhost (other
+ * than the admin API through the gateway), a cloud host's metadata service, or other clients.
+ * Confined to the event loop.
  */
 public final class NetStack {
 
     private static final Logger LOG = LoggerFactory.getLogger(NetStack.class);
 
     private static final int DNS_PORT = 53;
+    private static final int HTTP_PORT = 80;
     private static final int ICMP_ECHO_REPLY = 0;
     private static final int ICMP_ECHO_REQUEST = 8;
     private static final int ICMP_HEADER_LENGTH = 8;
@@ -139,6 +142,8 @@ public final class NetStack {
      * @param udpIdleTimeoutMillis how long a UDP flow may be idle
      * @param dnsIdleTimeoutMillis how long a UDP flow to port 53 may be idle
      * @param maxBufferedBytes the most TCP data held for all clients together, both directions
+     * @param admin where the admin API listens, to relay the gateway's port 80 to; null (or
+     *     returning null, before it has started) to refuse those connections
      */
     public record Settings(
             Cidr pool,
@@ -149,7 +154,8 @@ public final class NetStack {
             long tcpIdleTimeoutMillis,
             long udpIdleTimeoutMillis,
             long dnsIdleTimeoutMillis,
-            long maxBufferedBytes) {
+            long maxBufferedBytes,
+            Supplier<InetSocketAddress> admin) {
 
     }
 
@@ -380,7 +386,12 @@ public final class NetStack {
             final int address,
             final int port) {
         if (address == gateway_) {
-            return port == DNS_PORT ? settings_.dnsUpstream() : null;
+            if (port == DNS_PORT) {
+                return settings_.dnsUpstream();
+            }
+            // The admin API, which listens on this host's loopback: reachable through the tunnel
+            // only by this one mapping, never as a destination of its own.
+            return port == HTTP_PORT && settings_.admin() != null ? settings_.admin().get() : null;
         }
         if (settings_.pool().contains(address) || address == -1) {
             return null;

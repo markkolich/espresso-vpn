@@ -31,6 +31,7 @@ import curacao.annotations.Controller;
 import curacao.annotations.Injectable;
 import curacao.annotations.Route;
 import espresso.components.EspressoJacksonObjectMapper;
+import espresso.components.config.ConfigSummary;
 import espresso.components.vpn.VpnServer;
 import espresso.controllers.api.AbstractApiController;
 import espresso.entities.api.response.ApiResponseEntity;
@@ -42,13 +43,16 @@ import static curacao.annotations.Route.Method.GET;
 public final class Status extends AbstractApiController {
 
     private final VpnServer vpnServer_;
+    private final ConfigSummary configSummary_;
 
     @Injectable
     public Status(
             final EspressoJacksonObjectMapper espressoJacksonObjectMapper,
-            final VpnServer vpnServer) {
+            final VpnServer vpnServer,
+            final ConfigSummary configSummary) {
         super(espressoJacksonObjectMapper);
         vpnServer_ = vpnServer;
+        configSummary_ = configSummary;
     }
 
     @Route(value = "^/api/v1/status$",
@@ -63,6 +67,26 @@ public final class Status extends AbstractApiController {
                         vpnServer_.getListenAddress().toString(),
                         vpnServer_.getNatTraversalListenAddress().toString(),
                         vpnServer_.getStats())));
+    }
+
+    /**
+     * How the server is configured: what profiles hand out, the tunnel, IKE, and the limits,
+     * each setting with where its value came from ("default" or the config file). No keys.
+     */
+    @Route(value = "^/api/v1/config$",
+            methods = GET)
+    public ApiResponseEntity<StatusResponse.Configuration> config() {
+        return ok(new StatusResponse.Configuration(configSummary_.getSections()));
+    }
+
+    /**
+     * Every client's connections and failed authentications since startup, and those of
+     * unknown identities, newest first. Kept in memory only.
+     */
+    @Route(value = "^/api/v1/events$",
+            methods = GET)
+    public ApiResponseEntity<StatusResponse.Events> events() throws Exception {
+        return ok(new StatusResponse.Events(vpnServer_.getRecentEvents(Integer.MAX_VALUE)));
     }
 
     @Route(value = "^/api/v1/sas$",

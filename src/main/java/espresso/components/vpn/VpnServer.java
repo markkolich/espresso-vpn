@@ -27,6 +27,8 @@
 package espresso.components.vpn;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.Lists;
+import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import curacao.annotations.Component;
 import curacao.annotations.Injectable;
 import curacao.components.CuracaoComponent;
@@ -41,9 +43,12 @@ import espresso.ike.sa.IkeResponder;
 import espresso.ike.sa.IkeSa;
 import espresso.ike.sa.SaRegistry;
 import espresso.loop.NettyLoop;
+import espresso.metrics.Activity;
 import espresso.net.AddressPool;
+import espresso.net.Cidr;
 import espresso.net.Ipv4;
 import espresso.net.NetStack;
+import espresso.util.AdminAddress;
 import io.netty.bootstrap.Bootstrap;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
@@ -64,11 +69,20 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
  * The VPN server: the two UDP listeners (IKE on 500, NAT-T on 4500), the IKE responder, ESP,
- * and the userspace network stack, all on one Netty event loop.
+ * and the userspace network stack, all on one Netty event loop. With
+ * {@code espresso.network.threads} above 1, ESP encryption and decryption move to that many
+ * minus one crypto threads, each Child SA pinned to one so its packets stay in order; packets
+ * cross between the loop and a crypto thread in batches. Everything else stays on the loop.
  *
  * <pre>
  *   UDP 500  ─────────────▶ IkeResponder
@@ -91,6 +105,12 @@ public final class VpnServer implements CuracaoComponent {
     private static final long CALL_TIMEOUT_MILLIS = 5_000L;
 
     /**
+     * The most packets waiting on one crypto thread. Past it they are dropped, like a full socket
+     * buffer would (TCP inside retransmits), rather than queued without bound.
+     */
+    private static final int MAX_CRYPTO_BACKLOG = 8_192;
+
+    /**
      * Socket buffers for the IKE/ESP sockets, so a burst of packets is queued rather than dropped
      * (a drop costs a TCP retransmission inside the tunnel). The OS caps these: on Linux raise
      * {@code net.core.rmem_max} and {@code wmem_max} to at least this to get all of it.
@@ -102,6 +122,8 @@ public final class VpnServer implements CuracaoComponent {
     private final AddressPool pool_;
     private final NetStack netStack_;
     private final IkeResponder responder_;
+    private final Activity activity_;
+    private final CryptoThread[] cryptoThreads_;
     private final Channel ikeChannel_;
     private final Channel natTraversalChannel_;
 
@@ -113,8 +135,14 @@ public final class VpnServer implements CuracaoComponent {
             final NetworkConfig networkConfig,
             final ClientsConfig clientsConfig) throws Exception {
         loop_ = new NettyLoop("espresso-vpn");
+        cryptoThreads_ = new CryptoThread[networkConfig.getThreads() - 1];
+        for (int i = 0; i < cryptoThreads_.length; i++) {
+            cryptoThreads_[i] = new CryptoThread(i);
+        }
         registry_ = new SaRegistry();
         pool_ = new AddressPool(networkConfig.getPool());
+        activity_ = new Activity(clientsConfig.getClients().stream().map(ClientsConfig.Client::id)
+                .collect(ImmutableList.toImmutableList()), loop_, System::currentTimeMillis);
         netStack_ = new NetStack(loop_, new NetStack.Settings(
                 networkConfig.getPool(),
                 networkConfig.getDnsUpstream(),
@@ -124,7 +152,12 @@ public final class VpnServer implements CuracaoComponent {
                 networkConfig.getTcpIdleTimeout().toMillis(),
                 networkConfig.getUdpIdleTimeout().toMillis(),
                 networkConfig.getDnsIdleTimeout().toMillis(),
-                networkConfig.getMaxBufferedBytes()), this::toClient);
+                networkConfig.getMaxBufferedBytes(),
+                networkConfig.isAdminEnabled() ? AdminAddress::get : null), this::toClient);
+        if (networkConfig.isAdminEnabled()) {
+            LOG.info("Devices on the VPN reach the admin API at http://{}/espresso/",
+                    Ipv4.format(networkConfig.getPool().network() + 1));
+        }
         responder_ = new IkeResponder(new IkeResponder.Settings(
                 ikeConfig.getServerId(),
                 id -> clientsConfig.find(id).map(c -> c.psk().getBytes(StandardCharsets.UTF_8)),
@@ -134,13 +167,20 @@ public final class VpnServer implements CuracaoComponent {
                 ikeConfig.getIdleTimeout().toMillis(),
                 pool_.getGateway(),
                 ikeConfig.getCookieThreshold(),
-                ikeConfig.getHalfOpenPerAddress()), registry_, pool_, this::sendIke, loop_, netStack_::clientGone);
+                ikeConfig.getHalfOpenPerAddress(),
+                tunnelRoutes(networkConfig),
+                id -> clientsConfig.find(id).flatMap(c -> c.ppkBytes()
+                        .map(key -> new IkeResponder.Ppk(key, c.ppkRequired()))),
+                clientsConfig.getClients().stream().anyMatch(c -> c.ppk() != null)),
+                registry_, pool_, this::sendIke, loop_, netStack_::clientGone,
+                activity_);
 
         try {
             ikeChannel_ = bind(ikeConfig.getBindAddress(), false, ikeConfig.getMaxDatagramSize());
             natTraversalChannel_ = bind(ikeConfig.getNatTraversalBindAddress(), true,
                     ikeConfig.getMaxDatagramSize());
         } catch (final Exception e) {
+            stopCryptoThreads();
             loop_.shutdown();
             throw e;
         }
@@ -183,7 +223,14 @@ public final class VpnServer implements CuracaoComponent {
                 return null;
             }, CALL_TIMEOUT_MILLIS);
         } finally {
+            stopCryptoThreads();
             loop_.shutdown();
+        }
+    }
+
+    private void stopCryptoThreads() {
+        for (final CryptoThread thread : cryptoThreads_) {
+            thread.stop();
         }
     }
 
@@ -227,19 +274,47 @@ public final class VpnServer implements CuracaoComponent {
         final ChildSa child = registry_.findChild(spi).orElse(null);
         if (child == null) {
             counters_.espDropped_.increment();
+            responder_.onUnknownEsp(spi, source, packet.length);
             return;
         }
+        if (cryptoThreads_.length > 0) {
+            cryptoThreadFor(child).queueOpen(child, packet, source);
+            return;
+        }
+        final ChildSa.Opened opened = open(child, packet);
+        if (opened != null) {
+            afterOpen(child, opened, source);
+        }
+    }
+
+    /**
+     * Authenticates and decrypts an ESP packet, on whichever thread {@code child} is confined to.
+     *
+     * @return the packet, or null (counted) if it failed authentication or was a replay
+     */
+    private ChildSa.Opened open(
+            final ChildSa child,
+            final byte[] packet) {
         final ChildSa.Opened opened;
         try {
             opened = child.open(packet, packet.length);
         } catch (final CryptoException e) {
             counters_.espAuthFailures_.increment();
-            return;
+            return null;
         }
         if (opened == null) {
             counters_.espReplays_.increment();
-            return;
         }
+        return opened;
+    }
+
+    /**
+     * What to do with an authentic ESP packet, on the event loop.
+     */
+    private void afterOpen(
+            final ChildSa child,
+            final ChildSa.Opened opened,
+            final InetSocketAddress source) {
         final IkeSa owner = child.getOwner();
         if (owner.getState() == IkeSa.State.DELETED) {
             return;
@@ -253,8 +328,27 @@ public final class VpnServer implements CuracaoComponent {
             owner.touch(loop_.now());
         }
         if (opened.content() == ChildSa.Content.IPV4 && owner.getVirtualIp() != 0) {
+            activity_.received(owner.getIdentity(), opened.packet().length);
+            if (!child.allowsDestination(Ipv4.destination(opened.packet()))) {
+                counters_.espOutsideSelectors_.increment();
+                return;
+            }
             netStack_.onPacket(owner.getVirtualIp(), opened.packet());
         }
+    }
+
+    /**
+     * The configured routes plus the pool, unless a route already covers it: clients reach the
+     * gateway (ping and DNS) through the tunnel even when it is split.
+     */
+    private static List<Cidr> tunnelRoutes(
+            final NetworkConfig networkConfig) {
+        final List<Cidr> routes = networkConfig.getRoutes();
+        final Cidr pool = networkConfig.getPool();
+        final List<Cidr> withPool = routes.stream().anyMatch(route -> route.covers(pool))
+                ? routes : ImmutableList.<Cidr>builder().addAll(routes).add(pool).build();
+        LOG.info("Clients send {} through the tunnel", withPool);
+        return withPool;
     }
 
     // Send path
@@ -268,10 +362,32 @@ public final class VpnServer implements CuracaoComponent {
             counters_.sendDropped_.increment();
             return;
         }
+        if (cryptoThreads_.length > 0) {
+            cryptoThreadFor(child).queueSeal(sa, child, packet);
+            return;
+        }
         final byte[] esp = child.seal(packet);
         if (esp != null) {
-            send(natTraversalChannel_, esp, sa.getPeer());
+            sendSealed(sa, esp, packet.length);
         }
+    }
+
+    /**
+     * Sends a sealed ESP packet to the client's current address, on the event loop.
+     *
+     * @param length the inner packet's length
+     */
+    private void sendSealed(
+            final IkeSa sa,
+            final byte[] esp,
+            final int length) {
+        activity_.sent(sa.getIdentity(), length);
+        send(natTraversalChannel_, esp, sa.getPeer());
+    }
+
+    private CryptoThread cryptoThreadFor(
+            final ChildSa child) {
+        return cryptoThreads_[Math.floorMod(child.getInboundSpi(), cryptoThreads_.length)];
     }
 
     private void sendIke(
@@ -328,17 +444,48 @@ public final class VpnServer implements CuracaoComponent {
                 counters_.espAuthFailures_.sum(),
                 counters_.espReplays_.sum(),
                 counters_.espDropped_.sum(),
+                counters_.espOutsideSelectors_.sum(),
                 counters_.sendDropped_.sum(),
+                counters_.cryptoDropped_.sum(),
                 ike.getEstablished(),
                 ike.getAuthFailures(),
                 ike.getDropped(),
                 ike.getRekeys(),
                 ike.getCookiesSent(),
+                ike.getUnknownSpiNotifies(),
                 net.getTcpFlows(),
                 net.getUdpFlows(),
                 net.getTcpFlowsOpened(),
                 net.getUdpFlowsOpened(),
                 net.getRefused());
+    }
+
+    /**
+     * Every configured client's activity since startup, copied off the event loop.
+     */
+    public List<Activity.ClientSnapshot> getActivity() throws Exception {
+        return loop_.call(() -> activity_.snapshot(), CALL_TIMEOUT_MILLIS);
+    }
+
+    public Optional<Activity.ClientSnapshot> getActivity(
+            final String clientId) throws Exception {
+        return loop_.call(() -> activity_.snapshot(clientId), CALL_TIMEOUT_MILLIS);
+    }
+
+    /**
+     * The newest {@code limit} connection and authentication events, of every client and of
+     * unknown identities, newest first.
+     */
+    public List<Activity.Event> getRecentEvents(
+            final int limit) throws Exception {
+        return loop_.call(() -> activity_.recentEvents(limit), CALL_TIMEOUT_MILLIS);
+    }
+
+    /**
+     * Failed authentications with identities that are not configured clients.
+     */
+    public long getUnknownAuthFailures() throws Exception {
+        return loop_.call(activity_::getUnknownAuthFailures, CALL_TIMEOUT_MILLIS);
     }
 
     private int countConnected() {
@@ -362,6 +509,7 @@ public final class VpnServer implements CuracaoComponent {
                             sa.getState().name(),
                             sa.getSuite().toString(),
                             sa.isMobike(),
+                            sa.isPpk(),
                             Instant.ofEpochMilli(wallNow - (now - sa.getCreatedAt())),
                             (now - sa.getLastSeen()) / 1000L,
                             sa.getChildren().stream()
@@ -396,12 +544,18 @@ public final class VpnServer implements CuracaoComponent {
      * @param espAuthFailures ESP packets that failed authentication
      * @param espReplays ESP packets rejected by the replay window
      * @param espDropped ESP packets for an unknown SPI
+     * @param espOutsideSelectors authentic ESP packets to a destination outside the tunnel's
+     *     routes (TSr), e.g. past a split tunnel
      * @param sendDropped packets not sent, because there was no SA or the socket was backed up
+     * @param cryptoDropped packets dropped because a crypto thread had {@link #MAX_CRYPTO_BACKLOG}
+     *     waiting already
      * @param ikeSasEstablished IKE SAs authenticated
      * @param ikeAuthFailures IKE_AUTH requests that failed authentication
      * @param ikeDropped IKE messages dropped by the responder
      * @param rekeys IKE and Child SA rekeys
      * @param cookiesSent COOKIE challenges sent to IKE_SA_INIT requests under load
+     * @param unknownSpiNotifies INVALID_IKE_SPI and INVALID_SPI hints sent for SAs Espresso doesn't
+     *     know, e.g. to clients still connected from before a restart
      * @param tcpFlows open TCP flows
      * @param udpFlows open UDP flows
      * @param tcpFlowsOpened TCP flows opened since startup
@@ -421,12 +575,15 @@ public final class VpnServer implements CuracaoComponent {
             long espAuthFailures,
             long espReplays,
             long espDropped,
+            long espOutsideSelectors,
             long sendDropped,
+            long cryptoDropped,
             long ikeSasEstablished,
             long ikeAuthFailures,
             long ikeDropped,
             long rekeys,
             long cookiesSent,
+            long unknownSpiNotifies,
             int tcpFlows,
             int udpFlows,
             long tcpFlowsOpened,
@@ -444,6 +601,7 @@ public final class VpnServer implements CuracaoComponent {
      * @param state the SA state
      * @param suite the negotiated IKE algorithms
      * @param mobike whether MOBIKE was negotiated
+     * @param postQuantum whether a post-quantum preshared key (RFC 8784) is mixed into its keys
      * @param created when the SA was created
      * @param idleSeconds seconds since the client was last heard from
      * @param children the Child SAs
@@ -455,6 +613,7 @@ public final class VpnServer implements CuracaoComponent {
             String state,
             String suite,
             boolean mobike,
+            boolean postQuantum,
             Instant created,
             long idleSeconds,
             List<Child> children) {
@@ -495,7 +654,185 @@ public final class VpnServer implements CuracaoComponent {
         private final LongAdder espAuthFailures_ = new LongAdder();
         private final LongAdder espReplays_ = new LongAdder();
         private final LongAdder espDropped_ = new LongAdder();
+        private final LongAdder espOutsideSelectors_ = new LongAdder();
         private final LongAdder sendDropped_ = new LongAdder();
+        private final LongAdder cryptoDropped_ = new LongAdder();
+
+    }
+
+    /**
+     * One crypto thread: seals and opens ESP for the Child SAs pinned to it. The event loop queues
+     * work and hands it over in one batch per loop iteration; the crypto thread hands the results
+     * back the same way, and the loop does everything else with them.
+     */
+    private final class CryptoThread {
+
+        private final ExecutorService executor_;
+        private final AtomicInteger backlog_ = new AtomicInteger();
+
+        // Event loop only.
+        private List<Inbound> inbound_ = Lists.newArrayList();
+        private List<Outbound> outbound_ = Lists.newArrayList();
+        private boolean flushScheduled_;
+
+        private CryptoThread(
+                final int index) {
+            executor_ = Executors.newSingleThreadExecutor(new ThreadFactoryBuilder()
+                    .setNameFormat("espresso-crypto-" + index)
+                    .setDaemon(true)
+                    .build());
+        }
+
+        private void queueOpen(
+                final ChildSa child,
+                final byte[] packet,
+                final InetSocketAddress source) {
+            if (reserve()) {
+                inbound_.add(new Inbound(child, packet, source));
+                scheduleFlush();
+            }
+        }
+
+        private void queueSeal(
+                final IkeSa sa,
+                final ChildSa child,
+                final byte[] packet) {
+            if (reserve()) {
+                outbound_.add(new Outbound(sa, child, packet));
+                scheduleFlush();
+            }
+        }
+
+        private boolean reserve() {
+            if (backlog_.get() >= MAX_CRYPTO_BACKLOG) {
+                counters_.cryptoDropped_.increment();
+                return false;
+            }
+            backlog_.incrementAndGet();
+            return true;
+        }
+
+        /**
+         * Hands this iteration's packets over once the loop has read what it can, so a burst
+         * crosses threads as one batch rather than packet by packet.
+         */
+        private void scheduleFlush() {
+            if (!flushScheduled_) {
+                flushScheduled_ = true;
+                loop_.execute(this::flush);
+            }
+        }
+
+        private void flush() {
+            flushScheduled_ = false;
+            final List<Inbound> inbound = inbound_;
+            final List<Outbound> outbound = outbound_;
+            inbound_ = Lists.newArrayList();
+            outbound_ = Lists.newArrayList();
+            try {
+                executor_.execute(() -> process(inbound, outbound));
+            } catch (final RejectedExecutionException e) {
+                // Shutting down.
+                backlog_.addAndGet(-(inbound.size() + outbound.size()));
+            }
+        }
+
+        /**
+         * On the crypto thread.
+         */
+        private void process(
+                final List<Inbound> inbound,
+                final List<Outbound> outbound) {
+            final List<OpenedPacket> opened = Lists.newArrayListWithCapacity(inbound.size());
+            for (final Inbound job : inbound) {
+                try {
+                    final ChildSa.Opened packet = open(job.child(), job.packet());
+                    if (packet != null) {
+                        opened.add(new OpenedPacket(job.child(), packet, job.source()));
+                    }
+                } catch (final RuntimeException e) {
+                    counters_.malformed_.increment();
+                    LOG.warn("Failed to open ESP from {}", job.source(), e);
+                }
+            }
+            final List<SealedPacket> sealed = Lists.newArrayListWithCapacity(outbound.size());
+            for (final Outbound job : outbound) {
+                try {
+                    final byte[] esp = job.child().seal(job.packet());
+                    if (esp != null) {
+                        sealed.add(new SealedPacket(job.sa(), esp, job.packet().length));
+                    }
+                } catch (final RuntimeException e) {
+                    counters_.sendDropped_.increment();
+                    LOG.warn("Failed to seal ESP for {}", job.sa(), e);
+                }
+            }
+            backlog_.addAndGet(-(inbound.size() + outbound.size()));
+            if (opened.isEmpty() && sealed.isEmpty()) {
+                return;
+            }
+            try {
+                loop_.execute(() -> deliver(opened, sealed));
+            } catch (final RejectedExecutionException e) {
+                // Shutting down.
+            }
+        }
+
+        /**
+         * Back on the event loop.
+         */
+        private void deliver(
+                final List<OpenedPacket> opened,
+                final List<SealedPacket> sealed) {
+            for (final OpenedPacket packet : opened) {
+                try {
+                    afterOpen(packet.child(), packet.opened(), packet.source());
+                } catch (final RuntimeException e) {
+                    counters_.malformed_.increment();
+                    LOG.warn("Failed to handle ESP from {}", packet.source(), e);
+                }
+            }
+            for (final SealedPacket packet : sealed) {
+                sendSealed(packet.sa(), packet.esp(), packet.length());
+            }
+        }
+
+        private void stop() {
+            executor_.shutdownNow();
+            try {
+                executor_.awaitTermination(CALL_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+    }
+
+    private record Inbound(
+            ChildSa child,
+            byte[] packet,
+            InetSocketAddress source) {
+
+    }
+
+    private record Outbound(
+            IkeSa sa,
+            ChildSa child,
+            byte[] packet) {
+
+    }
+
+    private record OpenedPacket(
+            ChildSa child,
+            ChildSa.Opened opened,
+            InetSocketAddress source) {
+
+    }
+
+    private record SealedPacket(
+            IkeSa sa,
+            byte[] esp,
+            int length) {
 
     }
 

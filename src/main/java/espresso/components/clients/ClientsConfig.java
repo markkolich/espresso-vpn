@@ -26,6 +26,7 @@
 
 package espresso.components.clients;
 
+import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 
@@ -40,16 +41,39 @@ public interface ClientsConfig {
 
     String ID_PROP = "id";
     String PSK_PROP = "psk";
+    String PPK_PROP = "ppk";
+    String PPK_REQUIRED_PROP = "ppk-required";
 
     /**
      * One allowed device.
      *
      * @param id the device's IKE identity
      * @param psk its pre-shared key, as configured (the UTF-8 bytes are the key)
+     * @param ppk its post-quantum preshared key (RFC 8784), base64 as configured, or null for
+     *     none; the decoded bytes are the key
+     * @param ppkRequired whether, having a PPK, the device must use it to connect
      */
     record Client(
             String id,
-            String psk) {
+            String psk,
+            String ppk,
+            boolean ppkRequired) {
+
+        /**
+         * A device with only a pre-shared key.
+         */
+        public Client(
+                final String id,
+                final String psk) {
+            this(id, psk, null, false);
+        }
+
+        /**
+         * The decoded post-quantum preshared key, if the device has one.
+         */
+        public Optional<byte[]> ppkBytes() {
+            return Optional.ofNullable(ppk).map(value -> Base64.getDecoder().decode(value.trim()));
+        }
 
         @Override
         public String toString() {

@@ -22,6 +22,10 @@ espresso {
     # The home network's resolver (Libreswan's modecfgdns): dnsmasq on this Pi, forwarding to
     # NextDNS, so VPN clients get the same filtering as at home.
     dns = "192.168.1.10:53"
+    # The status page from a device on the VPN: http://192.168.3.1/espresso/ (on by default).
+    # At most 2 of the Pi's 4 cores for the tunnel: the main thread plus one encrypting, leaving
+    # the rest for Onyx and the other services.
+    threads = 2
   }
 
   profile {
@@ -29,6 +33,11 @@ espresso {
     # the Pi (CryptoBench: 200 vs 45 Mbit/s). After changing it, download and reinstall each
     # device's profile; profiles already installed keep working either way.
     encryption = "ChaCha20-Poly1305"
+
+    # Bring the VPN back by itself after it drops, e.g. when the Pi or Espresso restarts, and
+    # notice a restart within a minute or so of the tunnel going quiet.
+    on-demand = true
+    dead-peer-detection = "High"
   }
 
   # One entry per device: each replaces one of Libreswan's xauth or L2TP logins. With Espresso

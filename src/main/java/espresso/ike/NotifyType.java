@@ -33,7 +33,9 @@ public final class NotifyType {
 
     // Errors.
     public static final int UNSUPPORTED_CRITICAL_PAYLOAD = 1;
+    public static final int INVALID_IKE_SPI = 4;
     public static final int INVALID_SYNTAX = 7;
+    public static final int INVALID_SPI = 11;
     public static final int NO_PROPOSAL_CHOSEN = 14;
     public static final int INVALID_KE_PAYLOAD = 17;
     public static final int AUTHENTICATION_FAILED = 24;
@@ -54,6 +56,10 @@ public final class NotifyType {
     public static final int MOBIKE_SUPPORTED = 16396;
     public static final int UPDATE_SA_ADDRESSES = 16400;
     public static final int COOKIE2 = 16401;
+    // Post-quantum preshared keys (RFC 8784).
+    public static final int USE_PPK = 16435;
+    public static final int PPK_IDENTITY = 16436;
+    public static final int NO_PPK_AUTH = 16437;
 
     /**
      * The first status (non-error) type.
