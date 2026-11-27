@@ -27,6 +27,7 @@
 package espresso.components.profile;
 
 import com.google.common.collect.ImmutableList;
+import espresso.components.clients.ClientsConfig;
 import espresso.exceptions.EspressoException;
 import espresso.net.Cidr;
 import org.junit.jupiter.api.Test;
@@ -73,9 +74,23 @@ public final class EspressoProfileConfigTest {
     public void killSwitchNeedsAFullTunnel() {
         final List<Cidr> full = ImmutableList.of(Cidr.parse("0.0.0.0/0"));
         final List<Cidr> split = ImmutableList.of(Cidr.parse("192.168.1.0/24"), Cidr.parse("10.77.0.0/24"));
-        EspressoProfileConfig.checkKillSwitch(true, full);
-        EspressoProfileConfig.checkKillSwitch(false, split);
-        assertThrows(EspressoException.class, () -> EspressoProfileConfig.checkKillSwitch(true, split));
+        EspressoProfileConfig.checkKillSwitch(ImmutableList.of("foobar"), full);
+        EspressoProfileConfig.checkKillSwitch(ImmutableList.of(), split);
+        assertThrows(EspressoException.class,
+                () -> EspressoProfileConfig.checkKillSwitch(ImmutableList.of("foobar"), split));
+    }
+
+    @Test
+    public void killSwitchDevicesAreEachDevicesOwnOrTheDefault() {
+        final ClientsConfig.Client foo = new ClientsConfig.Client("foo", "foo-test-key-0123456789abcdef");
+        final ClientsConfig.Client bar = new ClientsConfig.Client("bar", "bar-test-key-0123456789abcdef", null,
+                false, null, true);
+        final ClientsConfig.Client baz = new ClientsConfig.Client("baz", "baz-test-key-0123456789abcdef", null,
+                false, null, false);
+        assertEquals(ImmutableList.of("bar"),
+                EspressoProfileConfig.killSwitchDevices(false, ImmutableList.of(foo, bar, baz)));
+        assertEquals(ImmutableList.of("foo", "bar"),
+                EspressoProfileConfig.killSwitchDevices(true, ImmutableList.of(foo, bar, baz)));
     }
 
 }

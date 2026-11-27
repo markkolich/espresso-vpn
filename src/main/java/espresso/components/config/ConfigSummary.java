@@ -43,6 +43,7 @@ import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -115,10 +116,11 @@ public final class ConfigSummary {
                                 onDemand(profile.isOnDemand(), clients.getClients())),
                         setting("profile.dead-peer-detection", "Dead peer detection",
                                 deadPeerDetection(profile.getDeadPeerDetection())),
-                        setting("profile.kill-switch", "Kill switch", onOff(profile.isKillSwitch())),
+                        setting("profile.kill-switch", "Kill switch", perDevice(profile.isKillSwitch(),
+                                clients.getClients(), ClientsConfig.Client::killSwitch)),
                         setting("profile.kill-switch-allow-lan", "Kill switch lets the LAN bypass",
                                 onOff(profile.isKillSwitchAllowLan())
-                                        + (profile.isKillSwitch() ? "" : " (applies only with the kill switch)")))),
+                                        + " (applies only where the kill switch is on)"))),
                 new Section("Tunnel", ImmutableList.of(
                         setting("network.routes", "Routes", routes(network.getRoutes())),
                         setting("network.pool", "Address pool",
@@ -194,21 +196,31 @@ public final class ConfigSummary {
                 : threads + " (1 main, " + (threads - 1) + " encrypting)";
     }
 
-    /**
-     * The default, and the devices that set their own, e.g. "off; on for iphone".
-     */
     /* package */ static String onDemand(
             final boolean defaultOnDemand,
             final List<ClientsConfig.Client> clients) {
+        return perDevice(defaultOnDemand, clients, ClientsConfig.Client::onDemand);
+    }
+
+    /**
+     * A setting's default, and the devices that set their own differently, e.g. "off; on for
+     * iphone".
+     *
+     * @param own a device's own setting, or null if it follows the default
+     */
+    /* package */ static String perDevice(
+            final boolean defaultValue,
+            final List<ClientsConfig.Client> clients,
+            final Function<ClientsConfig.Client, Boolean> own) {
         final List<String> on = clients.stream()
-                .filter(c -> c.onDemand() != null && c.onDemand() != defaultOnDemand && c.onDemand())
+                .filter(c -> Boolean.TRUE.equals(own.apply(c)) && !defaultValue)
                 .map(ClientsConfig.Client::id)
                 .collect(ImmutableList.toImmutableList());
         final List<String> off = clients.stream()
-                .filter(c -> c.onDemand() != null && c.onDemand() != defaultOnDemand && !c.onDemand())
+                .filter(c -> Boolean.FALSE.equals(own.apply(c)) && defaultValue)
                 .map(ClientsConfig.Client::id)
                 .collect(ImmutableList.toImmutableList());
-        return onOff(defaultOnDemand)
+        return onOff(defaultValue)
                 + (on.isEmpty() ? "" : "; on for " + String.join(", ", on))
                 + (off.isEmpty() ? "" : "; off for " + String.join(", ", off));
     }

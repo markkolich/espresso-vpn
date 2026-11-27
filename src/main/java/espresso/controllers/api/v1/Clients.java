@@ -148,7 +148,7 @@ public final class Clients extends AbstractApiController {
                 profileConfig_.getEncryption(),
                 client.get().isOnDemand(profileConfig_.isOnDemand()),
                 profileConfig_.getDeadPeerDetection().getProfileValue(),
-                profileConfig_.isKillSwitch(),
+                client.get().isKillSwitch(profileConfig_.isKillSwitch()),
                 profileConfig_.isKillSwitchAllowLan(),
                 client.get().ppkBytes().orElse(null),
                 client.get().ppkRequired());

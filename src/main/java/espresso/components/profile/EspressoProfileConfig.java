@@ -26,10 +26,12 @@
 
 package espresso.components.profile;
 
+import com.google.common.collect.ImmutableList;
 import com.typesafe.config.Config;
 import curacao.annotations.Component;
 import curacao.annotations.Injectable;
 import espresso.components.config.EspressoConfig;
+import espresso.components.clients.ClientsConfig;
 import espresso.components.ike.IkeConfig;
 import espresso.components.network.NetworkConfig;
 import espresso.exceptions.EspressoException;
@@ -60,7 +62,8 @@ public final class EspressoProfileConfig implements ProfileConfig {
     public EspressoProfileConfig(
             final EspressoConfig espressoConfig,
             final IkeConfig ikeConfig,
-            final NetworkConfig networkConfig) {
+            final NetworkConfig networkConfig,
+            final ClientsConfig clientsConfig) {
         final Config config = espressoConfig.getEspressoConfig().getConfig(PROFILE_CONFIG_PATH);
         remoteAddress_ = config.getString(REMOTE_ADDRESS_PROP);
         displayName_ = config.getString(DISPLAY_NAME_PROP);
@@ -69,7 +72,7 @@ public final class EspressoProfileConfig implements ProfileConfig {
         deadPeerDetection_ = toDeadPeerDetection(config.getString(DEAD_PEER_DETECTION_PROP));
         killSwitch_ = config.getBoolean(KILL_SWITCH_PROP);
         killSwitchAllowLan_ = config.getBoolean(KILL_SWITCH_ALLOW_LAN_PROP);
-        checkKillSwitch(killSwitch_, networkConfig.getRoutes());
+        checkKillSwitch(killSwitchDevices(killSwitch_, clientsConfig.getClients()), networkConfig.getRoutes());
         // Espresso removes a client it hasn't heard from in idle-timeout. A device that checks less
         // often than that loses its tunnel while idle without noticing, until it next checks.
         final Duration idleTimeout = ikeConfig.getIdleTimeout();
@@ -82,16 +85,30 @@ public final class EspressoProfileConfig implements ProfileConfig {
     }
 
     /**
+     * The devices whose profiles have the kill switch: each one's own setting, else the default.
+     */
+    /* package */ static List<String> killSwitchDevices(
+            final boolean defaultKillSwitch,
+            final List<ClientsConfig.Client> clients) {
+        return clients.stream()
+                .filter(c -> c.isKillSwitch(defaultKillSwitch))
+                .map(ClientsConfig.Client::id)
+                .collect(ImmutableList.toImmutableList());
+    }
+
+    /**
      * The kill switch sends all of a device's traffic into the tunnel, and a split tunnel drops
-     * whatever is outside its routes: together, no internet at all. Refused at startup.
+     * whatever is outside its routes: together, no internet at all. Refused at startup if any
+     * device has it.
      */
     /* package */ static void checkKillSwitch(
-            final boolean killSwitch,
+            final List<String> killSwitchDevices,
             final List<Cidr> routes) {
-        if (killSwitch && routes.stream().noneMatch(route -> route.prefixLength() == 0)) {
-            throw new EspressoException("'espresso.profile.kill-switch' sends all traffic into the tunnel, but "
-                    + "'espresso.network.routes' " + routes + " is a split tunnel that drops the rest: devices would "
-                    + "have no internet. Use routes = [\"0.0.0.0/0\"] or turn the kill switch off");
+        if (!killSwitchDevices.isEmpty() && routes.stream().noneMatch(route -> route.prefixLength() == 0)) {
+            throw new EspressoException("The kill switch (" + String.join(", ", killSwitchDevices) + ") sends all "
+                    + "traffic into the tunnel, but 'espresso.network.routes' " + routes + " is a split tunnel that "
+                    + "drops the rest: those devices would have no internet. Use routes = [\"0.0.0.0/0\"] or turn "
+                    + "the kill switch off");
         }
     }
 

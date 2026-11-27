@@ -128,7 +128,9 @@ IncludeAllNetworks, iOS 14+), so nothing goes out directly while the VPN is down
 trade-off: if the server is down, a device has no internet until you turn its VPN off. It needs a full
 tunnel, so Espresso refuses to start with it and a split `network.routes`. By default the local network's
 own traffic (printers, AirPlay) still bypasses the tunnel; `kill-switch-allow-lan = false` is stricter, at
-the cost of reaching local devices only through the VPN.
+the cost of reaching local devices only through the VPN. A device can set its own `kill-switch = true` or `false` in
+`espresso.clients` too, e.g. on only for the one device that also has `on-demand = true`, so no device
+is left blocked without reconnecting by itself.
 
 All of these are in the profile, so reinstall each device's profile after changing them.
 

@@ -32,15 +32,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A device's own on-demand overrides {@code espresso.profile.on-demand} for its profile alone.
+ * A device's own on-demand and kill-switch override {@code espresso.profile.on-demand} and
+ * {@code espresso.profile.kill-switch} for its profile alone.
  */
-public final class OnDemandPerDeviceEndToEndTest extends AbstractEndToEndTest {
+public final class PerDeviceProfileEndToEndTest extends AbstractEndToEndTest {
 
     private static final String ON = "<key>OnDemandEnabled</key><integer>1</integer>";
     private static final String OFF = "<key>OnDemandEnabled</key><integer>0</integer>";
 
-    public OnDemandPerDeviceEndToEndTest() {
-        super("espresso-on-demand-test.conf");
+    public PerDeviceProfileEndToEndTest() {
+        super("espresso-per-device-test.conf");
     }
 
     @Test
@@ -55,8 +56,18 @@ public final class OnDemandPerDeviceEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
+    public void eachDeviceGetsItsOwnKillSwitchOrTheDefault() throws Exception {
+        assertTrue(get("/clients/alice/mobileconfig").body()
+                .contains("<key>IncludeAllNetworks</key><integer>1</integer>"), "alice turns it on for herself");
+        assertTrue(get("/clients/bob@example.com/mobileconfig").body()
+                .contains("<key>IncludeAllNetworks</key><integer>0</integer>"), "bob follows the default");
+    }
+
+    @Test
     public void theConfigurationPageSaysWhoDiffers() throws Exception {
-        assertTrue(get("/config").body().contains("on; off for bob@example.com"));
+        final String config = get("/config").body();
+        assertTrue(config.contains("on; off for bob@example.com"));
+        assertTrue(config.contains("off; on for alice"));
     }
 
 }

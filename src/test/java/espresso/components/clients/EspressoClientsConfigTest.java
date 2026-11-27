@@ -57,8 +57,16 @@ public final class EspressoClientsConfigTest {
     public void onDemandFollowsTheDefaultUnlessSet() {
         assertTrue(new ClientsConfig.Client("foobar", PSK).isOnDemand(true));
         assertFalse(new ClientsConfig.Client("foobar", PSK).isOnDemand(false));
-        assertTrue(new ClientsConfig.Client("foobar", PSK, null, false, true).isOnDemand(false));
-        assertFalse(new ClientsConfig.Client("foobar", PSK, null, false, false).isOnDemand(true));
+        assertTrue(new ClientsConfig.Client("foobar", PSK, null, false, true, null).isOnDemand(false));
+        assertFalse(new ClientsConfig.Client("foobar", PSK, null, false, false, null).isOnDemand(true));
+    }
+
+    @Test
+    public void killSwitchFollowsTheDefaultUnlessSet() {
+        assertTrue(new ClientsConfig.Client("foobar", PSK).isKillSwitch(true));
+        assertFalse(new ClientsConfig.Client("foobar", PSK).isKillSwitch(false));
+        assertTrue(new ClientsConfig.Client("foobar", PSK, null, false, null, true).isKillSwitch(false));
+        assertFalse(new ClientsConfig.Client("foobar", PSK, null, false, null, false).isKillSwitch(true));
     }
 
 }

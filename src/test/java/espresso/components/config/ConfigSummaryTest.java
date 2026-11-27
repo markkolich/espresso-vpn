@@ -81,12 +81,23 @@ public final class ConfigSummaryTest {
     public void describesOnDemandPerDevice() {
         final ClientsConfig.Client foo = new ClientsConfig.Client("foo", "foo-test-key-0123456789abcdef");
         final ClientsConfig.Client bar = new ClientsConfig.Client("bar", "bar-test-key-0123456789abcdef", null,
-                false, true);
+                false, true, null);
         final ClientsConfig.Client baz = new ClientsConfig.Client("baz", "baz-test-key-0123456789abcdef", null,
-                false, false);
+                false, false, null);
         assertEquals("off", ConfigSummary.onDemand(false, ImmutableList.of(foo)));
         assertEquals("off; on for bar", ConfigSummary.onDemand(false, ImmutableList.of(foo, bar, baz)));
         assertEquals("on; off for baz", ConfigSummary.onDemand(true, ImmutableList.of(foo, bar, baz)));
+    }
+
+    @Test
+    public void describesTheKillSwitchPerDevice() {
+        final ClientsConfig.Client foo = new ClientsConfig.Client("foo", "foo-test-key-0123456789abcdef");
+        final ClientsConfig.Client bar = new ClientsConfig.Client("bar", "bar-test-key-0123456789abcdef", null,
+                false, null, true);
+        assertEquals("off; on for bar",
+                ConfigSummary.perDevice(false, ImmutableList.of(foo, bar), ClientsConfig.Client::killSwitch));
+        // A device that sets the same as the default isn't an exception.
+        assertEquals("on", ConfigSummary.perDevice(true, ImmutableList.of(foo, bar), ClientsConfig.Client::killSwitch));
     }
 
 }

@@ -44,6 +44,7 @@ public interface ClientsConfig {
     String PPK_PROP = "ppk";
     String PPK_REQUIRED_PROP = "ppk-required";
     String ON_DEMAND_PROP = "on-demand";
+    String KILL_SWITCH_PROP = "kill-switch";
 
     /**
      * One allowed device.
@@ -55,13 +56,16 @@ public interface ClientsConfig {
      * @param ppkRequired whether, having a PPK, the device must use it to connect
      * @param onDemand whether this device's profile turns on Connect On Demand, overriding
      *     {@code espresso.profile.on-demand}; null to follow it
+     * @param killSwitch whether this device's profile has the kill switch, overriding
+     *     {@code espresso.profile.kill-switch}; null to follow it
      */
     record Client(
             String id,
             String psk,
             String ppk,
             boolean ppkRequired,
-            Boolean onDemand) {
+            Boolean onDemand,
+            Boolean killSwitch) {
 
         /**
          * A device with only a pre-shared key.
@@ -69,7 +73,7 @@ public interface ClientsConfig {
         public Client(
                 final String id,
                 final String psk) {
-            this(id, psk, null, false, null);
+            this(id, psk, null, false, null, null);
         }
 
         /**
@@ -80,7 +84,16 @@ public interface ClientsConfig {
                 final String psk,
                 final String ppk,
                 final boolean ppkRequired) {
-            this(id, psk, ppk, ppkRequired, null);
+            this(id, psk, ppk, ppkRequired, null, null);
+        }
+
+        /**
+         * Whether this device's profile has the kill switch: its own setting if it has one, else
+         * {@code defaultKillSwitch} ({@code espresso.profile.kill-switch}).
+         */
+        public boolean isKillSwitch(
+                final boolean defaultKillSwitch) {
+            return killSwitch != null ? killSwitch : defaultKillSwitch;
         }
 
         /**
