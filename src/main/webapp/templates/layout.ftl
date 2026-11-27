@@ -18,7 +18,7 @@
     body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
     header { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--line); }
     .bar { max-width: 1100px; margin: 0 auto; padding: 12px 24px 0; }
-    .brand { font-weight: 700; font-size: 17px; text-decoration: none; }
+    .brand { font-weight: 700; font-size: 28px; text-decoration: none; }
     nav { display: flex; gap: 4px; overflow-x: auto; white-space: nowrap; margin-top: 8px; scrollbar-width: none; }
     nav a { padding: 8px 10px; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; }
     nav a.active { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
