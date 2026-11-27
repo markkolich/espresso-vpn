@@ -28,8 +28,8 @@ package espresso.controllers;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
-import espresso.metrics.ThroughputMeter;
-import espresso.metrics.TrafficHistory;
+import espresso.engine.metrics.ThroughputMeter;
+import espresso.engine.metrics.TrafficHistory;
 import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;

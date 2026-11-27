@@ -26,7 +26,7 @@
 
 package espresso.components.network;
 
-import espresso.net.Cidr;
+import espresso.engine.net.Cidr;
 
 import java.net.InetSocketAddress;
 import java.time.Duration;

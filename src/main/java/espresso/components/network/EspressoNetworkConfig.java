@@ -33,8 +33,8 @@ import curacao.annotations.Component;
 import curacao.annotations.Injectable;
 import espresso.components.config.EspressoConfig;
 import espresso.exceptions.EspressoException;
-import espresso.net.Cidr;
-import espresso.net.Ipv4;
+import espresso.engine.net.Cidr;
+import espresso.engine.net.Ipv4;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

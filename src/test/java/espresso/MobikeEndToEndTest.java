@@ -26,10 +26,10 @@
 
 package espresso;
 
-import espresso.crypto.Bytes;
-import espresso.ike.IkeMessage;
-import espresso.ike.NotifyType;
-import espresso.net.Ipv4;
+import espresso.engine.crypto.Bytes;
+import espresso.engine.ike.IkeMessage;
+import espresso.engine.ike.NotifyType;
+import espresso.engine.net.Ipv4;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;

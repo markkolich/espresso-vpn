@@ -26,9 +26,9 @@
 
 package espresso;
 
-import espresso.crypto.Bytes;
-import espresso.net.Ipv4;
-import espresso.net.TcpSegment;
+import espresso.engine.crypto.Bytes;
+import espresso.engine.net.Ipv4;
+import espresso.engine.net.TcpSegment;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;

@@ -29,7 +29,7 @@ package espresso;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
-import espresso.net.Ipv4;
+import espresso.engine.net.Ipv4;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 

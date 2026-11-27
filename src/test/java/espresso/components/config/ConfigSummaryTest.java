@@ -31,7 +31,7 @@ import com.typesafe.config.ConfigFactory;
 import espresso.components.clients.ClientsConfig;
 import com.typesafe.config.ConfigOriginFactory;
 import espresso.components.profile.ProfileConfig;
-import espresso.net.Cidr;
+import espresso.engine.net.Cidr;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

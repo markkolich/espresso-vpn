@@ -29,7 +29,7 @@ package espresso.components.profile;
 import com.google.common.collect.ImmutableList;
 import espresso.components.clients.ClientsConfig;
 import espresso.exceptions.EspressoException;
-import espresso.net.Cidr;
+import espresso.engine.net.Cidr;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

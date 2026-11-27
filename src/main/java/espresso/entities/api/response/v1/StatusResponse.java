@@ -28,7 +28,7 @@ package espresso.entities.api.response.v1;
 
 import espresso.components.config.ConfigSummary;
 import espresso.components.vpn.VpnServer;
-import espresso.metrics.Activity;
+import espresso.engine.metrics.Activity;
 
 import java.util.List;
 

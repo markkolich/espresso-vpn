@@ -27,9 +27,10 @@
 package espresso;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import espresso.ike.IkeMessage;
-import espresso.ike.NotifyType;
-import espresso.ike.PayloadType;
+import espresso.engine.net.Ipv4;
+import espresso.engine.ike.IkeMessage;
+import espresso.engine.ike.NotifyType;
+import espresso.engine.ike.PayloadType;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -134,7 +135,7 @@ public final class AuthenticationEndToEndTest extends AbstractEndToEndTest {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             final IkeMessage response = phone.connect("carol", "carol-test-key-0123456789abcdef");
             assertTrue(response.first(PayloadType.AUTH).isPresent());
-            assertEquals(GATEWAY, espresso.net.Ipv4.parseHeader(ping(phone, 1)).source());
+            assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 1)).source());
             phone.disconnect();
         }
     }

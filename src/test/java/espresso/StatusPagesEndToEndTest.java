@@ -26,7 +26,7 @@
 
 package espresso;
 
-import espresso.net.Ipv4;
+import espresso.engine.net.Ipv4;
 import org.junit.jupiter.api.Test;
 
 import java.net.URLEncoder;

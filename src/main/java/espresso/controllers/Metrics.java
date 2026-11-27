@@ -34,8 +34,8 @@ import curacao.annotations.Injectable;
 import curacao.annotations.Route;
 import curacao.freemarker.entities.Utf8TextEntity;
 import espresso.components.vpn.VpnServer;
-import espresso.metrics.Activity;
-import espresso.metrics.PrometheusText;
+import espresso.engine.metrics.Activity;
+import espresso.engine.metrics.PrometheusText;
 
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;

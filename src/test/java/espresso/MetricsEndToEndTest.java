@@ -30,8 +30,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.net.HttpHeaders;
-import espresso.ike.IkeMessage;
-import espresso.ike.NotifyType;
+import espresso.engine.ike.IkeMessage;
+import espresso.engine.ike.NotifyType;
 import org.junit.jupiter.api.Test;
 
 import java.net.http.HttpResponse;

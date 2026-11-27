@@ -44,8 +44,8 @@ import espresso.controllers.api.AbstractApiController;
 import espresso.entities.api.response.ApiResponseEntity;
 import espresso.entities.api.response.MobileConfigEntity;
 import espresso.entities.api.response.v1.ClientsResponse;
-import espresso.metrics.Activity;
-import espresso.profile.MobileConfig;
+import espresso.engine.metrics.Activity;
+import espresso.components.profile.MobileConfig;
 import espresso.util.PathSegments;
 
 import java.util.List;

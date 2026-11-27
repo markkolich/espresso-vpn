@@ -1,0 +1,541 @@
+/*
+ * Copyright (c) 2026 Mark S. Kolich
+ * https://mark.koli.ch
+ *
+ * Permission is hereby granted, free of charge, to any person
+ * obtaining a copy of this software and associated documentation
+ * files (the "Software"), to deal in the Software without
+ * restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following
+ * conditions:
+ *
+ * The above copyright notice and this permission notice shall be
+ * included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+ * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+ * OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+package espresso.engine.net;
+
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.Sets;
+import com.google.common.collect.Maps;
+import espresso.engine.loop.NettyLoop;
+import espresso.engine.loop.Scheduler.Cancellable;
+import io.netty.bootstrap.Bootstrap;
+import io.netty.channel.ChannelHandler;
+import io.netty.channel.ChannelOption;
+import io.netty.channel.FixedRecvByteBufAllocator;
+import io.netty.channel.WriteBufferWaterMark;
+import io.netty.channel.socket.nio.NioDatagramChannel;
+import io.netty.channel.socket.nio.NioSocketChannel;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
+import java.util.Map;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.LongAdder;
+import java.util.function.Supplier;
+
+/**
+ * The userspace network stack: turns the IPv4 packets VPN clients send through the tunnel into
+ * ordinary sockets from this server, and the replies back into IPv4 packets. No TUN device,
+ * routing table or NAT rules are involved, and it needs no privileges.
+ *
+ * <ul>
+ *   <li><b>TCP</b> flows are terminated here ({@link TcpFlow}) and relayed over a socket.</li>
+ *   <li><b>UDP</b> flows each get a socket ({@link UdpFlow}).</li>
+ *   <li>The <b>gateway</b> address (the first address of the pool) answers ICMP echo, and
+ *   forwards DNS (UDP and TCP port 53) to the configured upstream resolver. With the admin API
+ *   enabled for the tunnel, it also relays its TCP port 80 to the admin API.</li>
+ * </ul>
+ *
+ * <p>Destinations on loopback, link-local, in the client pool, multicast and other reserved
+ * ranges are refused, so a client cannot reach services bound to the server's localhost (other
+ * than the admin API through the gateway), a cloud host's metadata service, or other clients.
+ * Confined to the event loop.
+ */
+public final class NetStack {
+
+    private static final Logger LOG = LoggerFactory.getLogger(NetStack.class);
+
+    private static final int DNS_PORT = 53;
+    private static final int HTTP_PORT = 80;
+    private static final int ICMP_ECHO_REPLY = 0;
+    private static final int ICMP_ECHO_REQUEST = 8;
+    private static final int ICMP_HEADER_LENGTH = 8;
+    private static final int UDP_HEADER_LENGTH = 8;
+    private static final int MAX_DATAGRAM = 65_535;
+
+    /**
+     * How much client data an upstream socket may queue: with window scaling, this is what the
+     * client may have in flight on an upload.
+     */
+    private static final int UPSTREAM_LOW_WATER_MARK = 256 * 1024;
+    private static final int UPSTREAM_HIGH_WATER_MARK = 1024 * 1024;
+
+    private static final long REAP_INTERVAL_MILLIS = 15_000L;
+
+    private static final Cidr[] BLOCKED = {
+        Cidr.parse("0.0.0.0/8"),
+        Cidr.parse("127.0.0.0/8"),
+        // Link-local, which includes cloud metadata services (169.254.169.254): a VPN client must
+        // not be able to read the host's credentials.
+        Cidr.parse("169.254.0.0/16"),
+        Cidr.parse("224.0.0.0/4"),
+        Cidr.parse("240.0.0.0/4"),
+    };
+
+    private final NettyLoop loop_;
+    private final Settings settings_;
+    private final ClientSink sink_;
+    private final int gateway_;
+    private final Stats stats_ = new Stats();
+
+    private final Map<FlowKey, TcpFlow> tcp_ = Maps.newHashMap();
+    private final Map<FlowKey, UdpFlow> udp_ = Maps.newHashMap();
+    private final Map<Integer, Integer> flowsPerClient_ = Maps.newHashMap();
+
+    /**
+     * TCP data held right now across every flow: unacknowledged data for clients plus data
+     * accepted from clients that the upstream sockets have not written yet.
+     */
+    private long bufferedBytes_;
+    private final Set<TcpFlow> waitingForBudget_ = Sets.newLinkedHashSet();
+
+    private int ipId_;
+    private Cancellable reaper_;
+
+    /**
+     * Where packets for clients go: into the client's ESP tunnel.
+     */
+    @FunctionalInterface
+    public interface ClientSink {
+
+        void toClient(
+                int clientIp,
+                byte[] packet);
+
+    }
+
+    /**
+     * Network stack settings.
+     *
+     * @param pool the client address pool, whose first host address is the gateway
+     * @param dnsUpstream where DNS sent to the gateway is forwarded
+     * @param mss the TCP MSS advertised to clients; sized so segments fit the tunnel MTU
+     * @param maxFlowsPerClient the most TCP plus UDP flows one client may have open
+     * @param connectTimeoutMillis how long an upstream TCP connect may take
+     * @param tcpIdleTimeoutMillis how long an established TCP flow may be idle
+     * @param udpIdleTimeoutMillis how long a UDP flow may be idle
+     * @param dnsIdleTimeoutMillis how long a UDP flow to port 53 may be idle
+     * @param maxBufferedBytes the most TCP data held for all clients together, both directions
+     * @param admin where the admin API listens, to relay the gateway's port 80 to; null (or
+     *     returning null, before it has started) to refuse those connections
+     */
+    public record Settings(
+            Cidr pool,
+            InetSocketAddress dnsUpstream,
+            int mss,
+            int maxFlowsPerClient,
+            int connectTimeoutMillis,
+            long tcpIdleTimeoutMillis,
+            long udpIdleTimeoutMillis,
+            long dnsIdleTimeoutMillis,
+            long maxBufferedBytes,
+            Supplier<InetSocketAddress> admin) {
+
+    }
+
+    /**
+     * Counters, read by the status API from any thread.
+     */
+    public static final class Stats {
+
+        private final LongAdder packetsFromClients_ = new LongAdder();
+        private final LongAdder packetsToClients_ = new LongAdder();
+        private final LongAdder refused_ = new LongAdder();
+        private final LongAdder tcpFlowsOpened_ = new LongAdder();
+        private final LongAdder udpFlowsOpened_ = new LongAdder();
+        private volatile int tcpFlows_;
+        private volatile int udpFlows_;
+
+        public long getPacketsFromClients() {
+            return packetsFromClients_.sum();
+        }
+
+        public long getPacketsToClients() {
+            return packetsToClients_.sum();
+        }
+
+        public long getRefused() {
+            return refused_.sum();
+        }
+
+        public long getTcpFlowsOpened() {
+            return tcpFlowsOpened_.sum();
+        }
+
+        public long getUdpFlowsOpened() {
+            return udpFlowsOpened_.sum();
+        }
+
+        public int getTcpFlows() {
+            return tcpFlows_;
+        }
+
+        public int getUdpFlows() {
+            return udpFlows_;
+        }
+
+    }
+
+    public NetStack(
+            final NettyLoop loop,
+            final Settings settings,
+            final ClientSink sink) {
+        loop_ = loop;
+        settings_ = settings;
+        sink_ = sink;
+        gateway_ = settings.pool().network() + 1;
+    }
+
+    public Stats getStats() {
+        return stats_;
+    }
+
+    public void start() {
+        reaper_ = loop_.schedule(REAP_INTERVAL_MILLIS, this::reapIdleFlows);
+    }
+
+    public void stop() {
+        if (reaper_ != null) {
+            reaper_.cancel();
+        }
+        ImmutableList.copyOf(tcp_.values()).forEach(flow -> flow.close(true));
+        ImmutableList.copyOf(udp_.values()).forEach(UdpFlow::close);
+    }
+
+    /**
+     * Handles an IPv4 packet from a client. The caller has checked that its source address is
+     * the client's virtual IP.
+     */
+    public void onPacket(
+            final int clientIp,
+            final byte[] packet) {
+        stats_.packetsFromClients_.increment();
+        final Ipv4.Header ip = Ipv4.parseHeader(packet);
+        if (ip == null || ip.source() != clientIp || ip.fragment()) {
+            stats_.refused_.increment();
+            return;
+        }
+        switch (ip.protocol()) {
+            case Ipv4.PROTOCOL_TCP -> onTcp(packet, ip);
+            case Ipv4.PROTOCOL_UDP -> onUdp(packet, ip);
+            case Ipv4.PROTOCOL_ICMP -> onIcmp(packet, ip);
+            default -> stats_.refused_.increment();
+        }
+    }
+
+    /**
+     * Drops every flow of a client whose tunnel is gone.
+     */
+    public void clientGone(
+            final int clientIp) {
+        ImmutableList.copyOf(tcp_.values()).stream()
+                .filter(flow -> flow.getKey().clientIp() == clientIp)
+                .forEach(flow -> flow.close(true));
+        ImmutableList.copyOf(udp_.values()).stream()
+                .filter(flow -> flow.getKey().clientIp() == clientIp)
+                .forEach(UdpFlow::close);
+    }
+
+    // TCP
+
+    private void onTcp(
+            final byte[] packet,
+            final Ipv4.Header ip) {
+        final TcpSegment segment = TcpSegment.parse(packet, ip);
+        if (segment == null) {
+            stats_.refused_.increment();
+            return;
+        }
+        final FlowKey key = new FlowKey(ip.source(), segment.sourcePort(), ip.destination(),
+                segment.destinationPort());
+        final TcpFlow existing = tcp_.get(key);
+        if (existing != null) {
+            existing.onSegment(segment);
+            return;
+        }
+        if (!segment.has(TcpSegment.SYN) || segment.has(TcpSegment.ACK)) {
+            // Nothing knows this connection: reset it (RFC 9293 3.10.7.1), unless it is a reset.
+            if (!segment.has(TcpSegment.RST)) {
+                sendReset(key, segment);
+            }
+            return;
+        }
+        final InetSocketAddress upstream = upstreamFor(key.remoteIp(), key.remotePort());
+        if (upstream == null || !reserveFlow(key.clientIp())) {
+            stats_.refused_.increment();
+            sendReset(key, segment);
+            return;
+        }
+        final TcpFlow flow = new TcpFlow(this, key, upstream, segment);
+        tcp_.put(key, flow);
+        stats_.tcpFlowsOpened_.increment();
+        stats_.tcpFlows_ = tcp_.size();
+        flow.connect();
+    }
+
+    private void sendReset(
+            final FlowKey key,
+            final TcpSegment segment) {
+        final int payload = segment.payload().length
+                + (segment.has(TcpSegment.SYN) ? 1 : 0) + (segment.has(TcpSegment.FIN) ? 1 : 0);
+        // RFC 9293 3.10.7.1: answer an ACK with a bare RST at its ack number; anything else with
+        // RST|ACK acknowledging it.
+        final boolean ack = segment.has(TcpSegment.ACK);
+        final int seq = ack ? segment.acknowledgment() : 0;
+        final int ackNumber = ack ? 0 : segment.sequence() + payload;
+        final int flags = ack ? TcpSegment.RST : TcpSegment.RST | TcpSegment.ACK;
+        final byte[] reset = TcpSegment.build(key.remoteIp(), key.remotePort(), key.clientIp(), key.clientPort(),
+                seq, ackNumber, flags, 0, -1, new byte[0], nextIpId());
+        toClient(key.clientIp(), reset);
+    }
+
+    // UDP
+
+    private void onUdp(
+            final byte[] packet,
+            final Ipv4.Header ip) {
+        if (ip.payloadLength() < UDP_HEADER_LENGTH) {
+            stats_.refused_.increment();
+            return;
+        }
+        final ByteBuffer buffer = ByteBuffer.wrap(packet, ip.headerLength(), ip.payloadLength());
+        final int sourcePort = Short.toUnsignedInt(buffer.getShort());
+        final int destinationPort = Short.toUnsignedInt(buffer.getShort());
+        final int length = Short.toUnsignedInt(buffer.getShort());
+        if (length < UDP_HEADER_LENGTH || length > ip.payloadLength()) {
+            stats_.refused_.increment();
+            return;
+        }
+        final byte[] payload = new byte[length - UDP_HEADER_LENGTH];
+        System.arraycopy(packet, ip.headerLength() + UDP_HEADER_LENGTH, payload, 0, payload.length);
+
+        final FlowKey key = new FlowKey(ip.source(), sourcePort, ip.destination(), destinationPort);
+        UdpFlow flow = udp_.get(key);
+        if (flow == null) {
+            final InetSocketAddress upstream = upstreamFor(key.remoteIp(), key.remotePort());
+            if (upstream == null || !reserveFlow(key.clientIp())) {
+                stats_.refused_.increment();
+                return;
+            }
+            final long idle = destinationPort == DNS_PORT
+                    ? settings_.dnsIdleTimeoutMillis() : settings_.udpIdleTimeoutMillis();
+            flow = new UdpFlow(this, key, upstream, idle);
+            udp_.put(key, flow);
+            stats_.udpFlowsOpened_.increment();
+            stats_.udpFlows_ = udp_.size();
+            flow.open();
+        }
+        flow.send(payload);
+    }
+
+    // ICMP
+
+    private void onIcmp(
+            final byte[] packet,
+            final Ipv4.Header ip) {
+        final int offset = ip.headerLength();
+        if (ip.destination() != gateway_ || ip.payloadLength() < ICMP_HEADER_LENGTH
+                || Byte.toUnsignedInt(packet[offset]) != ICMP_ECHO_REQUEST) {
+            // Only the gateway answers ping: a userspace stack cannot send ICMP elsewhere.
+            stats_.refused_.increment();
+            return;
+        }
+        final byte[] reply = new byte[ip.payloadLength()];
+        System.arraycopy(packet, offset, reply, 0, reply.length);
+        reply[0] = (byte) ICMP_ECHO_REPLY;
+        reply[2] = 0;
+        reply[3] = 0;
+        final int checksum = Ipv4.checksum(reply, 0, reply.length, 0);
+        reply[2] = (byte) (checksum >>> 8);
+        reply[3] = (byte) checksum;
+        toClient(ip.source(), Ipv4.build(Ipv4.PROTOCOL_ICMP, gateway_, ip.source(), nextIpId(), reply));
+    }
+
+    // Policy
+
+    /**
+     * Where a client's packet to {@code address:port} really goes, or null to refuse it.
+     */
+    private InetSocketAddress upstreamFor(
+            final int address,
+            final int port) {
+        if (address == gateway_) {
+            if (port == DNS_PORT) {
+                return settings_.dnsUpstream();
+            }
+            // The admin API, which listens on this host's loopback: reachable through the tunnel
+            // only by this one mapping, never as a destination of its own.
+            return port == HTTP_PORT && settings_.admin() != null ? settings_.admin().get() : null;
+        }
+        if (settings_.pool().contains(address) || address == -1) {
+            return null;
+        }
+        for (final Cidr blocked : BLOCKED) {
+            if (blocked.contains(address)) {
+                return null;
+            }
+        }
+        return new InetSocketAddress(Ipv4.toInetAddress(address), port);
+    }
+
+    private boolean reserveFlow(
+            final int clientIp) {
+        final int count = flowsPerClient_.getOrDefault(clientIp, 0);
+        if (count >= settings_.maxFlowsPerClient()) {
+            LOG.warn("{} has {} open flows; refusing more", Ipv4.format(clientIp), count);
+            return false;
+        }
+        flowsPerClient_.put(clientIp, count + 1);
+        return true;
+    }
+
+    private void releaseFlow(
+            final int clientIp) {
+        flowsPerClient_.computeIfPresent(clientIp, (ip, count) -> count > 1 ? count - 1 : null);
+    }
+
+    private void reapIdleFlows() {
+        final long now = now();
+        for (final TcpFlow flow : ImmutableList.copyOf(tcp_.values())) {
+            final long limit = flow.isHalfClosed() ? Math.min(settings_.tcpIdleTimeoutMillis(),
+                    settings_.udpIdleTimeoutMillis()) : settings_.tcpIdleTimeoutMillis();
+            if (now - flow.getLastActivity() > limit) {
+                flow.abort();
+            }
+        }
+        for (final UdpFlow flow : ImmutableList.copyOf(udp_.values())) {
+            if (now - flow.getLastActivity() > flow.getIdleTimeoutMillis()) {
+                flow.close();
+            }
+        }
+        reaper_ = loop_.schedule(REAP_INTERVAL_MILLIS, this::reapIdleFlows);
+    }
+
+    // Buffer budget: without it one client opening many flows to fast servers, and never
+    // acknowledging, could make the stack hold more than the heap.
+
+    /* package */ long remainingBufferBudget() {
+        return settings_.maxBufferedBytes() - bufferedBytes_;
+    }
+
+    public long getBufferedBytes() {
+        return bufferedBytes_;
+    }
+
+    /* package */ void reserveBuffered(
+            final long bytes) {
+        bufferedBytes_ += bytes;
+    }
+
+    /* package */ void releaseBuffered(
+            final long bytes) {
+        bufferedBytes_ = Math.max(0L, bufferedBytes_ - bytes);
+        // Wake waiting flows once a quarter of the budget is free, not on every byte.
+        if (!waitingForBudget_.isEmpty() && remainingBufferBudget() >= settings_.maxBufferedBytes() / 4) {
+            final List<TcpFlow> waiting = ImmutableList.copyOf(waitingForBudget_);
+            waitingForBudget_.clear();
+            waiting.forEach(TcpFlow::onBufferBudgetAvailable);
+        }
+    }
+
+    /* package */ void waitForBufferBudget(
+            final TcpFlow flow) {
+        waitingForBudget_.add(flow);
+    }
+
+    // Plumbing for flows
+
+    /* package */ long now() {
+        return loop_.now();
+    }
+
+    /* package */ Cancellable schedule(
+            final long delayMillis,
+            final Runnable task) {
+        return loop_.schedule(delayMillis, task);
+    }
+
+    /* package */ int getMss() {
+        return settings_.mss();
+    }
+
+    /* package */ int nextIpId() {
+        ipId_ = (ipId_ + 1) & 0xFFFF;
+        return ipId_;
+    }
+
+    /* package */ void toClient(
+            final int clientIp,
+            final byte[] packet) {
+        stats_.packetsToClients_.increment();
+        sink_.toClient(clientIp, packet);
+    }
+
+    /* package */ Bootstrap tcpBootstrap(
+            final ChannelHandler handler) {
+        return new Bootstrap()
+                .group(loop_.getGroup())
+                .channel(NioSocketChannel.class)
+                .option(ChannelOption.AUTO_READ, false)
+                .option(ChannelOption.ALLOW_HALF_CLOSURE, true)
+                .option(ChannelOption.TCP_NODELAY, true)
+                .option(ChannelOption.SO_KEEPALIVE, true)
+                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, settings_.connectTimeoutMillis())
+                .option(ChannelOption.WRITE_BUFFER_WATER_MARK,
+                        new WriteBufferWaterMark(UPSTREAM_LOW_WATER_MARK, UPSTREAM_HIGH_WATER_MARK))
+                .handler(handler);
+    }
+
+    /* package */ Bootstrap udpBootstrap(
+            final ChannelHandler handler) {
+        return new Bootstrap()
+                .group(loop_.getGroup())
+                .channel(NioDatagramChannel.class)
+                .option(ChannelOption.RECVBUF_ALLOCATOR, new FixedRecvByteBufAllocator(MAX_DATAGRAM))
+                .handler(handler);
+    }
+
+    /* package */ void removeTcp(
+            final TcpFlow flow) {
+        waitingForBudget_.remove(flow);
+        if (tcp_.remove(flow.getKey(), flow)) {
+            releaseFlow(flow.getKey().clientIp());
+            stats_.tcpFlows_ = tcp_.size();
+        }
+    }
+
+    /* package */ void removeUdp(
+            final UdpFlow flow) {
+        if (udp_.remove(flow.getKey(), flow)) {
+            releaseFlow(flow.getKey().clientIp());
+            stats_.udpFlows_ = udp_.size();
+        }
+    }
+
+}

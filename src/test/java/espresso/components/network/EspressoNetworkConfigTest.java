@@ -28,7 +28,7 @@ package espresso.components.network;
 
 import com.google.common.collect.ImmutableList;
 import espresso.exceptions.EspressoException;
-import espresso.net.Cidr;
+import espresso.engine.net.Cidr;
 import org.junit.jupiter.api.Test;
 
 import java.util.Collections;

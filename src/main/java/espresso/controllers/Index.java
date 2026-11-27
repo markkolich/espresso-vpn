@@ -39,9 +39,9 @@ import curacao.freemarker.entities.FreeMarkerContent;
 import espresso.components.config.ConfigSummary;
 import espresso.components.freemarker.EspressoFreeMarkerContent;
 import espresso.components.vpn.VpnServer;
-import espresso.metrics.Activity;
-import espresso.metrics.ThroughputMeter;
-import espresso.metrics.TrafficHistory;
+import espresso.engine.metrics.Activity;
+import espresso.engine.metrics.ThroughputMeter;
+import espresso.engine.metrics.TrafficHistory;
 import espresso.util.AdminAddress;
 import espresso.util.PathSegments;
 

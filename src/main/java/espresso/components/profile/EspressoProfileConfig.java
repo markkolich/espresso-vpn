@@ -35,7 +35,7 @@ import espresso.components.clients.ClientsConfig;
 import espresso.components.ike.IkeConfig;
 import espresso.components.network.NetworkConfig;
 import espresso.exceptions.EspressoException;
-import espresso.net.Cidr;
+import espresso.engine.net.Cidr;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

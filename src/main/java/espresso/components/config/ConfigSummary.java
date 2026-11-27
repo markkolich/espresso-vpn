@@ -36,8 +36,8 @@ import espresso.components.clients.ClientsConfig;
 import espresso.components.ike.IkeConfig;
 import espresso.components.network.NetworkConfig;
 import espresso.components.profile.ProfileConfig;
-import espresso.net.Cidr;
-import espresso.net.Ipv4;
+import espresso.engine.net.Cidr;
+import espresso.engine.net.Ipv4;
 
 import java.net.InetSocketAddress;
 import java.nio.file.Path;

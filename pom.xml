@@ -3,10 +3,6 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <!--
-        Library versions shared across Mark's applications, and the Checkstyle, PMD, duplicate-finder
-        and versions-maven-plugin configuration (from kolich-build-config), come from kolich-parent.
-    -->
     <parent>
         <groupId>com.kolich</groupId>
         <artifactId>kolich-parent</artifactId>
