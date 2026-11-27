@@ -40,6 +40,7 @@ import espresso.components.config.ConfigSummary;
 import espresso.components.freemarker.EspressoFreeMarkerContent;
 import espresso.components.vpn.VpnServer;
 import espresso.metrics.Activity;
+import espresso.metrics.ThroughputMeter;
 import espresso.metrics.TrafficHistory;
 import espresso.util.AdminAddress;
 import espresso.util.PathSegments;
@@ -136,6 +137,22 @@ public final class Index {
             int points,
             int width,
             int height) {
+
+    }
+
+    /**
+     * One of the overview's headline numbers.
+     *
+     * @param label what it is, e.g. "Down now"
+     * @param value the number, e.g. "74.3"
+     * @param unit its unit, e.g. "Mbit/s"
+     * @param detail a line of context under it; may be empty
+     */
+    public record Tile(
+            String label,
+            String value,
+            String unit,
+            String detail) {
 
     }
 
@@ -282,6 +299,7 @@ public final class Index {
                 .collect(ImmutableList.toImmutableList()));
         final long[] totalDay = dayTotals(total);
         return page("templates/overview.ftl", "overview", "Espresso VPN", SC_OK)
+                .withAttr("tiles", tiles(vpnServer_.getThroughput()))
                 .withAttr("total", chart(total, TOTAL_CHART))
                 .withAttr("totalChart", TOTAL_CHART)
                 .withAttr("totalDown", bytes(totalDay[0]))
@@ -394,6 +412,37 @@ public final class Index {
                 })
                 .sorted(Comparator.comparing((Device d) -> !d.connected()).thenComparing(Device::id))
                 .collect(ImmutableList.toImmutableList());
+    }
+
+    /**
+     * The overview's headline numbers: traffic down and up right now, and the 24-hour peak.
+     */
+    /* package */ static List<Tile> tiles(
+            final ThroughputMeter.Snapshot throughput) {
+        final String window = "last " + ThroughputMeter.WINDOW_SECONDS + " seconds";
+        final String[] down = bitRate(throughput.down());
+        final String[] up = bitRate(throughput.up());
+        final String[] peak = bitRate(throughput.peakDown());
+        final String[] peakUp = bitRate(throughput.peakUp());
+        return ImmutableList.of(
+                new Tile("Down now", down[0], down[1], window),
+                new Tile("Up now", up[0], up[1], window),
+                new Tile("Peak, 24 hours", peak[0], peak[1], "down; " + peakUp[0] + " " + peakUp[1] + " up"));
+    }
+
+    /**
+     * A rate in bits per second as a number and its unit, as network speeds are given:
+     * {"74.3", "Mbit/s"}, {"512", "kbit/s"}, {"0", "bit/s"}.
+     */
+    /* package */ static String[] bitRate(
+            final long bitsPerSecond) {
+        if (bitsPerSecond >= MEGA) {
+            return new String[] {String.format(Locale.US, "%.1f", bitsPerSecond / MEGA), "Mbit/s"};
+        }
+        if (bitsPerSecond >= KILO) {
+            return new String[] {String.format(Locale.US, "%.0f", bitsPerSecond / KILO), "kbit/s"};
+        }
+        return new String[] {String.valueOf(bitsPerSecond), "bit/s"};
     }
 
     /**

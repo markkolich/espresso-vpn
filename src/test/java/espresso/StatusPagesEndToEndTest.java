@@ -65,6 +65,9 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
             // Connected devices first, each with its chart.
             assertTrue(html.indexOf("<strong>carol</strong>") < html.indexOf("<strong>alice</strong>"));
             assertEquals(5, count(html, "<svg class=\"chart\""));
+            // Headline numbers first: now, both ways, and the peak.
+            assertTrue(html.contains(">Down now<") && html.contains(">Up now<") && html.contains(">Peak, 24 hours<"));
+            assertTrue(html.indexOf("class=\"tiles\"") < html.indexOf("<svg class=\"chart total\""));
             // And every device together, above them.
             assertTrue(html.contains("<strong>All devices</strong>"));
             assertTrue(html.indexOf("<svg class=\"chart total\"") < html.indexOf("<svg class=\"chart\""));

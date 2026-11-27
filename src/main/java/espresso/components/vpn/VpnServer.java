@@ -44,6 +44,7 @@ import espresso.ike.sa.IkeSa;
 import espresso.ike.sa.SaRegistry;
 import espresso.loop.NettyLoop;
 import espresso.metrics.Activity;
+import espresso.metrics.ThroughputMeter;
 import espresso.net.AddressPool;
 import espresso.net.Cidr;
 import espresso.net.Ipv4;
@@ -479,6 +480,13 @@ public final class VpnServer implements CuracaoComponent {
     public List<Activity.Event> getRecentEvents(
             final int limit) throws Exception {
         return loop_.call(() -> activity_.recentEvents(limit), CALL_TIMEOUT_MILLIS);
+    }
+
+    /**
+     * Every device's traffic together, as rates: now and the 24-hour peak.
+     */
+    public ThroughputMeter.Snapshot getThroughput() throws Exception {
+        return loop_.call(activity_::throughput, CALL_TIMEOUT_MILLIS);
     }
 
     /**

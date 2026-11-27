@@ -68,6 +68,7 @@ public final class Activity implements IkeResponder.Listener {
     private final Scheduler scheduler_;
     private final LongSupplier wallClock_;
     private final Map<String, Client> clients_;
+    private final ThroughputMeter throughput_;
     private final Deque<Event> unknown_ = new ArrayDeque<>(MAX_EVENTS);
     private long unknownAuthFailures_;
 
@@ -159,6 +160,7 @@ public final class Activity implements IkeResponder.Listener {
         scheduler_ = scheduler;
         wallClock_ = wallClock;
         final long now = scheduler.now();
+        throughput_ = new ThroughputMeter(now);
         final ImmutableMap.Builder<String, Client> clients = ImmutableMap.builder();
         clientIds.forEach(id -> clients.put(id, new Client(id, now)));
         clients_ = clients.buildKeepingLast();
@@ -171,9 +173,11 @@ public final class Activity implements IkeResponder.Listener {
             final int bytes) {
         final Client client = identity != null ? clients_.get(identity) : null;
         if (client != null) {
+            final long now = scheduler_.now();
             client.bytesReceived_ += bytes;
             client.packetsReceived_++;
-            client.traffic_.add(scheduler_.now(), bytes, 0L);
+            client.traffic_.add(now, bytes, 0L);
+            throughput_.add(now, 0L, bytes);
         }
     }
 
@@ -182,9 +186,11 @@ public final class Activity implements IkeResponder.Listener {
             final int bytes) {
         final Client client = identity != null ? clients_.get(identity) : null;
         if (client != null) {
+            final long now = scheduler_.now();
             client.bytesSent_ += bytes;
             client.packetsSent_++;
-            client.traffic_.add(scheduler_.now(), 0L, bytes);
+            client.traffic_.add(now, 0L, bytes);
+            throughput_.add(now, bytes, 0L);
         }
     }
 
@@ -252,6 +258,13 @@ public final class Activity implements IkeResponder.Listener {
     public Optional<ClientSnapshot> snapshot(
             final String id) {
         return Optional.ofNullable(clients_.get(id)).map(this::toSnapshot);
+    }
+
+    /**
+     * Every device's traffic together, as rates: now and the 24-hour peak.
+     */
+    public ThroughputMeter.Snapshot throughput() {
+        return throughput_.snapshot(scheduler_.now());
     }
 
     /**

@@ -3,9 +3,15 @@
   <h1>Overview</h1>
   <p class="sub">${connected?c} of ${devices?size} devices connected &middot; up ${uptime} &middot; build ${build}</p>
 
+  <div class="tiles">
+    <#list tiles as t>
+    <div class="tile"><div class="tile-label">${t.label}</div><div class="tile-value">${t.value} <span class="tile-unit">${t.unit}</span></div><#if t.detail?has_content><div class="tile-detail">${t.detail}</div></#if></div>
+    </#list>
+  </div>
+
   <div class="total-head">
     <strong>All devices</strong><span class="muted">last 24 hours</span>
-    <span class="totals"><span class="down-key">${totalDown} down</span> &middot; <span class="up-key">${totalUp} up</span><#if total.peak?has_content> &middot; peak ${total.peak}</#if></span>
+    <span class="totals"><span class="down-key">${totalDown} down</span> &middot; <span class="up-key">${totalUp} up</span></span>
   </div>
   <@l.chart line=total chart=totalChart size="total"/>
   <div class="axis"><span>24 hours ago</span><span>12 hours ago</span><span>now</span></div>

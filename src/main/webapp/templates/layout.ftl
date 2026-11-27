@@ -45,6 +45,13 @@
     .chart { display: block; width: 100%; height: 36px; overflow: visible; }
     .chart.big { height: 160px; }
     .chart.total { height: 72px; }
+    .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 16px 0 4px; }
+    .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+    .tile-label { color: var(--muted); font-size: 12px; }
+    .tile-value { font-size: 24px; font-weight: 700; margin-top: 2px; white-space: nowrap; }
+    .tile-unit { font-size: 13px; font-weight: 400; color: var(--muted); }
+    .tile-detail { color: var(--muted); font-size: 11px; margin-top: 2px; }
+    @media (max-width: 420px) { .tile { padding: 8px; } .tile-value { font-size: 19px; } .tile-unit { display: block; font-size: 11px; } }
     .total-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 12px 0 6px; }
     .total-head .totals { margin-left: auto; color: var(--muted); font-size: 12px; }
     .chart polyline { fill: none; stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }

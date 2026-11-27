@@ -28,6 +28,7 @@ package espresso.controllers;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
+import espresso.metrics.ThroughputMeter;
 import espresso.metrics.TrafficHistory;
 import org.junit.jupiter.api.Test;
 
@@ -36,6 +37,7 @@ import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -127,6 +129,25 @@ public final class IndexTest {
                 Collections.nCopies(TrafficHistory.BUCKETS, 0L), burst);
         assertEquals("80.0 Mbit/s", Index.chart(day, Index.TOTAL_CHART).peak());
         assertEquals("80.0 Mbit/s", Index.chart(day, Index.DEVICE_CHART).peak());
+    }
+
+    @Test
+    public void bitRatesSplitIntoNumberAndUnit() {
+        assertArrayEquals(new String[] {"148.2", "Mbit/s"}, Index.bitRate(148_200_000L));
+        assertArrayEquals(new String[] {"512", "kbit/s"}, Index.bitRate(512_000L));
+        assertArrayEquals(new String[] {"0", "bit/s"}, Index.bitRate(0L));
+    }
+
+    @Test
+    public void tilesShowNowAndThePeak() {
+        final List<Index.Tile> tiles = Index.tiles(new ThroughputMeter.Snapshot(74_300_000L, 2_100_000L,
+                148_200_000L, 6_100_000L));
+        assertEquals("Down now", tiles.get(0).label());
+        assertEquals("74.3", tiles.get(0).value());
+        assertEquals("Mbit/s", tiles.get(0).unit());
+        assertEquals("2.1", tiles.get(1).value());
+        assertEquals("148.2", tiles.get(2).value());
+        assertEquals("down; 6.1 Mbit/s up", tiles.get(2).detail());
     }
 
 }
