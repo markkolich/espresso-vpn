@@ -51,7 +51,8 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   (MODP-2048 group 14, ECP 19/20/21, Curve25519), `PrfAlgorithm` (on kolich-security's `HmacSigner`).
 - `engine/net/` is the userspace network stack: `NetStack` dispatches client IPv4 packets; `TcpFlow` terminates
   each TCP connection and relays it over a Netty socket (backpressure via `AUTO_READ` off + write
-  water marks); `UdpFlow` relays UDP; the pool's gateway address answers ping and forwards DNS. Each flow
+  water marks), pacing its window toward the client (`Pacer`, Linux's 2x/1.2x cwnd/srtt in 2 ms
+  bursts) and restarting it after idle (RFC 5681 4.1), so bursty flows don't flood Wi-Fi; `UdpFlow` relays UDP; the pool's gateway address answers ping and forwards DNS. Each flow
   keeps its own counters for the device page's live connections (`NetStack.connections`): `TcpFlow`
   reads the TLS server name from its first bytes (`Sni`, buffering up to 8 KB: post-quantum ClientHellos
   span two segments), and DNS responses relayed from port 53 feed `Hostnames` (per client, LRU, from

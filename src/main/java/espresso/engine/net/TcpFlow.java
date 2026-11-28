@@ -52,7 +52,11 @@ import java.util.Arrays;
  *
  * <p>Toward the client this is a small but real TCP sender: it keeps sent bytes until they are
  * acknowledged, retransmits on timeout (RFC 6298) and on three duplicate ACKs, and limits what
- * is in flight to the client's window and a congestion window (RFC 5681). It accepts only
+ * is in flight to the client's window and a congestion window (RFC 5681). The window goes out
+ * paced over the round trip ({@link Pacer}) rather than all at once, and shrinks back to the
+ * initial window after an idle spell longer than the RTO (RFC 5681 4.1): bursty traffic such as a
+ * remote desktop, quiet then a screen's worth at once, otherwise left in one burst of hundreds of
+ * segments that a Wi-Fi access point or a router's queue drops. It accepts only
  * in-order data from the client, advertising as its window the room left in the upstream
  * socket's outbound buffer, so a slow server slows the client instead of filling memory.
  *
@@ -93,6 +97,7 @@ final class TcpFlow {
     private static final long CLOSED_LINGER_MILLIS = 10_000L;
     private static final long NOT_ARMED = Long.MIN_VALUE;
     private static final long NANOS_PER_MICRO = 1_000L;
+    private static final long NANOS_PER_MILLI = 1_000_000L;
 
     /**
      * The most server data held for the client, sent or not, before upstream reads pause.
@@ -147,6 +152,12 @@ final class TcpFlow {
     private long rto_ = INITIAL_RTO_MILLIS;
     private long srtt_ = -1L;
     private long rttvar_;
+    // The smoothed round trip in microseconds, for pacing: srtt_ is whole milliseconds, and a
+    // round trip over home Wi-Fi is a few.
+    private long srttMicros_ = -1L;
+    private final Pacer pacer_ = new Pacer();
+    private Cancellable pacingTimer_;
+    private long lastDataSentAt_ = NOT_ARMED;
     private boolean timing_;
     private int timedSeq_;
     private long timedAt_;
@@ -403,6 +414,9 @@ final class TcpFlow {
         }
         int inFlight = sndNxt_ - sndUna_;
         int unsent = sendBuffer_.readableBytes() - inFlight;
+        if (inFlight == 0 && unsent > 0 && lastDataSentAt_ != NOT_ARMED) {
+            cwnd_ = restartWindow(cwnd_, INITIAL_CWND_SEGMENTS * mss_, stack_.now() - lastDataSentAt_, rto_);
+        }
         final int window = Math.min(clientWindow_, cwnd_);
 
         if (clientWindow_ == 0 && unsent > 0 && sndNxt_ == sndUna_) {
@@ -414,7 +428,8 @@ final class TcpFlow {
         }
         int segments = 0;
         int retransmitted = 0;
-        while (unsent > 0 && inFlight < window) {
+        long credit = pacer_.available(stack_.nanoTime(), cwnd_, ssthresh_, srttMicros_, mss_);
+        while (unsent > 0 && inFlight < window && credit > 0L) {
             final int length = Math.min(Math.min(mss_, unsent), window - inFlight);
             if (sendData(length, inFlight)) {
                 retransmitted++;
@@ -422,11 +437,17 @@ final class TcpFlow {
             segments++;
             inFlight += length;
             unsent -= length;
+            credit -= length;
+            pacer_.sent(length);
         }
         if (segments > 0) {
             segmentsSent_ += segments;
             segmentsRetransmitted_ += retransmitted;
             meter_.segments(segments, retransmitted);
+            lastDataSentAt_ = stack_.now();
+        }
+        if (unsent > 0 && inFlight < window && credit <= 0L) {
+            schedulePacing();
         }
         if (upstreamEof_ && unsent == 0) {
             finSeq_ = sndNxt_;
@@ -549,9 +570,44 @@ final class TcpFlow {
         rto_ = Math.min(MAX_RTO_MILLIS, Math.max(MIN_RTO_MILLIS, srtt_ + Math.max(1L, 4 * rttvar_)));
     }
 
+    /**
+     * The congestion window to send with after {@code idleMillis} without sending data: the
+     * restart window, at most the initial window, once idle longer than the RTO (RFC 5681 4.1).
+     */
+    /* package */ static int restartWindow(
+            final int cwnd,
+            final int initialWindow,
+            final long idleMillis,
+            final long rto) {
+        return idleMillis > rto ? Math.min(cwnd, initialWindow) : cwnd;
+    }
+
+    /**
+     * Sends again once the pacer has credit for a segment: in a millisecond or more, the event
+     * loop's timer resolution.
+     */
+    private void schedulePacing() {
+        if (pacingTimer_ != null) {
+            return;
+        }
+        final long delayMillis = Math.max(1L, (pacer_.delayNanos(mss_) + NANOS_PER_MILLI - 1) / NANOS_PER_MILLI);
+        pacingTimer_ = stack_.schedule(delayMillis, () -> {
+            pacingTimer_ = null;
+            trySend();
+        });
+    }
+
+    private void cancelPacing() {
+        if (pacingTimer_ != null) {
+            pacingTimer_.cancel();
+            pacingTimer_ = null;
+        }
+    }
+
     private void roundTrip(
             final long sentNanos) {
         final long micros = micros(sentNanos);
+        srttMicros_ = srttMicros_ < 0L ? micros : (7 * srttMicros_ + micros) / 8;
         if (lowestRttMicros_ < 0L || micros < lowestRttMicros_) {
             lowestRttMicros_ = micros;
         }
@@ -737,6 +793,7 @@ final class TcpFlow {
             // Both directions are closed. Linger briefly to re-ACK a retransmitted FIN.
             state_ = State.CLOSED;
             stopRetransmitTimer();
+            cancelPacing();
             stack_.schedule(CLOSED_LINGER_MILLIS, () -> close(false));
         }
     }
@@ -750,6 +807,7 @@ final class TcpFlow {
             final boolean resetUpstream) {
         state_ = State.CLOSED;
         stopRetransmitTimer();
+        cancelPacing();
         if (channel_ != null && channel_.isOpen()) {
             if (resetUpstream) {
                 // SO_LINGER 0 makes close() send RST instead of FIN. Best effort: some systems
