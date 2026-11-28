@@ -147,6 +147,8 @@ public final class ConfigSummary {
                         setting("ike.half-open-timeout", "Half-open SAs expire after", raw("ike.half-open-timeout")))),
                 new Section("Limits and timeouts", ImmutableList.of(
                         setting("network.threads", "Tunnel threads", threads(network.getThreads())),
+                        setting("network.transport", "Socket transport",
+                                network.isNativeTransport() ? "auto (epoll where available)" : "nio"),
                         setting("network.max-flows-per-client", "Flows per device, at most",
                                 String.valueOf(network.getMaxFlowsPerClient())),
                         setting("network.max-buffered-bytes", "TCP data buffered, at most",

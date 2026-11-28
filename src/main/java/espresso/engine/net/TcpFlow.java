@@ -27,6 +27,7 @@
 package espresso.engine.net;
 
 import espresso.engine.crypto.Bytes;
+import espresso.engine.loop.BatchedFlush;
 import espresso.engine.loop.Scheduler.Cancellable;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
@@ -115,6 +116,7 @@ final class TcpFlow {
 
     private State state_ = State.CONNECTING;
     private Channel channel_;
+    private BatchedFlush writer_;
     private boolean readPending_;
     private boolean upstreamEof_;
 
@@ -223,6 +225,7 @@ final class TcpFlow {
         final long started = stack_.nanoTime();
         final ChannelFuture future = stack_.tcpBootstrap(new UpstreamHandler()).connect(upstream_);
         channel_ = future.channel();
+        writer_ = new BatchedFlush(channel_);
         future.addListener(f -> {
             if (state_ == State.CLOSED) {
                 channel_.close();
@@ -370,7 +373,7 @@ final class TcpFlow {
         if (accepted > 0) {
             // Counted against the stack's buffer budget until the socket has written it.
             stack_.reserveBuffered(accepted);
-            channel_.writeAndFlush(Unpooled.wrappedBuffer(payload, (int) skip, accepted))
+            writer_.write(Unpooled.wrappedBuffer(payload, (int) skip, accepted))
                     .addListener(f -> stack_.releaseBuffered(accepted));
             rcvNxt_ += accepted;
             bytesFromClient_ += accepted;
@@ -382,6 +385,7 @@ final class TcpFlow {
             rcvNxt_++;
             clientFin_ = true;
             if (channel_ instanceof SocketChannel socket && socket.isActive()) {
+                writer_.flushNow();
                 socket.shutdownOutput();
             }
         }
@@ -755,6 +759,8 @@ final class TcpFlow {
                 } catch (final ChannelException e) {
                     LOG.debug("{}: could not set SO_LINGER: {}", key_, e.getMessage());
                 }
+            } else {
+                writer_.flushNow();
             }
             channel_.close();
         }

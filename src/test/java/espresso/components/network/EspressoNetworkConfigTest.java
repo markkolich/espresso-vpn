@@ -34,7 +34,9 @@ import org.junit.jupiter.api.Test;
 import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public final class EspressoNetworkConfigTest {
 
@@ -53,6 +55,14 @@ public final class EspressoNetworkConfigTest {
                 () -> EspressoNetworkConfig.parseRoutes(ImmutableList.of("192.168.1.0/33")));
         assertThrows(EspressoException.class,
                 () -> EspressoNetworkConfig.parseRoutes(Collections.nCopies(33, "10.0.0.0/8")));
+    }
+
+    @Test
+    public void parsesTheTransport() {
+        assertTrue(EspressoNetworkConfig.parseTransport("auto"));
+        assertTrue(EspressoNetworkConfig.parseTransport(" AUTO "));
+        assertFalse(EspressoNetworkConfig.parseTransport("nio"));
+        assertThrows(EspressoException.class, () -> EspressoNetworkConfig.parseTransport("epoll"));
     }
 
 }

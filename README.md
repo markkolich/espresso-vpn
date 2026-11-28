@@ -101,6 +101,11 @@ Espresso runs the whole tunnel on one thread by default. `espresso.network.threa
 onto a second thread, so a device can use two cores; more threads let several devices spread further.
 Each device's tunnel stays on one encryption thread, so its packets stay in order.
 
+On 64-bit Linux (x86-64, or ARM such as a Raspberry Pi with a 64-bit JVM) Espresso uses Netty's
+native epoll transport, which sends a burst of ESP datagrams in one system call; elsewhere it uses
+NIO. The log says which (`Sockets use the epoll transport`), as does the Diagnostics page.
+`espresso.network.transport = "nio"` forces NIO, to compare the two.
+
 ### Split tunnelling
 
 By default everything from a device goes through the VPN. To send only some networks through it,

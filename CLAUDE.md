@@ -34,6 +34,12 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   (so the sequence counter, replay window, ciphers and scratch buffer have a single thread), with
   work and results crossing in one batch per loop iteration. ChildSa's traffic counters are volatile
   for the status API. A second surefire execution (`crypto-threads`) reruns the tunnel tests with 3.
+- `NettyLoop` picks the transport: epoll on 64-bit Linux (`network.transport = "auto"`), else NIO.
+  Create channels with its `getDatagramChannel()`/`getSocketChannel()`, never a `Nio*Channel` class.
+  Writes on the loop go through `engine/loop/BatchedFlush`, which flushes once after the current task
+  so epoll sends a burst in one `sendmmsg`/`writev`; Netty fails unflushed writes on
+  `shutdownOutput()`/`close()`, so call `flushNow()` first (`TcpFlow` does). `EmbeddedChannel` runs
+  pending tasks on every write, so test batching on a real loop (`BatchedFlushTest`).
 - `engine/` is the VPN itself, free of Curacao, Jetty and config (beyond `util/Logs` and the
   `EspressoException` base class); `components/` and `controllers/` wire it into the app.
 - `engine/ike/` is the IKE wire format, free of I/O: `IkeHeader`, `Payload` (generic chain),

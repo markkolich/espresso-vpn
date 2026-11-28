@@ -28,8 +28,17 @@ package espresso.engine.loop;
 
 import io.netty.channel.EventLoop;
 import io.netty.channel.EventLoopGroup;
+import io.netty.channel.IoHandlerFactory;
 import io.netty.channel.MultiThreadIoEventLoopGroup;
+import io.netty.channel.epoll.Epoll;
+import io.netty.channel.epoll.EpollDatagramChannel;
+import io.netty.channel.epoll.EpollIoHandler;
+import io.netty.channel.epoll.EpollSocketChannel;
 import io.netty.channel.nio.NioIoHandler;
+import io.netty.channel.socket.DatagramChannel;
+import io.netty.channel.socket.SocketChannel;
+import io.netty.channel.socket.nio.NioDatagramChannel;
+import io.netty.channel.socket.nio.NioSocketChannel;
 import io.netty.util.concurrent.DefaultThreadFactory;
 import io.netty.util.concurrent.ScheduledFuture;
 
@@ -41,20 +50,56 @@ import java.util.concurrent.TimeUnit;
  * IKE/ESP UDP sockets and every upstream socket the network stack opens) is registered on it,
  * and every timer runs on it, so IKE SAs, ESP and the network stack are confined to one thread
  * and need no locks.
+ *
+ * <p>On 64-bit Linux it uses Netty's native epoll transport, whose datagram channel sends every
+ * datagram queued between flushes in one {@code sendmmsg}; elsewhere (macOS, or a 32-bit JVM,
+ * for which Netty ships no epoll), or when {@code nativeTransport} is off, it uses NIO. Channels
+ * must be of the loop's transport: {@link #getDatagramChannel()} and {@link #getSocketChannel()}.
  */
 public final class NettyLoop implements Scheduler {
 
     private static final long SHUTDOWN_QUIET_MILLIS = 0L;
     private static final long SHUTDOWN_TIMEOUT_MILLIS = 2_000L;
 
+    private final boolean epoll_;
     private final EventLoopGroup group_;
     private final EventLoop loop_;
 
+    /**
+     * Starts the loop's one thread.
+     *
+     * @param threadName the loop thread's name
+     * @param nativeTransport whether to use epoll where it is available
+     */
     public NettyLoop(
-            final String threadName) {
-        group_ = new MultiThreadIoEventLoopGroup(1, new DefaultThreadFactory(threadName, true),
-                NioIoHandler.newFactory());
+            final String threadName,
+            final boolean nativeTransport) {
+        epoll_ = nativeTransport && Epoll.isAvailable();
+        final IoHandlerFactory io = epoll_ ? EpollIoHandler.newFactory() : NioIoHandler.newFactory();
+        group_ = new MultiThreadIoEventLoopGroup(1, new DefaultThreadFactory(threadName, true), io);
         loop_ = group_.next();
+    }
+
+    /**
+     * "epoll" or "nio".
+     */
+    public String getTransport() {
+        return epoll_ ? "epoll" : "nio";
+    }
+
+    /**
+     * Why epoll is not available here, for the log; null when it is.
+     */
+    public static Throwable getNativeTransportUnavailability() {
+        return Epoll.unavailabilityCause();
+    }
+
+    public Class<? extends DatagramChannel> getDatagramChannel() {
+        return epoll_ ? EpollDatagramChannel.class : NioDatagramChannel.class;
+    }
+
+    public Class<? extends SocketChannel> getSocketChannel() {
+        return epoll_ ? EpollSocketChannel.class : NioSocketChannel.class;
     }
 
     public EventLoopGroup getGroup() {

@@ -308,6 +308,7 @@ public final class Views {
                 new View.Row("Uptime", uptime()),
                 new View.Row("IKE listening on", Formats.address(vpnServer_.getListenAddress())),
                 new View.Row("NAT-T and ESP listening on", Formats.address(vpnServer_.getNatTraversalListenAddress())),
+                new View.Row("Socket transport", vpnServer_.getTransport()),
                 new View.Row("Admin API listening on", admin != null ? Formats.address(admin) : "-"));
     }
 

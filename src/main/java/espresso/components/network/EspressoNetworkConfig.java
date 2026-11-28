@@ -45,6 +45,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -86,6 +87,7 @@ public final class EspressoNetworkConfig implements NetworkConfig {
     private final List<Cidr> routes_;
     private final boolean adminEnabled_;
     private final int threads_;
+    private final boolean nativeTransport_;
 
     @Injectable
     public EspressoNetworkConfig(
@@ -118,6 +120,7 @@ public final class EspressoNetworkConfig implements NetworkConfig {
             throw new EspressoException("'espresso.network.threads' must be between 1 and " + MAX_THREADS + ": "
                     + threads_);
         }
+        nativeTransport_ = parseTransport(config.getString(TRANSPORT_PROP));
         final int processors = Runtime.getRuntime().availableProcessors();
         if (threads_ > processors) {
             LOG.warn("'espresso.network.threads' is {}, but this machine has {} CPUs; more threads than CPUs "
@@ -191,6 +194,24 @@ public final class EspressoNetworkConfig implements NetworkConfig {
     @Override
     public int getThreads() {
         return threads_;
+    }
+
+    @Override
+    public boolean isNativeTransport() {
+        return nativeTransport_;
+    }
+
+    /**
+     * Parses {@code espresso.network.transport}: "auto" (epoll where available) or "nio".
+     */
+    /* package */ static boolean parseTransport(
+            final String transport) {
+        return switch (transport.trim().toLowerCase(Locale.ROOT)) {
+            case "auto" -> true;
+            case "nio" -> false;
+            default -> throw new EspressoException("'espresso.network.transport' must be \"auto\" or \"nio\": "
+                    + transport);
+        };
     }
 
     @Override

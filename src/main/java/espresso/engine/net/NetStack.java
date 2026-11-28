@@ -36,8 +36,6 @@ import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelOption;
 import io.netty.channel.FixedRecvByteBufAllocator;
 import io.netty.channel.WriteBufferWaterMark;
-import io.netty.channel.socket.nio.NioDatagramChannel;
-import io.netty.channel.socket.nio.NioSocketChannel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -707,7 +705,7 @@ public final class NetStack {
             final ChannelHandler handler) {
         return new Bootstrap()
                 .group(loop_.getGroup())
-                .channel(NioSocketChannel.class)
+                .channel(loop_.getSocketChannel())
                 .option(ChannelOption.AUTO_READ, false)
                 .option(ChannelOption.ALLOW_HALF_CLOSURE, true)
                 .option(ChannelOption.TCP_NODELAY, true)
@@ -722,7 +720,7 @@ public final class NetStack {
             final ChannelHandler handler) {
         return new Bootstrap()
                 .group(loop_.getGroup())
-                .channel(NioDatagramChannel.class)
+                .channel(loop_.getDatagramChannel())
                 .option(ChannelOption.RECVBUF_ALLOCATOR, new FixedRecvByteBufAllocator(MAX_DATAGRAM))
                 .handler(handler);
     }

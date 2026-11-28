@@ -52,6 +52,7 @@ public interface NetworkConfig {
     String ROUTES_PROP = "routes";
     String ADMIN_ENABLED_PROP = "admin.enabled";
     String THREADS_PROP = "threads";
+    String TRANSPORT_PROP = "transport";
 
     /**
      * The virtual address pool. Its first host address is the gateway, which clients use as
@@ -76,6 +77,12 @@ public interface NetworkConfig {
      * minus one threads that encrypt and decrypt ESP, each Child SA pinned to one of them.
      */
     int getThreads();
+
+    /**
+     * Whether sockets may use Netty's native epoll transport where it is available (64-bit
+     * Linux): {@code transport = "auto"}. False, {@code "nio"}, always uses NIO.
+     */
+    boolean isNativeTransport();
 
     /**
      * Where DNS queries sent to the gateway are forwarded.

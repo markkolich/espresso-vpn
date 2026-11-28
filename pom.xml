@@ -168,8 +168,10 @@
 
         <!--
             Netty drives Espresso's single event loop: the IKE/ESP UDP sockets, and the upstream
-            TCP/UDP sockets the userspace network stack opens on behalf of VPN clients. Only the NIO
-            transport is used, so the same JAR runs anywhere (Netty ships no 32-bit ARM epoll).
+            TCP/UDP sockets the userspace network stack opens on behalf of VPN clients. On 64-bit
+            Linux (x86-64 or ARM) it uses the native epoll transport, which sends a burst of
+            datagrams in one sendmmsg; anywhere else (macOS, a 32-bit JVM, for which Netty ships
+            no epoll) it falls back to NIO, so the same JAR still runs anywhere.
         -->
         <dependency>
             <groupId>io.netty</groupId>
@@ -185,6 +187,18 @@
             <groupId>io.netty</groupId>
             <artifactId>netty-common</artifactId>
             <version>${netty.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-transport-native-epoll</artifactId>
+            <version>${netty.version}</version>
+            <classifier>linux-aarch_64</classifier>
+        </dependency>
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-transport-native-epoll</artifactId>
+            <version>${netty.version}</version>
+            <classifier>linux-x86_64</classifier>
         </dependency>
 
         <dependency>

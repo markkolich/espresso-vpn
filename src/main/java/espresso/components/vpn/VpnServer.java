@@ -46,6 +46,7 @@ import espresso.engine.loop.NettyLoop;
 import espresso.engine.metrics.Activity;
 import espresso.engine.metrics.Protocol;
 import espresso.engine.metrics.ThroughputMeter;
+import espresso.engine.loop.BatchedFlush;
 import espresso.engine.net.AddressPool;
 import espresso.engine.net.Cidr;
 import espresso.engine.net.Ipv4;
@@ -61,7 +62,6 @@ import io.netty.channel.FixedRecvByteBufAllocator;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.channel.WriteBufferWaterMark;
 import io.netty.channel.socket.DatagramPacket;
-import io.netty.channel.socket.nio.NioDatagramChannel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -128,6 +128,8 @@ public final class VpnServer implements CuracaoComponent {
     private final CryptoThread[] cryptoThreads_;
     private final Channel ikeChannel_;
     private final Channel natTraversalChannel_;
+    private final BatchedFlush ikeWriter_;
+    private final BatchedFlush natTraversalWriter_;
 
     private final Counters counters_ = new Counters();
 
@@ -136,7 +138,13 @@ public final class VpnServer implements CuracaoComponent {
             final IkeConfig ikeConfig,
             final NetworkConfig networkConfig,
             final ClientsConfig clientsConfig) throws Exception {
-        loop_ = new NettyLoop("espresso-vpn");
+        loop_ = new NettyLoop("espresso-vpn", networkConfig.isNativeTransport());
+        if (networkConfig.isNativeTransport() && !"epoll".equals(loop_.getTransport())) {
+            LOG.info("Sockets use NIO: the native epoll transport is not available here ({})",
+                    String.valueOf(NettyLoop.getNativeTransportUnavailability()));
+        } else {
+            LOG.info("Sockets use the {} transport", loop_.getTransport());
+        }
         cryptoThreads_ = new CryptoThread[networkConfig.getThreads() - 1];
         for (int i = 0; i < cryptoThreads_.length; i++) {
             cryptoThreads_[i] = new CryptoThread(i);
@@ -186,6 +194,8 @@ public final class VpnServer implements CuracaoComponent {
             loop_.shutdown();
             throw e;
         }
+        ikeWriter_ = new BatchedFlush(ikeChannel_);
+        natTraversalWriter_ = new BatchedFlush(natTraversalChannel_);
         LOG.info("Server identity {}, {} client(s), pool {} (gateway {}), DNS via {}", ikeConfig.getServerId(),
                 clientsConfig.getClients().size(), networkConfig.getPool(), Ipv4.format(pool_.getGateway()),
                 networkConfig.getDnsUpstream());
@@ -197,7 +207,7 @@ public final class VpnServer implements CuracaoComponent {
             final int maxDatagramSize) throws InterruptedException {
         return new Bootstrap()
                 .group(loop_.getGroup())
-                .channel(NioDatagramChannel.class)
+                .channel(loop_.getDatagramChannel())
                 .option(ChannelOption.RECVBUF_ALLOCATOR, new FixedRecvByteBufAllocator(maxDatagramSize))
                 .option(ChannelOption.SO_RCVBUF, SOCKET_BUFFER_BYTES)
                 .option(ChannelOption.SO_SNDBUF, SOCKET_BUFFER_BYTES)
@@ -394,7 +404,7 @@ public final class VpnServer implements CuracaoComponent {
             final int length,
             final Protocol protocol) {
         activity_.sent(sa.getIdentity(), length, protocol);
-        send(natTraversalChannel_, esp, sa.getPeer());
+        send(natTraversalChannel_, natTraversalWriter_, esp, sa.getPeer());
     }
 
     private CryptoThread cryptoThreadFor(
@@ -409,14 +419,19 @@ public final class VpnServer implements CuracaoComponent {
         if (natTraversal) {
             final byte[] marked = new byte[NON_ESP_MARKER.length + message.length];
             System.arraycopy(message, 0, marked, NON_ESP_MARKER.length, message.length);
-            send(natTraversalChannel_, marked, to);
+            send(natTraversalChannel_, natTraversalWriter_, marked, to);
         } else {
-            send(ikeChannel_, message, to);
+            send(ikeChannel_, ikeWriter_, message, to);
         }
     }
 
+    /**
+     * Sends on the event loop, flushed once after the current task (see {@link BatchedFlush}),
+     * so a burst of ESP leaves in one {@code sendmmsg} under epoll.
+     */
     private void send(
             final Channel channel,
+            final BatchedFlush writer,
             final byte[] datagram,
             final InetSocketAddress to) {
         if (!channel.isWritable()) {
@@ -424,10 +439,17 @@ public final class VpnServer implements CuracaoComponent {
             counters_.sendDropped_.increment();
             return;
         }
-        channel.writeAndFlush(new DatagramPacket(Unpooled.wrappedBuffer(datagram), to));
+        writer.write(new DatagramPacket(Unpooled.wrappedBuffer(datagram), to));
     }
 
     // Status
+
+    /**
+     * The socket transport in use: "epoll" or "nio".
+     */
+    public String getTransport() {
+        return loop_.getTransport();
+    }
 
     public InetSocketAddress getListenAddress() {
         return (InetSocketAddress) ikeChannel_.localAddress();
