@@ -51,7 +51,9 @@ import java.util.Arrays;
  * upstream connect succeeds, bytes are relayed both ways, and each side's FIN is passed on.
  *
  * <p>Toward the client this is a small but real TCP sender: it keeps sent bytes until they are
- * acknowledged, retransmits on timeout (RFC 6298) and on three duplicate ACKs, and limits what
+ * acknowledged, retransmits on timeout (RFC 6298) and on three duplicate ACKs, recovering from
+ * several losses in one window by resending each hole as a partial ACK reveals it (NewReno,
+ * RFC 6582) rather than waiting out a timeout per segment, and limits what
  * is in flight to the client's window and a congestion window (RFC 5681). The window goes out
  * paced over the round trip ({@link Pacer}) rather than all at once, and shrinks back to the
  * initial window after an idle spell longer than the RTO (RFC 5681 4.1): bursty traffic such as a
@@ -142,6 +144,8 @@ final class TcpFlow {
     private final int ourWindowScale_;
     private int mss_;
     private boolean finSent_;
+    // Whether a FIN ever went: finSent_ is cleared when a timeout rewinds, finSeq_ is not.
+    private boolean finEverSent_;
     private int finSeq_;
     private boolean finAcked_;
 
@@ -149,6 +153,11 @@ final class TcpFlow {
     private int cwnd_;
     private int ssthresh_ = Integer.MAX_VALUE;
     private int dupAcks_;
+    // NewReno fast recovery (RFC 6582): while in it, a partial ACK resends the next hole at once
+    // rather than waiting out a timeout per lost segment. recover_ is the highest sequence sent
+    // when it began.
+    private boolean inRecovery_;
+    private int recover_;
     private long rto_ = INITIAL_RTO_MILLIS;
     private long srtt_ = -1L;
     private long rttvar_;
@@ -311,16 +320,18 @@ final class TcpFlow {
             requestRead();
             return;
         }
-        if (seqGt(ack, sndNxt_)) {
-            // Acknowledges data we never sent.
+        if (seqGt(ack, highestSent())) {
+            // Acknowledges data we never sent. Not sndNxt_: after a timeout rewinds it, the client
+            // may acknowledge, at once, everything it had already received past the hole.
             sendAck();
             return;
         }
 
         if (seqGt(ack, sndUna_)) {
             int acked = ack - sndUna_;
-            if (finSent_ && ack == finSeq_ + 1) {
+            if (finEverSent_ && ack == finSeq_ + 1) {
                 finAcked_ = true;
+                finSent_ = true;
                 acked--;
             }
             final int released = Math.min(acked, sendBuffer_.readableBytes());
@@ -328,13 +339,28 @@ final class TcpFlow {
             stack_.releaseBuffered(released);
             sendBuffer_.discardSomeReadBytes();
             sndUna_ = ack;
+            if (seqGt(sndUna_, sndNxt_)) {
+                // The client already had it: carry on from there instead of resending it.
+                sndNxt_ = sndUna_;
+            }
 
             if (timing_ && seqGt(ack, timedSeq_)) {
                 sampleRtt(stack_.now() - timedAt_);
                 roundTrip(timedAtNanos_);
                 timing_ = false;
             }
-            cwnd_ += cwnd_ < ssthresh_ ? Math.min(acked, mss_) : Math.max(1, mss_ * mss_ / cwnd_);
+            if (inRecovery_ && seqGt(recover_, ack)) {
+                // A partial ACK (RFC 6582 3.2 step 5): the next segment after it was lost too.
+                // Resend it now, deflating the window by what was acknowledged.
+                cwnd_ = Math.max(mss_, cwnd_ - acked + mss_);
+                retransmitFirst();
+            } else if (inRecovery_) {
+                // A full ACK: recovery is over, carry on at the halved window (step 6).
+                inRecovery_ = false;
+                cwnd_ = ssthresh_;
+            } else {
+                cwnd_ += cwnd_ < ssthresh_ ? Math.min(acked, mss_) : Math.max(1, mss_ * mss_ / cwnd_);
+            }
             dupAcks_ = 0;
             retransmits_ = 0;
             cancelRetransmitTimer();
@@ -344,11 +370,16 @@ final class TcpFlow {
         } else if (ack == sndUna_ && segment.payload().length == 0 && !segment.has(TcpSegment.FIN)
                 && sndNxt_ != sndUna_ && clientWindow(segment) == clientWindow_) {
             dupAcks_++;
-            if (dupAcks_ == DUP_ACK_THRESHOLD) {
-                // Fast retransmit (RFC 5681 3.2).
+            if (dupAcks_ == DUP_ACK_THRESHOLD && !inRecovery_) {
+                // Fast retransmit (RFC 5681 3.2), and into fast recovery.
                 ssthresh_ = Math.max((sndNxt_ - sndUna_) / 2, 2 * mss_);
                 cwnd_ = ssthresh_ + DUP_ACK_THRESHOLD * mss_;
+                inRecovery_ = true;
+                recover_ = highestSent();
                 retransmitFirst();
+            } else if (inRecovery_) {
+                // Each further duplicate means a segment left the network (RFC 5681 3.2 step 4).
+                cwnd_ += mss_;
             }
         }
         clientWindow_ = clientWindow(segment);
@@ -451,6 +482,7 @@ final class TcpFlow {
         }
         if (upstreamEof_ && unsent == 0) {
             finSeq_ = sndNxt_;
+            finEverSent_ = true;
             sendSegment(sndNxt_, rcvNxt_, TcpSegment.FIN | TcpSegment.ACK, new byte[0]);
             sndNxt_++;
             finSent_ = true;
@@ -551,6 +583,7 @@ final class TcpFlow {
         ssthresh_ = Math.max((sndNxt_ - sndUna_) / 2, 2 * mss_);
         cwnd_ = mss_;
         dupAcks_ = 0;
+        inRecovery_ = false;
         timing_ = false;
         sndNxt_ = sndUna_;
         finSent_ = false;
@@ -568,6 +601,18 @@ final class TcpFlow {
             srtt_ = (7 * srtt_ + rtt) / 8;
         }
         rto_ = Math.min(MAX_RTO_MILLIS, Math.max(MIN_RTO_MILLIS, srtt_ + Math.max(1L, 4 * rttvar_)));
+    }
+
+    /**
+     * The highest sequence number sent so far, data or FIN: sndNxt_ moves back when a timeout
+     * rewinds it, sndMax_ and the FIN do not.
+     */
+    private int highestSent() {
+        int highest = seqGt(sndMax_, sndNxt_) ? sndMax_ : sndNxt_;
+        if (finEverSent_ && seqGt(finSeq_ + 1, highest)) {
+            highest = finSeq_ + 1;
+        }
+        return highest;
     }
 
     /**

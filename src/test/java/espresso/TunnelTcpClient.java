@@ -26,12 +26,15 @@
 
 package espresso;
 
+import com.google.common.collect.Maps;
 import espresso.engine.crypto.Bytes;
 import espresso.engine.net.Ipv4;
 import espresso.engine.net.TcpSegment;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.Iterator;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -129,6 +132,58 @@ final class TunnelTcpClient {
             if (segment.payload().length > 0 || segment.has(TcpSegment.FIN)) {
                 sendSegment(TcpSegment.ACK, new byte[0], -1);
             }
+        }
+        return received.toByteArray();
+    }
+
+    /**
+     * Which arriving data segments a lossy link throws away.
+     */
+    /* package */ interface Loss {
+
+        boolean lost(
+                int arrival,
+                int sequence);
+
+    }
+
+    /**
+     * Reads {@code length} bytes as a phone on a lossy link would: segments chosen by
+     * {@code lost} (given each data segment's arrival count and sequence) are thrown away as if never
+     * received, segments that arrive out of order are kept until the hole is filled, and every
+     * segment is acknowledged, out-of-order ones with a duplicate ACK, as real TCP does.
+     */
+    /* package */ byte[] readLossy(
+            final int length,
+            final Loss lost) throws IOException {
+        final ByteArrayOutputStream received = new ByteArrayOutputStream();
+        // Received but not yet in order, by sequence number.
+        final Map<Integer, byte[]> held = Maps.newHashMap();
+        int arrivals = 0;
+        while (received.size() < length) {
+            final TcpSegment segment = next();
+            if (segment.payload().length == 0 || lost.lost(arrivals++, segment.sequence())) {
+                continue;
+            }
+            held.put(segment.sequence(), segment.payload());
+            boolean progressed = true;
+            while (progressed) {
+                progressed = false;
+                for (final Iterator<Map.Entry<Integer, byte[]>> it = held.entrySet().iterator(); it.hasNext();) {
+                    final Map.Entry<Integer, byte[]> next = it.next();
+                    final int start = next.getKey() - rcvNxt_;
+                    final int end = start + next.getValue().length;
+                    if (end <= 0) {
+                        it.remove();
+                    } else if (start <= 0) {
+                        received.write(next.getValue(), -start, end);
+                        rcvNxt_ += end;
+                        it.remove();
+                        progressed = true;
+                    }
+                }
+            }
+            sendSegment(TcpSegment.ACK, new byte[0], -1);
         }
         return received.toByteArray();
     }

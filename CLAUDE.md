@@ -52,7 +52,10 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
 - `engine/net/` is the userspace network stack: `NetStack` dispatches client IPv4 packets; `TcpFlow` terminates
   each TCP connection and relays it over a Netty socket (backpressure via `AUTO_READ` off + write
   water marks), pacing its window toward the client (`Pacer`, Linux's 2x/1.2x cwnd/srtt in 2 ms
-  bursts) and restarting it after idle (RFC 5681 4.1), so bursty flows don't flood Wi-Fi; `UdpFlow` relays UDP; the pool's gateway address answers ping and forwards DNS. Each flow
+  bursts) and restarting it after idle (RFC 5681 4.1), so bursty flows don't flood Wi-Fi. ACKs are
+  bounded by the highest sequence ever sent (`highestSent()`), never `sndNxt_`, which a timeout rewinds:
+  the client may then acknowledge, at once, everything it held past the hole
+  (`LossyDownloadEndToEndTest`). Fast recovery is NewReno (RFC 6582); `UdpFlow` relays UDP; the pool's gateway address answers ping and forwards DNS. Each flow
   keeps its own counters for the device page's live connections (`NetStack.connections`): `TcpFlow`
   reads the TLS server name from its first bytes (`Sni`, buffering up to 8 KB: post-quantum ClientHellos
   span two segments), and DNS responses relayed from port 53 feed `Hostnames` (per client, LRU, from
