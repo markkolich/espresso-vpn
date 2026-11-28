@@ -41,6 +41,7 @@ import espresso.components.freemarker.EspressoFreeMarkerContent;
 import espresso.components.vpn.VpnServer;
 import espresso.engine.metrics.Activity;
 import espresso.engine.metrics.ThroughputMeter;
+import espresso.engine.metrics.LatencyHistory;
 import espresso.engine.metrics.TrafficHistory;
 import espresso.util.AdminAddress;
 import espresso.util.PathSegments;
@@ -51,10 +52,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.OptionalLong;
 
 import static curacao.annotations.Route.Method.GET;
 import static curacao.core.servlet.HttpStatus.SC_NOT_FOUND;
@@ -105,6 +108,20 @@ public final class Index {
      * three line up, drawn taller.
      */
     /* package */ static final Chart TOTAL_CHART = new Chart(96, 288, 72);
+
+    /**
+     * A device's latency "now": its lowest round trip over the last few minutes, so a device
+     * that is connected but quiet for a minute still shows one.
+     */
+    private static final int RECENT_LATENCY_MINUTES = 5;
+
+    /**
+     * Headroom above a chart's highest latency, so a steady line sits below the top edge.
+     */
+    private static final double LATENCY_HEADROOM = 1.25;
+
+    private static final double MICROS_PER_MILLI = 1_000.0;
+    private static final double ONE_DECIMAL_BELOW_MILLIS = 10.0;
 
     private static final double BITS_PER_BYTE = 8.0;
     private static final double SECONDS_PER_MINUTE = 60.0;
@@ -230,6 +247,9 @@ public final class Index {
      * @param connections successful connections since startup
      * @param authFailures failed authentications with its identity since startup
      * @param traffic its last 24 hours, as a chart
+     * @param latency its lowest round trip over the last few minutes, e.g. "38 ms", or empty if
+     *     it has sent no TCP traffic lately
+     * @param latencyTypical the median of its per-minute lowest round trips over 24 hours, or empty
      */
     public record Device(
             String id,
@@ -244,7 +264,9 @@ public final class Index {
             String upTotal,
             long connections,
             long authFailures,
-            Sparkline traffic) {
+            Sparkline traffic,
+            String latency,
+            String latencyTypical) {
 
     }
 
@@ -254,6 +276,8 @@ public final class Index {
      *
      * @param down the points of the line for traffic to the device
      * @param up the points of the line for traffic from it
+     * @param latency the path of the latency line, on its own scale, broken where nothing was
+     *     measured; empty for none
      * @param summary the totals and peak, in words
      * @param peak the busiest minute's average rate, either way, e.g. "74.3 Mbit/s", or empty if
      *     there was no traffic
@@ -261,6 +285,7 @@ public final class Index {
     public record Sparkline(
             String down,
             String up,
+            String latency,
             String summary,
             String peak) {
 
@@ -403,12 +428,16 @@ public final class Index {
                             .filter(s -> client.id().equals(s.identity()) && ESTABLISHED.equals(s.state()))
                             .max(Comparator.comparing(VpnServer.SaView::created));
                     final long[] day = dayTotals(client.traffic());
+                    final LatencyHistory.Snapshot latency = client.latency();
                     return new Device(client.id(), sa.isPresent(), sa.map(VpnServer.SaView::postQuantum).orElse(false),
                             sa.map(VpnServer.SaView::virtualIp).orElse("-"),
                             sa.map(s -> peer(s.peer())).orElse("-"),
                             sa.map(s -> duration(Duration.between(s.created(), now))).orElse("-"),
                             bytes(day[0]), bytes(day[1]), bytes(client.bytesSent()), bytes(client.bytesReceived()),
-                            client.connections(), client.authFailures(), chart(client.traffic(), chart));
+                            client.connections(), client.authFailures(), chart(client.traffic(), latency, chart),
+                            latency.recent(RECENT_LATENCY_MINUTES).stream().mapToObj(Index::milliseconds)
+                                    .findFirst().orElse(""),
+                            typical(latency).stream().mapToObj(Index::milliseconds).findFirst().orElse(""));
                 })
                 .sorted(Comparator.comparing((Device d) -> !d.connected()).thenComparing(Device::id))
                 .collect(ImmutableList.toImmutableList());
@@ -559,6 +588,19 @@ public final class Index {
     /* package */ static Sparkline chart(
             final TrafficHistory.Snapshot traffic,
             final Chart chart) {
+        return chart(traffic, null, chart);
+    }
+
+    /**
+     * As {@link #chart(TrafficHistory.Snapshot, Chart)}, with the device's latency drawn over it
+     * on a scale of its own.
+     *
+     * @param latency the device's round trips, or null for no latency line
+     */
+    /* package */ static Sparkline chart(
+            final TrafficHistory.Snapshot traffic,
+            final LatencyHistory.Snapshot latency,
+            final Chart chart) {
         final long[] down = downsample(traffic.sent(), chart.points());
         final long[] up = downsample(traffic.received(), chart.points());
         long peak = 0L;
@@ -573,9 +615,78 @@ public final class Index {
         // chart point, a minute's burst would read as a fraction of what it was.
         final long busiestMinute = Math.max(max(traffic.sent()), max(traffic.received()));
         final String peakRate = busiestMinute > 0 ? rate(busiestMinute, 1) : "";
+        final OptionalLong typical = latency != null ? typical(latency) : OptionalLong.empty();
         final String summary = "Last 24 hours: " + bytes(totalDown) + " down, " + bytes(totalUp) + " up"
-                + (busiestMinute > 0 ? "; busiest minute " + bytes(busiestMinute) + " (" + peakRate + ")" : "");
-        return new Sparkline(points(down, peak, chart), points(up, peak, chart), summary, peakRate);
+                + (busiestMinute > 0 ? "; busiest minute " + bytes(busiestMinute) + " (" + peakRate + ")" : "")
+                + (typical.isPresent() ? "; typical latency " + milliseconds(typical.getAsLong()) : "");
+        return new Sparkline(points(down, peak, chart), points(up, peak, chart),
+                latency != null ? latencyPath(latency, chart) : "", summary, peakRate);
+    }
+
+    /**
+     * The latency line: each chart point's lowest round trip, scaled to the highest of them, and
+     * broken (a new subpath) wherever there was none, so a quiet hour isn't drawn as zero.
+     */
+    /* package */ static String latencyPath(
+            final LatencyHistory.Snapshot latency,
+            final Chart chart) {
+        final List<Long> minutes = latency.lowestMicros();
+        final long[] lowest = new long[chart.points()];
+        Arrays.fill(lowest, LatencyHistory.NONE);
+        final int perPoint = Math.max(1, minutes.size() / chart.points());
+        for (int i = 0; i < minutes.size(); i++) {
+            final int point = Math.min(chart.points() - 1, i / perPoint);
+            final long micros = minutes.get(i);
+            if (micros != LatencyHistory.NONE && (lowest[point] == LatencyHistory.NONE || micros < lowest[point])) {
+                lowest[point] = micros;
+            }
+        }
+        final long highest = Arrays.stream(lowest).max().orElse(LatencyHistory.NONE);
+        if (highest == LatencyHistory.NONE) {
+            return "";
+        }
+        final double height = chart.height() - 2.0;
+        final double scale = Math.max(1L, highest) * LATENCY_HEADROOM;
+        final double step = (double) chart.width() / (lowest.length - 1);
+        final StringBuilder sb = new StringBuilder(lowest.length * 12);
+        boolean drawing = false;
+        for (int i = 0; i < lowest.length; i++) {
+            if (lowest[i] == LatencyHistory.NONE) {
+                drawing = false;
+                continue;
+            }
+            final double y = 1.0 + height - lowest[i] * height / scale;
+            final String xy = String.format(Locale.US, "%.1f,%.1f", i * step, y);
+            if (!sb.isEmpty()) {
+                sb.append(' ');
+            }
+            // A point on its own is a zero-length segment, which the round line cap draws as a dot.
+            sb.append(drawing ? "L" : "M").append(xy).append(drawing ? "" : " L" + xy);
+            drawing = true;
+        }
+        return sb.toString();
+    }
+
+    /**
+     * The median of the per-minute lowest round trips: what the device's latency usually is.
+     */
+    /* package */ static OptionalLong typical(
+            final LatencyHistory.Snapshot latency) {
+        final long[] measured = latency.lowestMicros().stream()
+                .mapToLong(Long::longValue)
+                .filter(micros -> micros != LatencyHistory.NONE)
+                .sorted()
+                .toArray();
+        return measured.length == 0 ? OptionalLong.empty() : OptionalLong.of(measured[measured.length / 2]);
+    }
+
+    /**
+     * A round trip in milliseconds: one decimal below 10 ms, as Wi-Fi at home is, else whole.
+     */
+    /* package */ static String milliseconds(
+            final long micros) {
+        final double millis = micros / MICROS_PER_MILLI;
+        return String.format(Locale.US, millis < ONE_DECIMAL_BELOW_MILLIS ? "%.1f ms" : "%.0f ms", millis);
     }
 
     private static long max(

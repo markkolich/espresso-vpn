@@ -14,6 +14,7 @@
       <div class="details">
         <span><#if d.connected><span class="ok">connected</span> ${d.connectedFor} as <code>${d.virtualIp}</code> from <code>${d.peer}</code><#else><span class="muted">not connected</span></#if></span>
         <span>since startup <span class="down-key">${d.downTotal} down</span>, <span class="up-key">${d.upTotal} up</span></span>
+        <#if d.latency?has_content><span>latency <span class="rtt-key">${d.latency}</span><#if d.latencyTypical?has_content>, typically ${d.latencyTypical}</#if></span></#if>
         <span>${d.connections?c} connection<#if d.connections != 1>s</#if></span>
         <#if d.authFailures gt 0><span class="warn">${d.authFailures?c} failed login<#if d.authFailures != 1>s</#if></span></#if>
       </div>

@@ -66,6 +66,8 @@ public final class Metrics {
     private static final String CLIENT = "client";
     private static final double MILLIS_PER_SECOND = 1_000.0;
     private static final double NANOS_PER_SECOND = 1_000_000_000.0;
+    private static final double MICROS_PER_SECOND = 1_000_000.0;
+    private static final int RECENT_LATENCY_MINUTES = 5;
 
     private final VpnServer vpnServer_;
 
@@ -152,6 +154,11 @@ public final class Metrics {
                 Activity.ClientSnapshot::connections);
         perClient(out, clients, "espresso_client_auth_failures_total", "Failed authentications with its identity.",
                 Activity.ClientSnapshot::authFailures);
+        final String roundTrip = "espresso_client_round_trip_seconds";
+        out.metric(roundTrip, GAUGE, "The lowest TCP round trip to the client over the last "
+                + RECENT_LATENCY_MINUTES + " minutes; absent if it sent no TCP traffic then.");
+        clients.forEach(c -> c.latency().recent(RECENT_LATENCY_MINUTES)
+                .ifPresent(micros -> out.sample(roundTrip, label(c), micros / MICROS_PER_SECOND)));
     }
 
     private static void perClient(

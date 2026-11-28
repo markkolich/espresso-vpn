@@ -47,8 +47,8 @@ import java.util.Optional;
 import java.util.function.LongSupplier;
 
 /**
- * What each configured client has done since startup: traffic totals and history, and a log of
- * its connections and failed authentications. Everything is in memory and bounded, and is lost,
+ * What each configured client has done since startup: traffic totals and history, round-trip
+ * times, and a log of its connections and failed authentications. Everything is in memory and bounded, and is lost,
  * deliberately, when the server restarts.
  *
  * <p>Only configured clients get an entry, created up front. Failed authentications for any
@@ -114,6 +114,7 @@ public final class Activity implements IkeResponder.Listener {
      * @param authFailures failed authentications with this identity since startup
      * @param events the log, newest first
      * @param traffic the last 24 hours of traffic
+     * @param latency the last 24 hours of round-trip times to the device
      */
     public record ClientSnapshot(
             String id,
@@ -124,7 +125,8 @@ public final class Activity implements IkeResponder.Listener {
             long connections,
             long authFailures,
             List<Event> events,
-            TrafficHistory.Snapshot traffic) {
+            TrafficHistory.Snapshot traffic,
+            LatencyHistory.Snapshot latency) {
 
     }
 
@@ -136,6 +138,7 @@ public final class Activity implements IkeResponder.Listener {
 
         private final String id_;
         private final TrafficHistory traffic_;
+        private final LatencyHistory latency_;
         private final Deque<Event> events_ = new ArrayDeque<>(MAX_EVENTS);
         private long bytesReceived_;
         private long bytesSent_;
@@ -149,6 +152,7 @@ public final class Activity implements IkeResponder.Listener {
                 final long now) {
             id_ = id;
             traffic_ = new TrafficHistory(now);
+            latency_ = new LatencyHistory(now);
         }
 
     }
@@ -191,6 +195,19 @@ public final class Activity implements IkeResponder.Listener {
             client.packetsSent_++;
             client.traffic_.add(now, 0L, bytes);
             throughput_.add(now, bytes, 0L);
+        }
+    }
+
+    /**
+     * A TCP round trip to the client, measured by the network stack: about one per round trip
+     * per busy flow.
+     */
+    public void roundTrip(
+            final String identity,
+            final long micros) {
+        final Client client = identity != null ? clients_.get(identity) : null;
+        if (client != null) {
+            client.latency_.add(scheduler_.now(), micros);
         }
     }
 
@@ -291,7 +308,8 @@ public final class Activity implements IkeResponder.Listener {
             final Client client) {
         return new ClientSnapshot(client.id_, client.bytesReceived_, client.bytesSent_, client.packetsReceived_,
                 client.packetsSent_, client.connections_, client.authFailures_,
-                ImmutableList.copyOf(client.events_).reverse(), client.traffic_.snapshot(scheduler_.now()));
+                ImmutableList.copyOf(client.events_).reverse(), client.traffic_.snapshot(scheduler_.now()),
+                client.latency_.snapshot(scheduler_.now()));
     }
 
     private void log(

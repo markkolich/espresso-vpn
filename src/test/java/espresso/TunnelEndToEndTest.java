@@ -130,6 +130,32 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
         }
     }
 
+    /**
+     * The device's latency comes from its TCP round trips: the handshake's, and each ACK of new
+     * data, through the tunnel.
+     */
+    @Test
+    public void measuresLatencyFromTcpRoundTrips() throws Exception {
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            phone.connect("carol", "carol-test-key-0123456789abcdef");
+            final TunnelTcpClient tcp = new TunnelTcpClient(phone, phone.getVirtualIp(), 41500, GATEWAY, DNS_PORT);
+            tcp.connect();
+            final byte[] message = "foobar".getBytes(StandardCharsets.US_ASCII);
+            tcp.send(message);
+            assertArrayEquals(message, tcp.read(message.length));
+            tcp.close();
+            assertTrue(tcp.awaitFin(), "the server's FIN never arrived");
+
+            final JsonNode lowest = getJson("/clients/carol/activity").get("latency").get("lowestMicros");
+            final long newest = lowest.get(lowest.size() - 1).asLong();
+            assertTrue(newest >= 0L, "no round trip was measured");
+            final String metrics = getPage("/metrics").body();
+            assertTrue(metrics.contains("# TYPE espresso_client_round_trip_seconds gauge\n"));
+            assertTrue(metrics.contains("espresso_client_round_trip_seconds{client=\"carol\"} "));
+            assertTrue(getPage("/devices/carol").body().contains("<path class=\"rtt\" d=\"M"));
+        }
+    }
+
     @Test
     public void survivesChildRekeyAndLivenessChecks() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {

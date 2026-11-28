@@ -28,6 +28,7 @@ package espresso.controllers;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
+import espresso.engine.metrics.LatencyHistory;
 import espresso.engine.metrics.ThroughputMeter;
 import espresso.engine.metrics.TrafficHistory;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,7 @@ import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
+import java.util.OptionalLong;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -88,6 +90,40 @@ public final class IndexTest {
         assertEquals("Last 24 hours: 15.0 KiB down, 0 B up; busiest minute 1.0 KiB (137 bit/s)", line.summary());
         final TrafficHistory.Snapshot none = new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, quiet, quiet);
         assertEquals("Last 24 hours: 0 B down, 0 B up", Index.chart(none, SMALL).summary());
+    }
+
+    @Test
+    public void latencyIsInMillisecondsWithADecimalWhenSmall() {
+        assertEquals("0.8 ms", Index.milliseconds(800L));
+        assertEquals("4.2 ms", Index.milliseconds(4_200L));
+        assertEquals("38 ms", Index.milliseconds(38_499L));
+        assertEquals("1250 ms", Index.milliseconds(1_250_000L));
+    }
+
+    @Test
+    public void latencyLineBreaksWhereNothingWasMeasured() {
+        final List<Long> minutes = Lists.newArrayList(Collections.nCopies(TrafficHistory.BUCKETS,
+                LatencyHistory.NONE));
+        // 15 minutes per point: point 0 at 40 ms, point 2 at 20 ms (its lowest), point 95 at 20 ms.
+        minutes.set(0, 40_000L);
+        minutes.set(30, 25_000L);
+        minutes.set(31, 20_000L);
+        minutes.set(TrafficHistory.BUCKETS - 1, 20_000L);
+        final LatencyHistory.Snapshot latency = new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, minutes);
+        // Height 26 inside the margins, scaled to 40 ms x 1.25: 40 ms at y 6.2, 20 ms at y 16.6.
+        assertEquals("M0.0,6.2 L0.0,6.2 M4.0,16.6 L4.0,16.6 M192.0,16.6 L192.0,16.6",
+                Index.latencyPath(latency, SMALL));
+        assertEquals(OptionalLong.of(25_000L), Index.typical(latency));
+        // Filling point 1 joins points 0 to 2 into one line.
+        minutes.set(15, 40_000L);
+        assertTrue(Index.latencyPath(new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, minutes), SMALL)
+                .startsWith("M0.0,6.2 L0.0,6.2 L2.0,6.2 L4.0,16.6 M192.0,16.6"));
+        final List<Long> quiet = Collections.nCopies(TrafficHistory.BUCKETS, 0L);
+        final Index.Sparkline line = Index.chart(new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, quiet,
+                quiet), latency, SMALL);
+        assertEquals("Last 24 hours: 0 B down, 0 B up; typical latency 25 ms", line.summary());
+        assertEquals("", Index.latencyPath(new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS,
+                Collections.nCopies(TrafficHistory.BUCKETS, LatencyHistory.NONE)), SMALL));
     }
 
     @Test

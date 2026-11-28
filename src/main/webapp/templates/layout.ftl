@@ -12,8 +12,8 @@
   <title>${title}</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E☕️%3C/text%3E%3C/svg%3E">
   <style type="text/css">
-    :root { --fg: #1d1d1f; --muted: #6e6e73; --bg: #fff; --panel: #f5f5f7; --line: #d2d2d7; --ok: #1a7f37; --warn: #9a6700; --down: #0a66d8; --up: #c2410c; --accent: #0a66d8; }
-    @media (prefers-color-scheme: dark) { :root { --fg: #f5f5f7; --muted: #a1a1a6; --bg: #1c1c1e; --panel: #2c2c2e; --line: #3a3a3c; --ok: #3fb950; --warn: #d29922; --down: #58a6ff; --up: #f0883e; --accent: #58a6ff; } }
+    :root { --fg: #1d1d1f; --muted: #6e6e73; --bg: #fff; --panel: #f5f5f7; --line: #d2d2d7; --ok: #1a7f37; --warn: #9a6700; --down: #0a66d8; --up: #c2410c; --rtt: #8250df; --accent: #0a66d8; }
+    @media (prefers-color-scheme: dark) { :root { --fg: #f5f5f7; --muted: #a1a1a6; --bg: #1c1c1e; --panel: #2c2c2e; --line: #3a3a3c; --ok: #3fb950; --warn: #d29922; --down: #58a6ff; --up: #f0883e; --rtt: #bc8cff; --accent: #58a6ff; } }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
     header { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--line); }
@@ -57,9 +57,11 @@
     .chart polyline { fill: none; stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
     .chart .down { stroke: var(--down); }
     .chart .up { stroke: var(--up); }
+    .chart path.rtt { fill: none; stroke: var(--rtt); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
     .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-top: 4px; }
     .down-key { color: var(--down); }
     .up-key { color: var(--up); }
+    .rtt-key { color: var(--rtt); }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 0 24px; }
     .scroll { overflow-x: auto; }
     table { border-collapse: collapse; width: 100%; }
@@ -103,7 +105,7 @@
 </#macro>
 
 <#macro chart line chart big=false size="">
-<svg class="chart<#if big> big</#if><#if size?has_content> ${size}</#if>" viewBox="0 0 ${chart.width?c} ${chart.height?c}" preserveAspectRatio="none" role="img" aria-label="${line.summary}"><title>${line.summary}</title><polyline class="up" points="${line.up}"/><polyline class="down" points="${line.down}"/></svg>
+<svg class="chart<#if big> big</#if><#if size?has_content> ${size}</#if>" viewBox="0 0 ${chart.width?c} ${chart.height?c}" preserveAspectRatio="none" role="img" aria-label="${line.summary}"><title>${line.summary}</title><polyline class="up" points="${line.up}"/><polyline class="down" points="${line.down}"/><#if line.latency?has_content><path class="rtt" d="${line.latency}"/></#if></svg>
 </#macro>
 
 <#macro events list showClient=true>

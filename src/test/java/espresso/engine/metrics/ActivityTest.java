@@ -35,6 +35,7 @@ import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -59,6 +60,16 @@ public final class ActivityTest {
             return now_.get();
         }
     }, wallClock_::incrementAndGet);
+
+    @Test
+    public void recordsRoundTripsForConfiguredClientsOnly() {
+        activity_.roundTrip("foo", 40_000L);
+        activity_.roundTrip("foo", 35_000L);
+        activity_.roundTrip("nobody", 1L);
+        activity_.roundTrip(null, 1L);
+        assertEquals(OptionalLong.of(35_000L), activity_.snapshot("foo").orElseThrow().latency().recent(1));
+        assertEquals(OptionalLong.empty(), activity_.snapshot("bar").orElseThrow().latency().recent(1));
+    }
 
     @Test
     public void countsTrafficPerClient() {

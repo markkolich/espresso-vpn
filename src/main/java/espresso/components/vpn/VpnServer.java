@@ -154,7 +154,7 @@ public final class VpnServer implements CuracaoComponent {
                 networkConfig.getUdpIdleTimeout().toMillis(),
                 networkConfig.getDnsIdleTimeout().toMillis(),
                 networkConfig.getMaxBufferedBytes(),
-                networkConfig.isAdminEnabled() ? AdminAddress::get : null), this::toClient);
+                networkConfig.isAdminEnabled() ? AdminAddress::get : null), this::toClient, this::roundTrip);
         if (networkConfig.isAdminEnabled()) {
             LOG.info("Devices on the VPN reach the admin API at http://{}/espresso/",
                     Ipv4.format(networkConfig.getPool().network() + 1));
@@ -371,6 +371,15 @@ public final class VpnServer implements CuracaoComponent {
         if (esp != null) {
             sendSealed(sa, esp, packet.length);
         }
+    }
+
+    /**
+     * A TCP round trip to a client, as the network stack measured it: the device's latency.
+     */
+    private void roundTrip(
+            final int clientIp,
+            final long micros) {
+        registry_.findByVirtualIp(clientIp).ifPresent(sa -> activity_.roundTrip(sa.getIdentity(), micros));
     }
 
     /**

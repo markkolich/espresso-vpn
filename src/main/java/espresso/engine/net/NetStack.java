@@ -101,6 +101,7 @@ public final class NetStack {
     private final NettyLoop loop_;
     private final Settings settings_;
     private final ClientSink sink_;
+    private final RoundTripSink roundTrips_;
     private final int gateway_;
     private final Stats stats_ = new Stats();
 
@@ -127,6 +128,24 @@ public final class NetStack {
         void toClient(
                 int clientIp,
                 byte[] packet);
+
+    }
+
+    /**
+     * Where TCP round-trip times to clients go, as each flow measures them.
+     */
+    @FunctionalInterface
+    public interface RoundTripSink {
+
+        /**
+         * A round trip one flow measured.
+         *
+         * @param clientIp the client's virtual IP
+         * @param micros the time from sending a segment to the client to its ACK, in microseconds
+         */
+        void roundTrip(
+                int clientIp,
+                long micros);
 
     }
 
@@ -205,10 +224,12 @@ public final class NetStack {
     public NetStack(
             final NettyLoop loop,
             final Settings settings,
-            final ClientSink sink) {
+            final ClientSink sink,
+            final RoundTripSink roundTrips) {
         loop_ = loop;
         settings_ = settings;
         sink_ = sink;
+        roundTrips_ = roundTrips;
         gateway_ = settings.pool().network() + 1;
     }
 
@@ -473,6 +494,20 @@ public final class NetStack {
 
     /* package */ long now() {
         return loop_.now();
+    }
+
+    /**
+     * The monotonic clock in nanoseconds, finer than {@link #now()}: a round trip over home Wi-Fi
+     * is a few milliseconds.
+     */
+    /* package */ long nanoTime() {
+        return System.nanoTime();
+    }
+
+    /* package */ void roundTrip(
+            final int clientIp,
+            final long micros) {
+        roundTrips_.roundTrip(clientIp, micros);
     }
 
     /* package */ Cancellable schedule(

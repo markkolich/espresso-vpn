@@ -54,6 +54,10 @@ import java.net.InetSocketAddress;
  * in-order data from the client, advertising as its window the room left in the upstream
  * socket's outbound buffer, so a slow server slows the client instead of filling memory.
  *
+ * <p>Its round-trip samples, the handshake's and those RFC 6298 times for the RTO, also go to
+ * the stack as the device's latency: the time from a segment leaving Espresso to the device's
+ * ACK, over the tunnel and whatever link the device is on.
+ *
  * <p>Confined to the event loop.
  */
 final class TcpFlow {
@@ -83,6 +87,7 @@ final class TcpFlow {
     private static final long MAX_RTO_MILLIS = 60_000L;
     private static final long CLOSED_LINGER_MILLIS = 10_000L;
     private static final long NOT_ARMED = Long.MIN_VALUE;
+    private static final long NANOS_PER_MICRO = 1_000L;
 
     /**
      * The most server data held for the client, sent or not, before upstream reads pause.
@@ -114,6 +119,8 @@ final class TcpFlow {
     private final int iss_;
     private int sndUna_;
     private int sndNxt_;
+    // The highest sequence number sent so far: sndNxt goes back on a retransmission timeout.
+    private int sndMax_;
     private int clientWindow_;
 
     // Window Scale shifts (RFC 7323); both 0 unless the client offered the option.
@@ -134,6 +141,10 @@ final class TcpFlow {
     private boolean timing_;
     private int timedSeq_;
     private long timedAt_;
+    private long timedAtNanos_;
+    // The handshake's round trip counts only if the SYN-ACK went once (Karn's algorithm).
+    private int synAcksSent_;
+    private long synAckSentNanos_;
     private int retransmits_;
     // The retransmission timer is lazy: arming it on every ACK only moves the deadline, and the
     // one scheduled task re-arms itself if the deadline moved. Scheduling and cancelling a task
@@ -162,6 +173,7 @@ final class TcpFlow {
         iss_ = Bytes.randomInt();
         sndUna_ = iss_;
         sndNxt_ = iss_ + 1;
+        sndMax_ = sndNxt_;
         lastActivity_ = stack.now();
     }
 
@@ -240,6 +252,9 @@ final class TcpFlow {
                 return;
             }
             state_ = State.ESTABLISHED;
+            if (synAcksSent_ == 1) {
+                roundTrip(synAckSentNanos_);
+            }
             sndUna_ = ack;
             retransmits_ = 0;
             cancelRetransmitTimer();
@@ -267,6 +282,7 @@ final class TcpFlow {
 
             if (timing_ && seqGt(ack, timedSeq_)) {
                 sampleRtt(stack_.now() - timedAt_);
+                roundTrip(timedAtNanos_);
                 timing_ = false;
             }
             cwnd_ += cwnd_ < ssthresh_ ? Math.min(acked, mss_) : Math.max(1, mss_ * mss_ / cwnd_);
@@ -381,10 +397,13 @@ final class TcpFlow {
             final int length,
             final int offsetFromUna) {
         final int seq = sndUna_ + offsetFromUna;
-        if (!timing_) {
+        // Only new data is timed: the ACK of a retransmission can't say which copy arrived
+        // (Karn's algorithm, RFC 6298 3).
+        if (!timing_ && !seqGt(sndMax_, seq)) {
             timing_ = true;
             timedSeq_ = seq;
             timedAt_ = stack_.now();
+            timedAtNanos_ = stack_.nanoTime();
         }
         // Straight from the send buffer into the packet: no intermediate copy.
         final int index = sendBuffer_.readerIndex() + offsetFromUna;
@@ -393,6 +412,9 @@ final class TcpFlow {
                 (packet, offset) -> sendBuffer_.getBytes(index, packet, offset, length), stack_.nextIpId()));
         if (seqGt(seq + length, sndNxt_)) {
             sndNxt_ = seq + length;
+        }
+        if (seqGt(seq + length, sndMax_)) {
+            sndMax_ = seq + length;
         }
     }
 
@@ -463,6 +485,11 @@ final class TcpFlow {
         rto_ = Math.min(MAX_RTO_MILLIS, Math.max(MIN_RTO_MILLIS, srtt_ + Math.max(1L, 4 * rttvar_)));
     }
 
+    private void roundTrip(
+            final long sentNanos) {
+        stack_.roundTrip(key_.clientIp(), (stack_.nanoTime() - sentNanos) / NANOS_PER_MICRO);
+    }
+
     private void armRetransmitTimer() {
         retransmitDeadline_ = stack_.now() + rto_;
         if (retransmitTimer_ == null) {
@@ -496,6 +523,9 @@ final class TcpFlow {
     }
 
     private void sendSynAck() {
+        if (synAcksSent_++ == 0) {
+            synAckSentNanos_ = stack_.nanoTime();
+        }
         // The SYN-ACK's own window is unscaled; it offers our shift if the client offered one.
         final int window = (int) Math.min(MAX_WINDOW, receiveRoom());
         stack_.toClient(key_.clientIp(), TcpSegment.build(key_.remoteIp(), key_.remotePort(), key_.clientIp(),

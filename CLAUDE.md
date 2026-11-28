@@ -47,8 +47,9 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   each TCP connection and relays it over a Netty socket (backpressure via `AUTO_READ` off + write
   water marks); `UdpFlow` relays UDP; the pool's gateway address answers ping and forwards DNS.
 - `engine/metrics/` is in-memory activity, lost on restart by design: `Activity` (an `IkeResponder.Listener`,
-  loop confined) keeps per configured client totals, a `TrafficHistory` (1,440 one-minute buckets) and
-  the last 100 events; unknown identities share one bounded log. `VpnServer` feeds it per packet with
+  loop confined) keeps per configured client totals, a `TrafficHistory` (1,440 one-minute buckets), a
+  `LatencyHistory` (each minute's lowest TCP round trip to the device, fed by `TcpFlow`'s handshake and
+  RTO samples through `NetStack.RoundTripSink`) and the last 100 events; unknown identities share one bounded log. `VpnServer` feeds it per packet with
   one map lookup. `controllers/Metrics` serves `/metrics` with `PrometheusText` (text format 0.0.4) via
   curacao-freemarker's `Utf8TextEntity`.
 - `components/config/ConfigSummary` lists the notable settings for the status page and `/api/v1/config`,
