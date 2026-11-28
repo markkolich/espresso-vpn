@@ -1,0 +1,112 @@
+/*
+ * Copyright (c) 2026 Mark S. Kolich
+ * https://mark.koli.ch
+ *
+ * Permission is hereby granted, free of charge, to any person
+ * obtaining a copy of this software and associated documentation
+ * files (the "Software"), to deal in the Software without
+ * restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following
+ * conditions:
+ *
+ * The above copyright notice and this permission notice shall be
+ * included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+ * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+ * OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+package espresso.controllers.api.v1;
+
+import curacao.annotations.Controller;
+import curacao.annotations.Injectable;
+import curacao.annotations.Route;
+import curacao.annotations.parameters.Path;
+import curacao.entities.CuracaoEntity;
+import espresso.components.EspressoJacksonObjectMapper;
+import espresso.components.views.View;
+import espresso.components.views.Views;
+import espresso.controllers.api.AbstractApiController;
+import espresso.entities.api.response.ApiResponseEntity;
+import espresso.entities.api.response.v1.ClientsResponse;
+import espresso.util.PathSegments;
+
+import java.util.Optional;
+
+import static curacao.annotations.Route.Method.GET;
+import static curacao.core.servlet.HttpStatus.SC_NOT_FOUND;
+
+/**
+ * The status pages as JSON: each route serves the record its page renders ({@link View}), so a
+ * frontend of any kind shows exactly what the pages do. Numbers come formatted for display, and
+ * charts as SVG path data for the chart size each record names; the raw numbers behind them are
+ * in {@code /api/v1/clients/{id}/activity}.
+ *
+ * <pre>
+ *   curl http://localhost:8080/espresso/api/v1/overview
+ *   curl http://localhost:8080/espresso/api/v1/devices
+ *   curl http://localhost:8080/espresso/api/v1/devices/iphone
+ *   curl http://localhost:8080/espresso/api/v1/activity
+ *   curl http://localhost:8080/espresso/api/v1/diagnostics
+ * </pre>
+ *
+ * <p>The configuration page's JSON is {@code /api/v1/config}.
+ */
+@Controller
+public final class Dashboard extends AbstractApiController {
+
+    private final Views views_;
+
+    @Injectable
+    public Dashboard(
+            final EspressoJacksonObjectMapper espressoJacksonObjectMapper,
+            final Views views) {
+        super(espressoJacksonObjectMapper);
+        views_ = views;
+    }
+
+    @Route(value = "^/api/v1/overview$",
+            methods = GET)
+    public ApiResponseEntity<View.Overview> overview() throws Exception {
+        return ok(views_.overview());
+    }
+
+    @Route(value = "^/api/v1/devices$",
+            methods = GET)
+    public ApiResponseEntity<View.Devices> devices() throws Exception {
+        return ok(views_.devices());
+    }
+
+    @Route(value = "^/api/v1/devices/(?<id>[^/]+)$",
+            methods = GET)
+    public CuracaoEntity device(
+            @Path("id") final String encodedId) throws Exception {
+        final String id = PathSegments.decode(encodedId);
+        final Optional<View.DeviceDetail> device = views_.device(id);
+        if (device.isEmpty()) {
+            return status(SC_NOT_FOUND, new ClientsResponse.Error("No client '" + id + "' in espresso.clients"));
+        }
+        return ok(device.get());
+    }
+
+    @Route(value = "^/api/v1/activity$",
+            methods = GET)
+    public ApiResponseEntity<View.ActivityLog> activity() throws Exception {
+        return ok(views_.activity());
+    }
+
+    @Route(value = "^/api/v1/diagnostics$",
+            methods = GET)
+    public ApiResponseEntity<View.Diagnostics> diagnostics() throws Exception {
+        return ok(views_.diagnostics());
+    }
+
+}

@@ -3,7 +3,7 @@
   <h1>Configuration</h1>
   <p class="sub">Settings marked with their file are set there; the rest are Espresso's defaults. Changes take a restart, and profile settings a reinstalled profile. JSON: <a href="${base}api/v1/config">api/v1/config</a></p>
   <div class="grid">
-    <#list config as section>
+    <#list view.sections as section>
     <div>
       <h3>${section.name}</h3>
       <table>

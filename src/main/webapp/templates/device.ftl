@@ -5,6 +5,7 @@
   <p class="sub">No device <code>${missing}</code> in <code>espresso.clients</code>. <a href="${base}devices">All devices</a></p>
 </@l.page>
 <#else>
+<#assign device = view.device sas = view.sas packets = view.packets loss = view.loss connections = view.connections events = view.events chart = view.chart strip = view.strip>
 <@l.page refresh=true>
   <h1><span class="dot<#if device.connected> on</#if>"></span>${device.id} <#if device.postQuantum><span class="pill pq">post-quantum</span></#if></h1>
   <p class="sub"><#if device.connected>Connected for ${device.connectedFor} from <code>${device.peer}</code> as <code>${device.virtualIp}</code><#else>Not connected</#if> &middot; <a href="${base}api/v1/clients/${device.id?url}/mobileconfig">${device.id}.mobileconfig</a></p>

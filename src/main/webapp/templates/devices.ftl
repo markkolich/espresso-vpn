@@ -2,9 +2,9 @@
 <@l.page refresh=true>
   <h1>Devices</h1>
   <p class="sub">Each device's profile holds its keys: install it on that device only.</p>
-  <#if devices?has_content>
+  <#if view.devices?has_content>
   <div class="devices">
-    <#list devices as d>
+    <#list view.devices as d>
     <div class="device">
       <div class="device-head">
         <span><span class="dot<#if d.connected> on</#if>"></span><a href="${base}devices/${d.id?url}"><strong>${d.id}</strong></a></span>

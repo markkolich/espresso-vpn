@@ -24,7 +24,7 @@
  * OTHER DEALINGS IN THE SOFTWARE.
  */
 
-package espresso.controllers;
+package espresso.components.views;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
@@ -32,49 +32,20 @@ import com.google.common.primitives.Longs;
 import espresso.engine.metrics.CounterHistory;
 import espresso.engine.metrics.GaugeHistory;
 import espresso.engine.metrics.LatencyHistory;
-import espresso.engine.metrics.ThroughputMeter;
 import espresso.engine.metrics.TrafficHistory;
 import org.junit.jupiter.api.Test;
 
-import java.net.InetSocketAddress;
-import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.OptionalLong;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-public final class IndexTest {
+public final class ChartsTest {
 
-    private static final Index.Chart SMALL = new Index.Chart(96, 192, 28);
-
-    @Test
-    public void formatsBytes() {
-        assertEquals("0 B", Index.bytes(0L));
-        assertEquals("1023 B", Index.bytes(1023L));
-        assertEquals("1.0 KiB", Index.bytes(1024L));
-        assertEquals("1.4 MiB", Index.bytes(1_488_469L));
-        assertEquals("2.0 GiB", Index.bytes(2L * 1024 * 1024 * 1024));
-    }
-
-    @Test
-    public void formatsAddresses() {
-        assertEquals("192.168.1.10:53", Index.address(new InetSocketAddress("192.168.1.10", 53)));
-        assertEquals("[::]:500", Index.address(new InetSocketAddress("::", 500)));
-    }
-
-    @Test
-    public void formatsDurations() {
-        assertEquals("0s", Index.duration(Duration.ZERO));
-        assertEquals("45s", Index.duration(Duration.ofSeconds(45)));
-        assertEquals("3m 07s", Index.duration(Duration.ofSeconds(187)));
-        assertEquals("2h 05m", Index.duration(Duration.ofMinutes(125)));
-        assertEquals("1d 02h 03m", Index.duration(Duration.ofMinutes(24 * 60 + 2 * 60 + 3)));
-        assertEquals("0s", Index.duration(Duration.ofSeconds(-5)));
-    }
+    private static final View.Chart SMALL = new View.Chart(96, 192, 28);
 
     @Test
     public void drawsChartsScaledToTheBusierDirection() {
@@ -84,7 +55,7 @@ public final class IndexTest {
         for (int i = TrafficHistory.BUCKETS - 15; i < TrafficHistory.BUCKETS; i++) {
             busy.set(i, 1024L);
         }
-        final Index.Sparkline line = Index.chart(new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS,
+        final View.Sparkline line = Charts.chart(new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS,
                 quiet, busy), SMALL);
         final String[] down = line.down().split(" ");
         assertEquals(96, down.length);
@@ -93,15 +64,7 @@ public final class IndexTest {
         assertTrue(line.up().endsWith("192.0,27.0"));
         assertEquals("Last 24 hours: 15.0 KiB down, 0 B up; busiest minute 1.0 KiB (137 bit/s)", line.summary());
         final TrafficHistory.Snapshot none = new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, quiet, quiet);
-        assertEquals("Last 24 hours: 0 B down, 0 B up", Index.chart(none, SMALL).summary());
-    }
-
-    @Test
-    public void latencyIsInMillisecondsWithADecimalWhenSmall() {
-        assertEquals("0.8 ms", Index.milliseconds(800L));
-        assertEquals("4.2 ms", Index.milliseconds(4_200L));
-        assertEquals("38 ms", Index.milliseconds(38_499L));
-        assertEquals("1250 ms", Index.milliseconds(1_250_000L));
+        assertEquals("Last 24 hours: 0 B down, 0 B up", Charts.chart(none, SMALL).summary());
     }
 
     @Test
@@ -116,17 +79,17 @@ public final class IndexTest {
         final LatencyHistory.Snapshot latency = new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, minutes);
         // Height 26 inside the margins, scaled to 40 ms x 1.25: 40 ms at y 6.2, 20 ms at y 16.6.
         assertEquals("M0.0,6.2 L0.0,6.2 M4.0,16.6 L4.0,16.6 M192.0,16.6 L192.0,16.6",
-                Index.latencyPath(latency, SMALL));
-        assertEquals(OptionalLong.of(25_000L), Index.typical(latency));
+                Charts.latencyPath(latency, SMALL));
+        assertEquals(OptionalLong.of(25_000L), Charts.typical(latency));
         // Filling point 1 joins points 0 to 2 into one line.
         minutes.set(15, 40_000L);
-        assertTrue(Index.latencyPath(new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, minutes), SMALL)
+        assertTrue(Charts.latencyPath(new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, minutes), SMALL)
                 .startsWith("M0.0,6.2 L0.0,6.2 L2.0,6.2 L4.0,16.6 M192.0,16.6"));
         final List<Long> quiet = Collections.nCopies(TrafficHistory.BUCKETS, 0L);
-        final Index.Sparkline line = Index.chart(new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, quiet,
+        final View.Sparkline line = Charts.chart(new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, quiet,
                 quiet), latency, null, SMALL);
         assertEquals("Last 24 hours: 0 B down, 0 B up; typical latency 25 ms to the device", line.summary());
-        assertEquals("", Index.latencyPath(new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS,
+        assertEquals("", Charts.latencyPath(new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS,
                 Collections.nCopies(TrafficHistory.BUCKETS, LatencyHistory.NONE)), SMALL));
     }
 
@@ -137,23 +100,13 @@ public final class IndexTest {
         device.set(0, 10_000L);
         internet.set(0, 40_000L);
         final List<Long> quiet = Collections.nCopies(TrafficHistory.BUCKETS, 0L);
-        final Index.Sparkline line = Index.chart(new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, quiet,
+        final View.Sparkline line = Charts.chart(new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, quiet,
                 quiet), new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, device),
                 new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, internet), SMALL);
         // Both scaled to 40 ms x 1.25, in a height of 26: 40 ms at y 6.2, 10 ms at y 21.8.
         assertEquals("M0.0,21.8 L0.0,21.8", line.latency());
         assertEquals("M0.0,6.2 L0.0,6.2", line.internet());
         assertTrue(line.summary().endsWith("; typical latency 10 ms to the device, 40 ms to the internet"));
-    }
-
-    @Test
-    public void percentagesStayReadable() {
-        assertEquals("0%", Index.percent(0.0));
-        assertEquals("<0.1%", Index.percent(0.0005));
-        assertEquals("0.4%", Index.percent(0.004));
-        assertEquals("12%", Index.percent(0.123));
-        assertEquals("", Index.retransmitted(19L, 5L));
-        assertEquals("0.4%", Index.retransmitted(1_000L, 4L));
     }
 
     @Test
@@ -166,16 +119,16 @@ public final class IndexTest {
         sent[5] = 10L;
         resent[5] = 5L;
         sent[TrafficHistory.BUCKETS - 1] = 200L;
-        final Index.LossChart loss = Index.lossChart(counters(sent, resent), Index.STRIP_CHART);
+        final View.LossChart loss = Charts.lossChart(counters(sent, resent), Charts.STRIP_CHART);
         // Height 46 inside the margins, scaled to the worst point's 10%.
         assertEquals("M0.0,47.0 V1.0", loss.bars());
         assertEquals("4.8% resent in the last 24 hours; worst 5 minutes 10%", loss.summary());
         // A trace of loss is drawn against at least 5%.
         resent[0] = 1L;
         resent[5] = 0L;
-        assertEquals("M0.0,47.0 V37.8", Index.lossChart(counters(sent, resent), Index.STRIP_CHART).bars());
+        assertEquals("M0.0,47.0 V37.8", Charts.lossChart(counters(sent, resent), Charts.STRIP_CHART).bars());
         assertEquals("Nothing resent in the last 24 hours",
-                Index.lossChart(counters(sent, new long[TrafficHistory.BUCKETS]), Index.STRIP_CHART).summary());
+                Charts.lossChart(counters(sent, new long[TrafficHistory.BUCKETS]), Charts.STRIP_CHART).summary());
     }
 
     @Test
@@ -186,8 +139,8 @@ public final class IndexTest {
         final List<Long> peaks = Lists.newArrayList(Collections.nCopies(TrafficHistory.BUCKETS, 0L));
         peaks.set(0, 2L);
         peaks.set(1, 6L);
-        final Index.ConnectionsChart connections = Index.connectionsChart(counters(opened),
-                new GaugeHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, peaks, 1L), Index.STRIP_CHART);
+        final View.ConnectionsChart connections = Charts.connectionsChart(counters(opened),
+                new GaugeHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, peaks, 1L), Charts.STRIP_CHART);
         // Scaled to the 6 open: 15 opened in point 0's five minutes is 3 a minute, half way up.
         assertTrue(connections.open().startsWith("0.0,1.0 2.5,47.0 "));
         assertEquals("M0.0,47.0 V24.0", connections.opened());
@@ -203,13 +156,13 @@ public final class IndexTest {
         tcp[0] = 600L;
         udp[0] = 4L;
         quic[TrafficHistory.BUCKETS - 1] = 396L;
-        final List<Index.Share> mix = Index.mix(counters(tcp, udp, quic, new long[TrafficHistory.BUCKETS]));
+        final List<View.Share> mix = Charts.mix(counters(tcp, udp, quic, new long[TrafficHistory.BUCKETS]));
         assertEquals(ImmutableList.of(
-                new Index.Share("TCP", "tcp", "60%", "60.0%", "600 B"),
-                new Index.Share("QUIC", "quic", "40%", "39.6%", "396 B"),
-                new Index.Share("UDP", "udp", "<1%", "0.4%", "4 B")), mix);
+                new View.Share("TCP", "tcp", "60%", "60.0%", "600 B"),
+                new View.Share("QUIC", "quic", "40%", "39.6%", "396 B"),
+                new View.Share("UDP", "udp", "<1%", "0.4%", "4 B")), mix);
         final long[] none = new long[TrafficHistory.BUCKETS];
-        assertTrue(Index.mix(counters(none, none, none, none)).isEmpty());
+        assertTrue(Charts.mix(counters(none, none, none, none)).isEmpty());
     }
 
     private static CounterHistory.Snapshot counters(
@@ -227,30 +180,21 @@ public final class IndexTest {
     public void peakRateComesFromTheBusiestMinute() {
         final List<Long> busy = Collections.nCopies(TrafficHistory.BUCKETS, 1024L);
         final TrafficHistory.Snapshot day = new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, busy, busy);
-        assertTrue(Index.chart(day, Index.OVERVIEW_CHART).summary().endsWith("busiest minute 1.0 KiB (137 bit/s)"));
-        assertEquals("137 bit/s", Index.chart(day, Index.DEVICE_CHART).peak());
-        assertEquals(288, Index.chart(day, Index.DEVICE_CHART).down().split(" ").length);
+        assertTrue(Charts.chart(day, Charts.OVERVIEW_CHART).summary().endsWith("busiest minute 1.0 KiB (137 bit/s)"));
+        assertEquals("137 bit/s", Charts.chart(day, Charts.DEVICE_CHART).peak());
+        assertEquals(288, Charts.chart(day, Charts.DEVICE_CHART).down().split(" ").length);
     }
 
     @Test
     public void combinesEveryDevicesTraffic() {
         final List<Long> one = Collections.nCopies(TrafficHistory.BUCKETS, 1L);
         final List<Long> two = Collections.nCopies(TrafficHistory.BUCKETS, 2L);
-        final TrafficHistory.Snapshot total = Index.combine(ImmutableList.of(
+        final TrafficHistory.Snapshot total = Charts.combine(ImmutableList.of(
                 new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, one, two),
                 new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, two, one)));
         assertEquals(Collections.nCopies(TrafficHistory.BUCKETS, 3L), total.received());
         assertEquals(Collections.nCopies(TrafficHistory.BUCKETS, 3L), total.sent());
-        assertEquals(Collections.nCopies(TrafficHistory.BUCKETS, 0L), Index.combine(ImmutableList.of()).sent());
-    }
-
-    @Test
-    public void ratesAreInBitsPerSecond() {
-        // 150 MB in 15 minutes is 1.33 Mbit/s; 10 MB a second is 80 Mbit/s.
-        assertEquals("1.3 Mbit/s", Index.rate(150_000_000L, 15));
-        assertEquals("80.0 Mbit/s", Index.rate(10_000_000L * 60, 1));
-        assertEquals("16 kbit/s", Index.rate(2_000L * 60, 1));
-        assertEquals("8 bit/s", Index.rate(60L, 1));
+        assertEquals(Collections.nCopies(TrafficHistory.BUCKETS, 0L), Charts.combine(ImmutableList.of()).sent());
     }
 
     @Test
@@ -260,27 +204,8 @@ public final class IndexTest {
         burst.set(TrafficHistory.BUCKETS - 1, 600_000_000L);
         final TrafficHistory.Snapshot day = new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS,
                 Collections.nCopies(TrafficHistory.BUCKETS, 0L), burst);
-        assertEquals("80.0 Mbit/s", Index.chart(day, Index.TOTAL_CHART).peak());
-        assertEquals("80.0 Mbit/s", Index.chart(day, Index.DEVICE_CHART).peak());
-    }
-
-    @Test
-    public void bitRatesSplitIntoNumberAndUnit() {
-        assertArrayEquals(new String[] {"148.2", "Mbit/s"}, Index.bitRate(148_200_000L));
-        assertArrayEquals(new String[] {"512", "kbit/s"}, Index.bitRate(512_000L));
-        assertArrayEquals(new String[] {"0", "bit/s"}, Index.bitRate(0L));
-    }
-
-    @Test
-    public void tilesShowNowAndThePeak() {
-        final List<Index.Tile> tiles = Index.tiles(new ThroughputMeter.Snapshot(74_300_000L, 2_100_000L,
-                148_200_000L, 6_100_000L));
-        assertEquals("Down now", tiles.get(0).label());
-        assertEquals("74.3", tiles.get(0).value());
-        assertEquals("Mbit/s", tiles.get(0).unit());
-        assertEquals("2.1", tiles.get(1).value());
-        assertEquals("148.2", tiles.get(2).value());
-        assertEquals("down; 6.1 Mbit/s up", tiles.get(2).detail());
+        assertEquals("80.0 Mbit/s", Charts.chart(day, Charts.TOTAL_CHART).peak());
+        assertEquals("80.0 Mbit/s", Charts.chart(day, Charts.DEVICE_CHART).peak());
     }
 
 }

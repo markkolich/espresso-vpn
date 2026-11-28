@@ -1,0 +1,361 @@
+/*
+ * Copyright (c) 2026 Mark S. Kolich
+ * https://mark.koli.ch
+ *
+ * Permission is hereby granted, free of charge, to any person
+ * obtaining a copy of this software and associated documentation
+ * files (the "Software"), to deal in the Software without
+ * restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following
+ * conditions:
+ *
+ * The above copyright notice and this permission notice shall be
+ * included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+ * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+ * OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+package espresso.components.views;
+
+import java.util.List;
+
+/**
+ * What each status page shows, as records: the one model behind both the HTML pages
+ * ({@code controllers/Index}, through FreeMarker) and their JSON ({@code /api/v1/overview},
+ * {@code /api/v1/devices} and so on). Numbers come formatted for display, as the pages show
+ * them; charts come as SVG path data for the {@link Chart} each record names. The raw numbers are
+ * in {@code /api/v1/clients/{id}/activity}.
+ */
+public final class View {
+
+    /**
+     * A chart's size: how many points, and the SVG viewBox they are drawn in.
+     *
+     * @param points the number of points across 24 hours
+     * @param width the viewBox width
+     * @param height the viewBox height
+     */
+    public record Chart(
+            int points,
+            int width,
+            int height) {
+
+    }
+
+    /**
+     * One of the overview's headline numbers.
+     *
+     * @param label what it is, e.g. "Down now"
+     * @param value the number, e.g. "74.3"
+     * @param unit its unit, e.g. "Mbit/s"
+     * @param detail a line of context under it; may be empty
+     */
+    public record Tile(
+            String label,
+            String value,
+            String unit,
+            String detail) {
+
+    }
+
+    /**
+     * A label and its value.
+     *
+     * @param label the label
+     * @param value the value
+     */
+    public record Row(
+            String label,
+            String value) {
+
+    }
+
+    /**
+     * One IKE SA, formatted for display.
+     *
+     * @param identity the client identity, or "-" before authentication
+     * @param virtualIp the client's tunnel address
+     * @param peer where the client is now
+     * @param state the SA state
+     * @param suite the IKE algorithms
+     * @param mobike "yes" or "no"
+     * @param postQuantum "yes" if a post-quantum preshared key is mixed into its keys, else "no"
+     * @param age how long ago the SA was created
+     * @param idle how long since the client was heard from
+     * @param tunnels the Child SAs
+     */
+    public record Sa(
+            String identity,
+            String virtualIp,
+            String peer,
+            String state,
+            String suite,
+            String mobike,
+            String postQuantum,
+            String age,
+            String idle,
+            List<Tunnel> tunnels) {
+
+    }
+
+    /**
+     * One Child SA, formatted for display.
+     *
+     * @param spis our SPI and the client's
+     * @param suite the ESP algorithms
+     * @param retired whether a rekey has replaced it
+     * @param in traffic from the client
+     * @param out traffic to the client
+     */
+    public record Tunnel(
+            String spis,
+            String suite,
+            boolean retired,
+            String in,
+            String out) {
+
+    }
+
+    /**
+     * A configured device, with what it is doing now and has done since startup.
+     *
+     * @param id the device's identity
+     * @param connected whether it has an established SA right now
+     * @param postQuantum whether that SA has a post-quantum preshared key mixed in
+     * @param virtualIp its tunnel address while connected, else "-"
+     * @param peer where it connects from while connected, else "-"
+     * @param connectedFor how long its current SA has been up, else "-"
+     * @param downDay traffic sent to it in the last 24 hours
+     * @param upDay traffic received from it in the last 24 hours
+     * @param downTotal traffic sent to it since startup
+     * @param upTotal traffic received from it since startup
+     * @param connections successful connections since startup
+     * @param authFailures failed authentications with its identity since startup
+     * @param traffic its last 24 hours, as a chart
+     * @param latency its lowest round trip over the last few minutes, e.g. "38 ms", or empty if
+     *     it has sent no TCP traffic lately
+     * @param latencyTypical the median of its per-minute lowest round trips over 24 hours, or empty
+     * @param internetLatency the lowest round trip from this server to the internet over the last
+     *     few minutes, timed by the device's TCP connects, or empty
+     * @param internetTypical the median of those per minute over 24 hours, or empty
+     * @param retransmitted the share of TCP data sent to it in the last 24 hours that had to be
+     *     sent again, e.g. "0.4%", or empty if too little was sent to tell
+     * @param connectionsOpen its TCP connections open right now
+     * @param connectionsOpened the TCP connections it opened in the last 24 hours
+     * @param mix its last 24 hours of traffic by protocol, biggest first; empty for none
+     */
+    public record Device(
+            String id,
+            boolean connected,
+            boolean postQuantum,
+            String virtualIp,
+            String peer,
+            String connectedFor,
+            String downDay,
+            String upDay,
+            String downTotal,
+            String upTotal,
+            long connections,
+            long authFailures,
+            Sparkline traffic,
+            String latency,
+            String latencyTypical,
+            String internetLatency,
+            String internetTypical,
+            String retransmitted,
+            long connectionsOpen,
+            long connectionsOpened,
+            List<Share> mix) {
+
+    }
+
+    /**
+     * One protocol's share of a device's traffic.
+     *
+     * @param name the protocol, e.g. "QUIC"
+     * @param style its CSS class
+     * @param percent its share, e.g. "38%"
+     * @param width its share as a CSS width, e.g. "38.2%"
+     * @param bytes how much, e.g. "1.2 GiB"
+     */
+    public record Share(
+            String name,
+            String style,
+            String percent,
+            String width,
+            String bytes) {
+
+    }
+
+    /**
+     * A device page's retransmission chart: bars of the share of TCP data resent.
+     *
+     * @param bars the bars' path, in {@link Charts#STRIP_CHART}'s viewBox; empty for none
+     * @param summary what it shows, in words
+     */
+    public record LossChart(
+            String bars,
+            String summary) {
+
+    }
+
+    /**
+     * A device page's connections chart: TCP connections open (a line) and opened (bars), on one
+     * scale.
+     *
+     * @param open the points of the line of the most open at once
+     * @param opened the bars' path of connections opened per minute
+     * @param summary what it shows, in words
+     */
+    public record ConnectionsChart(
+            String open,
+            String opened,
+            String summary) {
+
+    }
+
+    /**
+     * Two polylines, traffic to and from a device, for an inline SVG in a {@link Chart}'s
+     * viewBox.
+     *
+     * @param down the points of the line for traffic to the device
+     * @param up the points of the line for traffic from it
+     * @param latency the path of the line of latency to the device, broken where nothing was
+     *     measured; empty for none
+     * @param internet the path of the line of latency to the internet, on the same scale as
+     *     {@code latency} (its own, not the traffic's); empty for none
+     * @param summary the totals and peak, in words
+     * @param peak the busiest minute's average rate, either way, e.g. "74.3 Mbit/s", or empty if
+     *     there was no traffic
+     */
+    public record Sparkline(
+            String down,
+            String up,
+            String latency,
+            String internet,
+            String summary,
+            String peak) {
+
+    }
+
+    /**
+     * One entry of the activity log, formatted for display.
+     *
+     * @param time when
+     * @param client who
+     * @param what what happened, in words
+     * @param style the CSS class for it: ok, warn or muted
+     * @param peer from where
+     * @param detail more about it
+     */
+    public record Event(
+            String time,
+            String client,
+            String what,
+            String style,
+            String peer,
+            String detail) {
+
+    }
+
+    /**
+     * The overview page.
+     *
+     * @param connected how many devices are connected right now
+     * @param uptime how long the server has been up
+     * @param build the build running
+     * @param tiles the headline numbers
+     * @param total every device's traffic together, as a chart in {@code totalChart}
+     * @param totalDown traffic to every device in the last 24 hours
+     * @param totalUp traffic from every device in the last 24 hours
+     * @param devices every configured device, connected ones first, each charted in {@code chart}
+     * @param warnings anything that needs attention; empty when everything is fine
+     * @param events the newest events
+     * @param chart each device's chart size
+     * @param totalChart the size of the chart of every device together
+     */
+    public record Overview(
+            long connected,
+            String uptime,
+            String build,
+            List<Tile> tiles,
+            Sparkline total,
+            String totalDown,
+            String totalUp,
+            List<Device> devices,
+            List<String> warnings,
+            List<Event> events,
+            Chart chart,
+            Chart totalChart) {
+
+    }
+
+    /**
+     * The devices page.
+     *
+     * @param devices every configured device, connected ones first
+     */
+    public record Devices(
+            List<Device> devices) {
+
+    }
+
+    /**
+     * One device's page.
+     *
+     * @param device the device, its traffic charted in {@code chart}
+     * @param packets packets down and up since startup, e.g. "1200 / 900"
+     * @param sas its IKE SAs right now
+     * @param loss its retransmissions, charted in {@code strip}
+     * @param connections its TCP connections, charted in {@code strip}
+     * @param events its log, newest first
+     * @param chart the size of its traffic chart
+     * @param strip the size of its retransmission and connection charts
+     */
+    public record DeviceDetail(
+            Device device,
+            String packets,
+            List<Sa> sas,
+            LossChart loss,
+            ConnectionsChart connections,
+            List<Event> events,
+            Chart chart,
+            Chart strip) {
+
+    }
+
+    /**
+     * The activity page.
+     *
+     * @param events every event kept, newest first
+     */
+    public record ActivityLog(
+            List<Event> events) {
+
+    }
+
+    /**
+     * The diagnostics page.
+     *
+     * @param server the running server
+     * @param counters the server's counters since startup
+     */
+    public record Diagnostics(
+            List<Row> server,
+            List<Row> counters) {
+
+    }
+
+    private View() {
+    }
+
+}
