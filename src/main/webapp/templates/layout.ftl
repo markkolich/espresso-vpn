@@ -73,6 +73,7 @@
     code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
     a { color: inherit; }
     footer { max-width: 1100px; margin: 0 auto; padding: 0 24px 24px; color: var(--muted); font-size: 12px; }
+    footer p { margin: 0 0 4px; }
     @media (max-width: 600px) { .bar, main, footer { padding-left: 16px; padding-right: 16px; } th, td { padding: 6px; } }
   </style>
 </head>
@@ -92,7 +93,11 @@
   <main>
     <#nested>
   </main>
-  <footer>Espresso ${buildVersion.getVersion()} (${buildVersion.getBuildNumber()}) &middot; ${now}<#if refresh>, refreshes every 10s</#if></footer>
+  <footer>
+    <p>Espresso ${buildVersion.getVersion()} (${buildVersion.getBuildNumber()}) &middot; ${now}<#if refresh>, refreshes every 10s</#if></p>
+    <p>Crafted with ❤️ by <a href="https://mark.koli.ch/">Mark S. Kolich</a>.</p>
+    <p>Espresso is free &amp; open-source on <a href="https://github.com/markkolich/espresso-vpn">GitHub</a>.</p>
+  </footer>
 </body>
 </html>
 </#macro>
