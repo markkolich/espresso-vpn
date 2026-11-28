@@ -44,6 +44,7 @@ import espresso.engine.ike.sa.IkeSa;
 import espresso.engine.ike.sa.SaRegistry;
 import espresso.engine.loop.NettyLoop;
 import espresso.engine.metrics.Activity;
+import espresso.engine.metrics.Protocol;
 import espresso.engine.metrics.ThroughputMeter;
 import espresso.engine.net.AddressPool;
 import espresso.engine.net.Cidr;
@@ -154,7 +155,7 @@ public final class VpnServer implements CuracaoComponent {
                 networkConfig.getUdpIdleTimeout().toMillis(),
                 networkConfig.getDnsIdleTimeout().toMillis(),
                 networkConfig.getMaxBufferedBytes(),
-                networkConfig.isAdminEnabled() ? AdminAddress::get : null), this::toClient, this::roundTrip);
+                networkConfig.isAdminEnabled() ? AdminAddress::get : null), this::toClient, this::meterFor);
         if (networkConfig.isAdminEnabled()) {
             LOG.info("Devices on the VPN reach the admin API at http://{}/espresso/",
                     Ipv4.format(networkConfig.getPool().network() + 1));
@@ -329,7 +330,7 @@ public final class VpnServer implements CuracaoComponent {
             owner.touch(loop_.now());
         }
         if (opened.content() == ChildSa.Content.IPV4 && owner.getVirtualIp() != 0) {
-            activity_.received(owner.getIdentity(), opened.packet().length);
+            activity_.received(owner.getIdentity(), opened.packet().length, Protocol.of(opened.packet(), true));
             if (!child.allowsDestination(Ipv4.destination(opened.packet()))) {
                 counters_.espOutsideSelectors_.increment();
                 return;
@@ -369,29 +370,30 @@ public final class VpnServer implements CuracaoComponent {
         }
         final byte[] esp = child.seal(packet);
         if (esp != null) {
-            sendSealed(sa, esp, packet.length);
+            sendSealed(sa, esp, packet.length, Protocol.of(packet, false));
         }
     }
 
     /**
-     * A TCP round trip to a client, as the network stack measured it: the device's latency.
+     * Where a new TCP flow's measurements go: the activity of the client with that virtual IP.
      */
-    private void roundTrip(
-            final int clientIp,
-            final long micros) {
-        registry_.findByVirtualIp(clientIp).ifPresent(sa -> activity_.roundTrip(sa.getIdentity(), micros));
+    private NetStack.Meter meterFor(
+            final int clientIp) {
+        return activity_.meter(registry_.findByVirtualIp(clientIp).map(IkeSa::getIdentity).orElse(null));
     }
 
     /**
      * Sends a sealed ESP packet to the client's current address, on the event loop.
      *
      * @param length the inner packet's length
+     * @param protocol what the inner packet is
      */
     private void sendSealed(
             final IkeSa sa,
             final byte[] esp,
-            final int length) {
-        activity_.sent(sa.getIdentity(), length);
+            final int length,
+            final Protocol protocol) {
+        activity_.sent(sa.getIdentity(), length, protocol);
         send(natTraversalChannel_, esp, sa.getPeer());
     }
 
@@ -777,7 +779,8 @@ public final class VpnServer implements CuracaoComponent {
                 try {
                     final byte[] esp = job.child().seal(job.packet());
                     if (esp != null) {
-                        sealed.add(new SealedPacket(job.sa(), esp, job.packet().length));
+                        sealed.add(new SealedPacket(job.sa(), esp, job.packet().length,
+                                Protocol.of(job.packet(), false)));
                     }
                 } catch (final RuntimeException e) {
                     counters_.sendDropped_.increment();
@@ -810,7 +813,7 @@ public final class VpnServer implements CuracaoComponent {
                 }
             }
             for (final SealedPacket packet : sealed) {
-                sendSealed(packet.sa(), packet.esp(), packet.length());
+                sendSealed(packet.sa(), packet.esp(), packet.length(), packet.protocol());
             }
         }
 
@@ -849,7 +852,8 @@ public final class VpnServer implements CuracaoComponent {
     private record SealedPacket(
             IkeSa sa,
             byte[] esp,
-            int length) {
+            int length,
+            Protocol protocol) {
 
     }
 

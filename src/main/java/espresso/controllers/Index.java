@@ -40,8 +40,11 @@ import espresso.components.config.ConfigSummary;
 import espresso.components.freemarker.EspressoFreeMarkerContent;
 import espresso.components.vpn.VpnServer;
 import espresso.engine.metrics.Activity;
-import espresso.engine.metrics.ThroughputMeter;
+import espresso.engine.metrics.CounterHistory;
+import espresso.engine.metrics.GaugeHistory;
 import espresso.engine.metrics.LatencyHistory;
+import espresso.engine.metrics.Protocol;
+import espresso.engine.metrics.ThroughputMeter;
 import espresso.engine.metrics.TrafficHistory;
 import espresso.util.AdminAddress;
 import espresso.util.PathSegments;
@@ -108,6 +111,27 @@ public final class Index {
      * three line up, drawn taller.
      */
     /* package */ static final Chart TOTAL_CHART = new Chart(96, 288, 72);
+
+    /**
+     * A device page's smaller charts, retransmissions and connections: the same 288 points as its
+     * traffic chart, so they line up under it.
+     */
+    /* package */ static final Chart STRIP_CHART = new Chart(288, 720, 48);
+
+    /**
+     * Fewer data segments than this in a chart point say nothing about loss: one resent of three
+     * would read as 33%.
+     */
+    private static final long MIN_SEGMENTS = 20L;
+
+    /**
+     * The retransmission chart's scale goes at least this high, so a trace of loss looks small.
+     */
+    private static final double MIN_LOSS_SCALE = 0.05;
+
+    private static final double PERCENT = 100.0;
+    private static final double ONE_DECIMAL_BELOW_PERCENT = 10.0;
+    private static final double TRACE_PERCENT = 0.1;
 
     /**
      * A device's latency "now": its lowest round trip over the last few minutes, so a device
@@ -250,6 +274,14 @@ public final class Index {
      * @param latency its lowest round trip over the last few minutes, e.g. "38 ms", or empty if
      *     it has sent no TCP traffic lately
      * @param latencyTypical the median of its per-minute lowest round trips over 24 hours, or empty
+     * @param internetLatency the lowest round trip from this server to the internet over the last
+     *     few minutes, timed by the device's TCP connects, or empty
+     * @param internetTypical the median of those per minute over 24 hours, or empty
+     * @param retransmitted the share of TCP data sent to it in the last 24 hours that had to be
+     *     sent again, e.g. "0.4%", or empty if too little was sent to tell
+     * @param connectionsOpen its TCP connections open right now
+     * @param connectionsOpened the TCP connections it opened in the last 24 hours
+     * @param mix its last 24 hours of traffic by protocol, biggest first; empty for none
      */
     public record Device(
             String id,
@@ -266,7 +298,58 @@ public final class Index {
             long authFailures,
             Sparkline traffic,
             String latency,
-            String latencyTypical) {
+            String latencyTypical,
+            String internetLatency,
+            String internetTypical,
+            String retransmitted,
+            long connectionsOpen,
+            long connectionsOpened,
+            List<Share> mix) {
+
+    }
+
+    /**
+     * One protocol's share of a device's traffic.
+     *
+     * @param name the protocol, e.g. "QUIC"
+     * @param style its CSS class
+     * @param percent its share, e.g. "38%"
+     * @param width its share as a CSS width, e.g. "38.2%"
+     * @param bytes how much, e.g. "1.2 GiB"
+     */
+    public record Share(
+            String name,
+            String style,
+            String percent,
+            String width,
+            String bytes) {
+
+    }
+
+    /**
+     * A device page's retransmission chart: bars of the share of TCP data resent.
+     *
+     * @param bars the bars' path, in {@link #STRIP_CHART}'s viewBox; empty for none
+     * @param summary what it shows, in words
+     */
+    public record LossChart(
+            String bars,
+            String summary) {
+
+    }
+
+    /**
+     * A device page's connections chart: TCP connections open (a line) and opened (bars), on one
+     * scale.
+     *
+     * @param open the points of the line of the most open at once
+     * @param opened the bars' path of connections opened per minute
+     * @param summary what it shows, in words
+     */
+    public record ConnectionsChart(
+            String open,
+            String opened,
+            String summary) {
 
     }
 
@@ -276,8 +359,10 @@ public final class Index {
      *
      * @param down the points of the line for traffic to the device
      * @param up the points of the line for traffic from it
-     * @param latency the path of the latency line, on its own scale, broken where nothing was
+     * @param latency the path of the line of latency to the device, broken where nothing was
      *     measured; empty for none
+     * @param internet the path of the line of latency to the internet, on the same scale as
+     *     {@code latency} (its own, not the traffic's); empty for none
      * @param summary the totals and peak, in words
      * @param peak the busiest minute's average rate, either way, e.g. "74.3 Mbit/s", or empty if
      *     there was no traffic
@@ -286,6 +371,7 @@ public final class Index {
             String down,
             String up,
             String latency,
+            String internet,
             String summary,
             String peak) {
 
@@ -367,6 +453,10 @@ public final class Index {
         final Activity.ClientSnapshot activity = vpnServer_.getActivity(id).orElseThrow();
         return page("templates/device.ftl", "devices", id + " · Espresso VPN", SC_OK)
                 .withAttr("device", device.get())
+                .withAttr("loss", lossChart(activity.segments(), STRIP_CHART))
+                .withAttr("connections", connectionsChart(activity.connectionsOpened(), activity.connectionsOpen(),
+                        STRIP_CHART))
+                .withAttr("strip", STRIP_CHART)
                 .withAttr("sas", sas)
                 .withAttr("packets", activity.packetsSent() + " / " + activity.packetsReceived())
                 .withAttr("events", events(activity.events()))
@@ -429,15 +519,19 @@ public final class Index {
                             .max(Comparator.comparing(VpnServer.SaView::created));
                     final long[] day = dayTotals(client.traffic());
                     final LatencyHistory.Snapshot latency = client.latency();
+                    final LatencyHistory.Snapshot internet = client.internetLatency();
                     return new Device(client.id(), sa.isPresent(), sa.map(VpnServer.SaView::postQuantum).orElse(false),
                             sa.map(VpnServer.SaView::virtualIp).orElse("-"),
                             sa.map(s -> peer(s.peer())).orElse("-"),
                             sa.map(s -> duration(Duration.between(s.created(), now))).orElse("-"),
                             bytes(day[0]), bytes(day[1]), bytes(client.bytesSent()), bytes(client.bytesReceived()),
-                            client.connections(), client.authFailures(), chart(client.traffic(), latency, chart),
-                            latency.recent(RECENT_LATENCY_MINUTES).stream().mapToObj(Index::milliseconds)
-                                    .findFirst().orElse(""),
-                            typical(latency).stream().mapToObj(Index::milliseconds).findFirst().orElse(""));
+                            client.connections(), client.authFailures(),
+                            chart(client.traffic(), latency, internet, chart),
+                            milliseconds(latency.recent(RECENT_LATENCY_MINUTES)), milliseconds(typical(latency)),
+                            milliseconds(internet.recent(RECENT_LATENCY_MINUTES)), milliseconds(typical(internet)),
+                            retransmitted(client.segments().day(Activity.SEGMENTS),
+                                    client.segments().day(Activity.RETRANSMITTED)),
+                            client.connectionsOpen().current(), client.connectionsOpened().day(0), mix(client.mix()));
                 })
                 .sorted(Comparator.comparing((Device d) -> !d.connected()).thenComparing(Device::id))
                 .collect(ImmutableList.toImmutableList());
@@ -588,18 +682,21 @@ public final class Index {
     /* package */ static Sparkline chart(
             final TrafficHistory.Snapshot traffic,
             final Chart chart) {
-        return chart(traffic, null, chart);
+        return chart(traffic, null, null, chart);
     }
 
     /**
-     * As {@link #chart(TrafficHistory.Snapshot, Chart)}, with the device's latency drawn over it
-     * on a scale of its own.
+     * As {@link #chart(TrafficHistory.Snapshot, Chart)}, with the device's latency drawn over it,
+     * to the device and to the internet, both on one scale of their own: where the two lines part
+     * shows which half of the path is slow.
      *
-     * @param latency the device's round trips, or null for no latency line
+     * @param latency the device's round trips, or null for no latency lines
+     * @param internet the round trips to the internet, or null for no such line
      */
     /* package */ static Sparkline chart(
             final TrafficHistory.Snapshot traffic,
             final LatencyHistory.Snapshot latency,
+            final LatencyHistory.Snapshot internet,
             final Chart chart) {
         final long[] down = downsample(traffic.sent(), chart.points());
         final long[] up = downsample(traffic.received(), chart.points());
@@ -616,33 +713,200 @@ public final class Index {
         final long busiestMinute = Math.max(max(traffic.sent()), max(traffic.received()));
         final String peakRate = busiestMinute > 0 ? rate(busiestMinute, 1) : "";
         final OptionalLong typical = latency != null ? typical(latency) : OptionalLong.empty();
+        final OptionalLong typicalInternet = internet != null ? typical(internet) : OptionalLong.empty();
+        final String internetSummary = (typical.isPresent() ? ", " : "; typical latency ")
+                + milliseconds(typicalInternet) + " to the internet";
         final String summary = "Last 24 hours: " + bytes(totalDown) + " down, " + bytes(totalUp) + " up"
                 + (busiestMinute > 0 ? "; busiest minute " + bytes(busiestMinute) + " (" + peakRate + ")" : "")
-                + (typical.isPresent() ? "; typical latency " + milliseconds(typical.getAsLong()) : "");
+                + (typical.isPresent() ? "; typical latency " + milliseconds(typical) + " to the device" : "")
+                + (typicalInternet.isPresent() ? internetSummary : "");
+        final long[] lowest = latency != null ? lowestPerPoint(latency, chart.points()) : new long[0];
+        final long[] lowestInternet = internet != null ? lowestPerPoint(internet, chart.points()) : new long[0];
+        final long highest = Math.max(highest(lowest), highest(lowestInternet));
         return new Sparkline(points(down, peak, chart), points(up, peak, chart),
-                latency != null ? latencyPath(latency, chart) : "", summary, peakRate);
+                latencyLine(lowest, highest, chart), latencyLine(lowestInternet, highest, chart), summary, peakRate);
     }
 
     /**
-     * The latency line: each chart point's lowest round trip, scaled to the highest of them, and
-     * broken (a new subpath) wherever there was none, so a quiet hour isn't drawn as zero.
+     * The share of data segments that were retransmissions, e.g. "0.4%", or empty if too few
+     * were sent to tell.
+     */
+    /* package */ static String retransmitted(
+            final long segments,
+            final long retransmitted) {
+        return segments < MIN_SEGMENTS ? "" : percent((double) retransmitted / segments);
+    }
+
+    /**
+     * A share as a percentage: "0%", "<0.1%", "0.4%", "12%".
+     */
+    /* package */ static String percent(
+            final double fraction) {
+        final double percent = fraction * PERCENT;
+        if (percent <= 0.0) {
+            return "0%";
+        }
+        if (percent < TRACE_PERCENT) {
+            return "<0.1%";
+        }
+        return String.format(Locale.US, percent < ONE_DECIMAL_BELOW_PERCENT ? "%.1f%%" : "%.0f%%", percent);
+    }
+
+    /**
+     * A device's traffic over the last 24 hours by protocol, biggest first, leaving out what it
+     * didn't use.
+     */
+    /* package */ static List<Share> mix(
+            final CounterHistory.Snapshot mix) {
+        final long total = Arrays.stream(Protocol.values()).mapToLong(p -> mix.day(p.ordinal())).sum();
+        if (total == 0L) {
+            return ImmutableList.of();
+        }
+        return Arrays.stream(Protocol.values())
+                .filter(p -> mix.day(p.ordinal()) > 0L)
+                .sorted(Comparator.comparingLong((Protocol p) -> mix.day(p.ordinal())).reversed())
+                .map(p -> {
+                    final double fraction = (double) mix.day(p.ordinal()) / total;
+                    final String name = p == Protocol.OTHER ? "Other" : p.name();
+                    return new Share(name, p.name().toLowerCase(Locale.US),
+                            fraction * PERCENT < 1.0 ? "<1%" : String.format(Locale.US, "%.0f%%", fraction * PERCENT),
+                            String.format(Locale.US, "%.1f%%", fraction * PERCENT), bytes(mix.day(p.ordinal())));
+                })
+                .collect(ImmutableList.toImmutableList());
+    }
+
+    /**
+     * Bars of each chart point's share of TCP data resent to the device, scaled to the worst of
+     * them but never below {@link #MIN_LOSS_SCALE}. Points with too little data to tell have none.
+     */
+    /* package */ static LossChart lossChart(
+            final CounterHistory.Snapshot segments,
+            final Chart chart) {
+        final long[] sent = downsample(segments.series(Activity.SEGMENTS), chart.points());
+        final long[] resent = downsample(segments.series(Activity.RETRANSMITTED), chart.points());
+        double worst = 0.0;
+        for (int i = 0; i < sent.length; i++) {
+            if (sent[i] >= MIN_SEGMENTS) {
+                worst = Math.max(worst, (double) resent[i] / sent[i]);
+            }
+        }
+        final double scale = Math.max(worst, MIN_LOSS_SCALE);
+        final double height = chart.height() - 2.0;
+        final double step = (double) chart.width() / (chart.points() - 1);
+        final StringBuilder bars = new StringBuilder();
+        for (int i = 0; i < sent.length; i++) {
+            if (sent[i] >= MIN_SEGMENTS && resent[i] > 0) {
+                final double y = 1.0 + height - (double) resent[i] / sent[i] * height / scale;
+                if (!bars.isEmpty()) {
+                    bars.append(' ');
+                }
+                bars.append(String.format(Locale.US, "M%.1f,%.1f V%.1f", i * step, 1.0 + height, y));
+            }
+        }
+        final long daySent = segments.day(Activity.SEGMENTS);
+        final long dayResent = segments.day(Activity.RETRANSMITTED);
+        final String summary;
+        if (daySent < MIN_SEGMENTS) {
+            summary = "Too little TCP data sent in the last 24 hours to tell";
+        } else if (dayResent == 0L) {
+            summary = "Nothing resent in the last 24 hours";
+        } else {
+            final int minutes = segments.series(Activity.SEGMENTS).size() / chart.points();
+            summary = retransmitted(daySent, dayResent) + " resent in the last 24 hours; worst " + minutes
+                    + " minutes " + percent(worst);
+        }
+        return new LossChart(bars.toString(), summary);
+    }
+
+    /**
+     * Each chart point's most TCP connections open at once (a line) and connections opened per
+     * minute (bars), on one scale.
+     */
+    /* package */ static ConnectionsChart connectionsChart(
+            final CounterHistory.Snapshot opened,
+            final GaugeHistory.Snapshot open,
+            final Chart chart) {
+        final List<Long> openedMinutes = opened.series(0);
+        final int perPoint = Math.max(1, openedMinutes.size() / chart.points());
+        final long[] openedPerPoint = downsample(openedMinutes, chart.points());
+        final long[] mostOpen = new long[chart.points()];
+        for (int i = 0; i < open.peaks().size(); i++) {
+            final int point = Math.min(chart.points() - 1, i / perPoint);
+            mostOpen[point] = Math.max(mostOpen[point], open.peaks().get(i));
+        }
+        final double[] openedPerMinute = Arrays.stream(openedPerPoint).mapToDouble(n -> (double) n / perPoint)
+                .toArray();
+        final double scale = Math.max(1.0, Math.max(Arrays.stream(mostOpen).max().orElse(0L),
+                Arrays.stream(openedPerMinute).max().orElse(0.0)));
+        final double height = chart.height() - 2.0;
+        final double step = (double) chart.width() / (chart.points() - 1);
+        final StringBuilder line = new StringBuilder();
+        final StringBuilder bars = new StringBuilder();
+        for (int i = 0; i < chart.points(); i++) {
+            if (i > 0) {
+                line.append(' ');
+            }
+            line.append(String.format(Locale.US, "%.1f,%.1f", i * step, 1.0 + height - mostOpen[i] * height / scale));
+            if (openedPerMinute[i] > 0.0) {
+                if (!bars.isEmpty()) {
+                    bars.append(' ');
+                }
+                bars.append(String.format(Locale.US, "M%.1f,%.1f V%.1f", i * step, 1.0 + height,
+                        1.0 + height - openedPerMinute[i] * height / scale));
+            }
+        }
+        final long peakOpen = open.peaks().stream().mapToLong(Long::longValue).max().orElse(0L);
+        final long busiest = max(openedMinutes);
+        final long day = opened.day(0);
+        final String summary = open.current() + " open now, at most " + peakOpen + " at once; " + day
+                + " opened in the last 24 hours" + (busiest > 0 ? ", " + busiest + " in the busiest minute" : "");
+        return new ConnectionsChart(line.toString(), bars.toString(), summary);
+    }
+
+    /**
+     * A latency line on its own scale: see {@link #latencyLine(long[], long, Chart)}.
      */
     /* package */ static String latencyPath(
             final LatencyHistory.Snapshot latency,
             final Chart chart) {
+        final long[] lowest = lowestPerPoint(latency, chart.points());
+        return latencyLine(lowest, highest(lowest), chart);
+    }
+
+    /**
+     * Each chart point's lowest round trip, or {@link LatencyHistory#NONE}.
+     */
+    private static long[] lowestPerPoint(
+            final LatencyHistory.Snapshot latency,
+            final int points) {
         final List<Long> minutes = latency.lowestMicros();
-        final long[] lowest = new long[chart.points()];
+        final long[] lowest = new long[points];
         Arrays.fill(lowest, LatencyHistory.NONE);
-        final int perPoint = Math.max(1, minutes.size() / chart.points());
+        final int perPoint = Math.max(1, minutes.size() / points);
         for (int i = 0; i < minutes.size(); i++) {
-            final int point = Math.min(chart.points() - 1, i / perPoint);
+            final int point = Math.min(points - 1, i / perPoint);
             final long micros = minutes.get(i);
             if (micros != LatencyHistory.NONE && (lowest[point] == LatencyHistory.NONE || micros < lowest[point])) {
                 lowest[point] = micros;
             }
         }
-        final long highest = Arrays.stream(lowest).max().orElse(LatencyHistory.NONE);
-        if (highest == LatencyHistory.NONE) {
+        return lowest;
+    }
+
+    private static long highest(
+            final long... lowest) {
+        return Arrays.stream(lowest).max().orElse(LatencyHistory.NONE);
+    }
+
+    /**
+     * A latency line: each chart point's lowest round trip, scaled to {@code highest}, and broken
+     * (a new subpath) wherever there was none, so a quiet hour isn't drawn as zero.
+     */
+    private static String latencyLine(
+            final long[] lowest,
+            final long highest,
+            final Chart chart) {
+        if (highest == LatencyHistory.NONE || Arrays.stream(lowest).allMatch(micros -> micros == LatencyHistory.NONE)) {
             return "";
         }
         final double height = chart.height() - 2.0;
@@ -687,6 +951,14 @@ public final class Index {
             final long micros) {
         final double millis = micros / MICROS_PER_MILLI;
         return String.format(Locale.US, millis < ONE_DECIMAL_BELOW_MILLIS ? "%.1f ms" : "%.0f ms", millis);
+    }
+
+    /**
+     * As {@link #milliseconds(long)}, or empty for nothing measured.
+     */
+    private static String milliseconds(
+            final OptionalLong micros) {
+        return micros.isPresent() ? milliseconds(micros.getAsLong()) : "";
     }
 
     private static long max(

@@ -28,6 +28,9 @@ package espresso.controllers;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
+import com.google.common.primitives.Longs;
+import espresso.engine.metrics.CounterHistory;
+import espresso.engine.metrics.GaugeHistory;
 import espresso.engine.metrics.LatencyHistory;
 import espresso.engine.metrics.ThroughputMeter;
 import espresso.engine.metrics.TrafficHistory;
@@ -35,6 +38,7 @@ import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.OptionalLong;
@@ -120,10 +124,103 @@ public final class IndexTest {
                 .startsWith("M0.0,6.2 L0.0,6.2 L2.0,6.2 L4.0,16.6 M192.0,16.6"));
         final List<Long> quiet = Collections.nCopies(TrafficHistory.BUCKETS, 0L);
         final Index.Sparkline line = Index.chart(new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, quiet,
-                quiet), latency, SMALL);
-        assertEquals("Last 24 hours: 0 B down, 0 B up; typical latency 25 ms", line.summary());
+                quiet), latency, null, SMALL);
+        assertEquals("Last 24 hours: 0 B down, 0 B up; typical latency 25 ms to the device", line.summary());
         assertEquals("", Index.latencyPath(new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS,
                 Collections.nCopies(TrafficHistory.BUCKETS, LatencyHistory.NONE)), SMALL));
+    }
+
+    @Test
+    public void bothLatencyLinesShareOneScale() {
+        final List<Long> device = Lists.newArrayList(Collections.nCopies(TrafficHistory.BUCKETS, LatencyHistory.NONE));
+        final List<Long> internet = Lists.newArrayList(device);
+        device.set(0, 10_000L);
+        internet.set(0, 40_000L);
+        final List<Long> quiet = Collections.nCopies(TrafficHistory.BUCKETS, 0L);
+        final Index.Sparkline line = Index.chart(new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, quiet,
+                quiet), new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, device),
+                new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, internet), SMALL);
+        // Both scaled to 40 ms x 1.25, in a height of 26: 40 ms at y 6.2, 10 ms at y 21.8.
+        assertEquals("M0.0,21.8 L0.0,21.8", line.latency());
+        assertEquals("M0.0,6.2 L0.0,6.2", line.internet());
+        assertTrue(line.summary().endsWith("; typical latency 10 ms to the device, 40 ms to the internet"));
+    }
+
+    @Test
+    public void percentagesStayReadable() {
+        assertEquals("0%", Index.percent(0.0));
+        assertEquals("<0.1%", Index.percent(0.0005));
+        assertEquals("0.4%", Index.percent(0.004));
+        assertEquals("12%", Index.percent(0.123));
+        assertEquals("", Index.retransmitted(19L, 5L));
+        assertEquals("0.4%", Index.retransmitted(1_000L, 4L));
+    }
+
+    @Test
+    public void lossBarsSkipPointsWithTooLittleData() {
+        // Five minutes per point: point 0 resent 10 of 100, point 1 only 10 sent, the last none resent.
+        final long[] sent = new long[TrafficHistory.BUCKETS];
+        final long[] resent = new long[TrafficHistory.BUCKETS];
+        sent[0] = 100L;
+        resent[0] = 10L;
+        sent[5] = 10L;
+        resent[5] = 5L;
+        sent[TrafficHistory.BUCKETS - 1] = 200L;
+        final Index.LossChart loss = Index.lossChart(counters(sent, resent), Index.STRIP_CHART);
+        // Height 46 inside the margins, scaled to the worst point's 10%.
+        assertEquals("M0.0,47.0 V1.0", loss.bars());
+        assertEquals("4.8% resent in the last 24 hours; worst 5 minutes 10%", loss.summary());
+        // A trace of loss is drawn against at least 5%.
+        resent[0] = 1L;
+        resent[5] = 0L;
+        assertEquals("M0.0,47.0 V37.8", Index.lossChart(counters(sent, resent), Index.STRIP_CHART).bars());
+        assertEquals("Nothing resent in the last 24 hours",
+                Index.lossChart(counters(sent, new long[TrafficHistory.BUCKETS]), Index.STRIP_CHART).summary());
+    }
+
+    @Test
+    public void connectionsShareOneScale() {
+        final long[] opened = new long[TrafficHistory.BUCKETS];
+        opened[0] = 10L;
+        opened[1] = 5L;
+        final List<Long> peaks = Lists.newArrayList(Collections.nCopies(TrafficHistory.BUCKETS, 0L));
+        peaks.set(0, 2L);
+        peaks.set(1, 6L);
+        final Index.ConnectionsChart connections = Index.connectionsChart(counters(opened),
+                new GaugeHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, peaks, 1L), Index.STRIP_CHART);
+        // Scaled to the 6 open: 15 opened in point 0's five minutes is 3 a minute, half way up.
+        assertTrue(connections.open().startsWith("0.0,1.0 2.5,47.0 "));
+        assertEquals("M0.0,47.0 V24.0", connections.opened());
+        assertEquals("1 open now, at most 6 at once; 15 opened in the last 24 hours, 10 in the busiest minute",
+                connections.summary());
+    }
+
+    @Test
+    public void mixIsBiggestFirstWithoutWhatWasntUsed() {
+        final long[] tcp = new long[TrafficHistory.BUCKETS];
+        final long[] udp = new long[TrafficHistory.BUCKETS];
+        final long[] quic = new long[TrafficHistory.BUCKETS];
+        tcp[0] = 600L;
+        udp[0] = 4L;
+        quic[TrafficHistory.BUCKETS - 1] = 396L;
+        final List<Index.Share> mix = Index.mix(counters(tcp, udp, quic, new long[TrafficHistory.BUCKETS]));
+        assertEquals(ImmutableList.of(
+                new Index.Share("TCP", "tcp", "60%", "60.0%", "600 B"),
+                new Index.Share("QUIC", "quic", "40%", "39.6%", "396 B"),
+                new Index.Share("UDP", "udp", "<1%", "0.4%", "4 B")), mix);
+        final long[] none = new long[TrafficHistory.BUCKETS];
+        assertTrue(Index.mix(counters(none, none, none, none)).isEmpty());
+    }
+
+    private static CounterHistory.Snapshot counters(
+            final long[]... series) {
+        final ImmutableList.Builder<List<Long>> lists = ImmutableList.builder();
+        final ImmutableList.Builder<Long> totals = ImmutableList.builder();
+        for (final long[] minutes : series) {
+            lists.add(Longs.asList(minutes));
+            totals.add(Arrays.stream(minutes).sum());
+        }
+        return new CounterHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, lists.build(), totals.build());
     }
 
     @Test

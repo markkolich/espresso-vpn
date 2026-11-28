@@ -31,6 +31,7 @@ import espresso.engine.ike.sa.IkeResponder;
 import espresso.engine.ike.sa.IkeSa;
 import espresso.engine.loop.Scheduler;
 import espresso.engine.net.Ipv4;
+import espresso.engine.net.NetStack;
 import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;
@@ -39,6 +40,7 @@ import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public final class ActivityTest {
@@ -63,27 +65,56 @@ public final class ActivityTest {
 
     @Test
     public void recordsRoundTripsForConfiguredClientsOnly() {
-        activity_.roundTrip("foo", 40_000L);
-        activity_.roundTrip("foo", 35_000L);
-        activity_.roundTrip("nobody", 1L);
-        activity_.roundTrip(null, 1L);
-        assertEquals(OptionalLong.of(35_000L), activity_.snapshot("foo").orElseThrow().latency().recent(1));
+        final NetStack.Meter foo = activity_.meter("foo");
+        foo.roundTrip(40_000L);
+        foo.roundTrip(35_000L);
+        foo.internetRoundTrip(18_000L);
+        foo.internetRoundTrip(21_000L);
+        assertSame(NetStack.Meter.NONE, activity_.meter("nobody"));
+        assertSame(NetStack.Meter.NONE, activity_.meter(null));
+        final Activity.ClientSnapshot snapshot = activity_.snapshot("foo").orElseThrow();
+        assertEquals(OptionalLong.of(35_000L), snapshot.latency().recent(1));
+        assertEquals(OptionalLong.of(18_000L), snapshot.internetLatency().recent(1));
         assertEquals(OptionalLong.empty(), activity_.snapshot("bar").orElseThrow().latency().recent(1));
     }
 
     @Test
+    public void countsRetransmissionsAndConnections() {
+        final NetStack.Meter foo = activity_.meter("foo");
+        foo.segments(10, 0);
+        foo.segments(5, 2);
+        foo.opened();
+        foo.opened();
+        foo.opened();
+        foo.closed();
+        now_.set(2 * TrafficHistory.BUCKET_MILLIS);
+        foo.closed();
+        final Activity.ClientSnapshot snapshot = activity_.snapshot("foo").orElseThrow();
+        assertEquals(15L, snapshot.segments().day(Activity.SEGMENTS));
+        assertEquals(2L, snapshot.segments().day(Activity.RETRANSMITTED));
+        assertEquals(3L, snapshot.connectionsOpened().totals().get(0));
+        assertEquals(1L, snapshot.connectionsOpen().current());
+        final List<Long> peaks = snapshot.connectionsOpen().peaks();
+        // Three open in the first minute; two held through the quiet one; then one.
+        assertEquals(ImmutableList.of(3L, 2L, 2L), peaks.subList(peaks.size() - 3, peaks.size()));
+    }
+
+    @Test
     public void countsTrafficPerClient() {
-        activity_.received("foo", 100);
-        activity_.received("foo", 50);
-        activity_.sent("foo", 1_000);
-        activity_.sent("nobody", 1_000);
-        activity_.received(null, 1);
+        activity_.received("foo", 100, Protocol.TCP);
+        activity_.received("foo", 50, Protocol.QUIC);
+        activity_.sent("foo", 1_000, Protocol.QUIC);
+        activity_.sent("nobody", 1_000, Protocol.TCP);
+        activity_.received(null, 1, Protocol.UDP);
         final Activity.ClientSnapshot foo = activity_.snapshot("foo").orElseThrow();
         assertEquals(150L, foo.bytesReceived());
         assertEquals(2L, foo.packetsReceived());
         assertEquals(1_000L, foo.bytesSent());
         assertEquals(1L, foo.packetsSent());
         assertEquals(150L, foo.traffic().received().get(foo.traffic().received().size() - 1));
+        assertEquals(100L, foo.mix().day(Protocol.TCP.ordinal()));
+        assertEquals(1_050L, foo.mix().day(Protocol.QUIC.ordinal()));
+        assertEquals(0L, foo.mix().day(Protocol.UDP.ordinal()));
         assertEquals(0L, activity_.snapshot("bar").orElseThrow().bytesSent());
         assertTrue(activity_.snapshot("nobody").isEmpty());
     }

@@ -12,8 +12,8 @@
   <title>${title}</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E☕️%3C/text%3E%3C/svg%3E">
   <style type="text/css">
-    :root { --fg: #1d1d1f; --muted: #6e6e73; --bg: #fff; --panel: #f5f5f7; --line: #d2d2d7; --ok: #1a7f37; --warn: #9a6700; --down: #0a66d8; --up: #c2410c; --rtt: #8250df; --accent: #0a66d8; }
-    @media (prefers-color-scheme: dark) { :root { --fg: #f5f5f7; --muted: #a1a1a6; --bg: #1c1c1e; --panel: #2c2c2e; --line: #3a3a3c; --ok: #3fb950; --warn: #d29922; --down: #58a6ff; --up: #f0883e; --rtt: #bc8cff; --accent: #58a6ff; } }
+    :root { --fg: #1d1d1f; --muted: #6e6e73; --bg: #fff; --panel: #f5f5f7; --line: #d2d2d7; --ok: #1a7f37; --warn: #9a6700; --down: #0a66d8; --up: #c2410c; --rtt: #8250df; --net: #0e7c86; --loss: #cf222e; --conn: #4d7c0f; --tcp: #4f46e5; --quic: #bf3989; --udp: #1a7f37; --accent: #0a66d8; }
+    @media (prefers-color-scheme: dark) { :root { --fg: #f5f5f7; --muted: #a1a1a6; --bg: #1c1c1e; --panel: #2c2c2e; --line: #3a3a3c; --ok: #3fb950; --warn: #d29922; --down: #58a6ff; --up: #f0883e; --rtt: #bc8cff; --net: #39c5cf; --loss: #ff7b72; --conn: #a3e635; --tcp: #a5b4fc; --quic: #f778ba; --udp: #3fb950; --accent: #58a6ff; } }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
     header { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--line); }
@@ -45,6 +45,7 @@
     .chart { display: block; width: 100%; height: 36px; overflow: visible; }
     .chart.big { height: 160px; }
     .chart.total { height: 72px; }
+    .chart.strip { height: 48px; }
     .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 16px 0 4px; }
     .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
     .tile-label { color: var(--muted); font-size: 12px; }
@@ -58,10 +59,27 @@
     .chart .down { stroke: var(--down); }
     .chart .up { stroke: var(--up); }
     .chart path.rtt { fill: none; stroke: var(--rtt); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+    .chart path.net { fill: none; stroke: var(--net); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1 3; vector-effect: non-scaling-stroke; }
+    .chart path.base { fill: none; stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+    .chart path.loss { fill: none; stroke: var(--loss); stroke-width: 2; vector-effect: non-scaling-stroke; }
+    .chart path.opened { fill: none; stroke: var(--conn); stroke-width: 2; opacity: .45; vector-effect: non-scaling-stroke; }
+    .chart .conn { stroke: var(--conn); }
+    .mix { display: flex; height: 14px; margin: 4px 0 8px; border-radius: 7px; overflow: hidden; background: var(--panel); }
+    .mix span { display: block; height: 100%; }
+    .mix-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; }
+    .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+    .tcp { background: var(--tcp); }
+    .quic { background: var(--quic); }
+    .udp { background: var(--udp); }
+    .other { background: var(--muted); }
+    .note { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
     .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-top: 4px; }
     .down-key { color: var(--down); }
     .up-key { color: var(--up); }
     .rtt-key { color: var(--rtt); }
+    .net-key { color: var(--net); }
+    .loss-key { color: var(--loss); }
+    .conn-key { color: var(--conn); }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 0 24px; }
     .scroll { overflow-x: auto; }
     table { border-collapse: collapse; width: 100%; }
@@ -105,7 +123,7 @@
 </#macro>
 
 <#macro chart line chart big=false size="">
-<svg class="chart<#if big> big</#if><#if size?has_content> ${size}</#if>" viewBox="0 0 ${chart.width?c} ${chart.height?c}" preserveAspectRatio="none" role="img" aria-label="${line.summary}"><title>${line.summary}</title><polyline class="up" points="${line.up}"/><polyline class="down" points="${line.down}"/><#if line.latency?has_content><path class="rtt" d="${line.latency}"/></#if></svg>
+<svg class="chart<#if big> big</#if><#if size?has_content> ${size}</#if>" viewBox="0 0 ${chart.width?c} ${chart.height?c}" preserveAspectRatio="none" role="img" aria-label="${line.summary}"><title>${line.summary}</title><polyline class="up" points="${line.up}"/><polyline class="down" points="${line.down}"/><#if line.internet?has_content><path class="net" d="${line.internet}"/></#if><#if line.latency?has_content><path class="rtt" d="${line.latency}"/></#if></svg>
 </#macro>
 
 <#macro events list showClient=true>

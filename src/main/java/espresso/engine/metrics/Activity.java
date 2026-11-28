@@ -33,6 +33,7 @@ import espresso.engine.ike.sa.IkeResponder;
 import espresso.engine.ike.sa.IkeSa;
 import espresso.engine.loop.Scheduler;
 import espresso.engine.net.Ipv4;
+import espresso.engine.net.NetStack;
 import espresso.util.Logs;
 
 import java.net.InetSocketAddress;
@@ -47,9 +48,10 @@ import java.util.Optional;
 import java.util.function.LongSupplier;
 
 /**
- * What each configured client has done since startup: traffic totals and history, round-trip
- * times, and a log of its connections and failed authentications. Everything is in memory and bounded, and is lost,
- * deliberately, when the server restarts.
+ * What each configured client has done since startup: traffic totals and history, its traffic
+ * mix, round-trip times to the device and to the internet, TCP retransmissions and connections,
+ * and a log of its connections and failed authentications. Everything is in memory and bounded,
+ * and is lost, deliberately, when the server restarts.
  *
  * <p>Only configured clients get an entry, created up front. Failed authentications for any
  * other identity share one log of their own, so a stranger trying identities cannot make this
@@ -64,6 +66,13 @@ public final class Activity implements IkeResponder.Listener {
      * Events kept per client, and for unknown identities.
      */
     public static final int MAX_EVENTS = 100;
+
+    /**
+     * The series of {@link ClientSnapshot#segments()}: data segments sent to the device, and how
+     * many of those were retransmissions.
+     */
+    public static final int SEGMENTS = 0;
+    public static final int RETRANSMITTED = 1;
 
     private final Scheduler scheduler_;
     private final LongSupplier wallClock_;
@@ -115,6 +124,14 @@ public final class Activity implements IkeResponder.Listener {
      * @param events the log, newest first
      * @param traffic the last 24 hours of traffic
      * @param latency the last 24 hours of round-trip times to the device
+     * @param internetLatency the last 24 hours of round-trip times from this server to the
+     *     internet, timed by the TCP connects made for the device
+     * @param segments the last 24 hours of TCP data segments sent to the device: series
+     *     {@link #SEGMENTS} and {@link #RETRANSMITTED}
+     * @param connectionsOpened the last 24 hours of TCP connections the device opened
+     * @param connectionsOpen the last 24 hours of the device's open TCP connections
+     * @param mix the last 24 hours of the device's traffic, both ways, by {@link Protocol}
+     *     (its ordinal is the series)
      */
     public record ClientSnapshot(
             String id,
@@ -126,7 +143,12 @@ public final class Activity implements IkeResponder.Listener {
             long authFailures,
             List<Event> events,
             TrafficHistory.Snapshot traffic,
-            LatencyHistory.Snapshot latency) {
+            LatencyHistory.Snapshot latency,
+            LatencyHistory.Snapshot internetLatency,
+            CounterHistory.Snapshot segments,
+            CounterHistory.Snapshot connectionsOpened,
+            GaugeHistory.Snapshot connectionsOpen,
+            CounterHistory.Snapshot mix) {
 
     }
 
@@ -134,11 +156,16 @@ public final class Activity implements IkeResponder.Listener {
      * Per-client state; the totals are kept here because Child SAs (and their counters) come
      * and go with every rekey and reconnection.
      */
-    private static final class Client {
+    private final class Client implements NetStack.Meter {
 
         private final String id_;
         private final TrafficHistory traffic_;
         private final LatencyHistory latency_;
+        private final LatencyHistory internetLatency_;
+        private final CounterHistory segments_;
+        private final CounterHistory connectionsOpened_;
+        private final GaugeHistory connectionsOpen_;
+        private final CounterHistory mix_;
         private final Deque<Event> events_ = new ArrayDeque<>(MAX_EVENTS);
         private long bytesReceived_;
         private long bytesSent_;
@@ -146,6 +173,7 @@ public final class Activity implements IkeResponder.Listener {
         private long packetsSent_;
         private long connections_;
         private long authFailures_;
+        private long open_;
 
         private Client(
                 final String id,
@@ -153,6 +181,49 @@ public final class Activity implements IkeResponder.Listener {
             id_ = id;
             traffic_ = new TrafficHistory(now);
             latency_ = new LatencyHistory(now);
+            internetLatency_ = new LatencyHistory(now);
+            segments_ = new CounterHistory(2, now);
+            connectionsOpened_ = new CounterHistory(1, now);
+            connectionsOpen_ = new GaugeHistory(now);
+            mix_ = new CounterHistory(Protocol.values().length, now);
+        }
+
+        // NetStack.Meter
+
+        @Override
+        public void roundTrip(
+                final long micros) {
+            latency_.add(scheduler_.now(), micros);
+        }
+
+        @Override
+        public void internetRoundTrip(
+                final long micros) {
+            internetLatency_.add(scheduler_.now(), micros);
+        }
+
+        @Override
+        public void segments(
+                final int segments,
+                final int retransmitted) {
+            final long now = scheduler_.now();
+            segments_.add(now, SEGMENTS, segments);
+            if (retransmitted > 0) {
+                segments_.add(now, RETRANSMITTED, retransmitted);
+            }
+        }
+
+        @Override
+        public void opened() {
+            final long now = scheduler_.now();
+            connectionsOpened_.add(now, 0, 1L);
+            connectionsOpen_.set(now, ++open_);
+        }
+
+        @Override
+        public void closed() {
+            open_ = Math.max(0L, open_ - 1);
+            connectionsOpen_.set(scheduler_.now(), open_);
         }
 
     }
@@ -174,41 +245,43 @@ public final class Activity implements IkeResponder.Listener {
 
     public void received(
             final String identity,
-            final int bytes) {
+            final int bytes,
+            final Protocol protocol) {
         final Client client = identity != null ? clients_.get(identity) : null;
         if (client != null) {
             final long now = scheduler_.now();
             client.bytesReceived_ += bytes;
             client.packetsReceived_++;
             client.traffic_.add(now, bytes, 0L);
+            client.mix_.add(now, protocol.ordinal(), bytes);
             throughput_.add(now, 0L, bytes);
         }
     }
 
     public void sent(
             final String identity,
-            final int bytes) {
+            final int bytes,
+            final Protocol protocol) {
         final Client client = identity != null ? clients_.get(identity) : null;
         if (client != null) {
             final long now = scheduler_.now();
             client.bytesSent_ += bytes;
             client.packetsSent_++;
             client.traffic_.add(now, 0L, bytes);
+            client.mix_.add(now, protocol.ordinal(), bytes);
             throughput_.add(now, bytes, 0L);
         }
     }
 
     /**
-     * A TCP round trip to the client, measured by the network stack: about one per round trip
-     * per busy flow.
+     * What a client's TCP flows measure goes here: round trips, retransmissions, connections.
+     *
+     * @param identity the client's identity; null or not a configured client for none
      */
-    public void roundTrip(
-            final String identity,
-            final long micros) {
+    public NetStack.Meter meter(
+            final String identity) {
         final Client client = identity != null ? clients_.get(identity) : null;
-        if (client != null) {
-            client.latency_.add(scheduler_.now(), micros);
-        }
+        return client != null ? client : NetStack.Meter.NONE;
     }
 
     // IkeResponder.Listener
@@ -306,10 +379,13 @@ public final class Activity implements IkeResponder.Listener {
 
     private ClientSnapshot toSnapshot(
             final Client client) {
+        final long now = scheduler_.now();
         return new ClientSnapshot(client.id_, client.bytesReceived_, client.bytesSent_, client.packetsReceived_,
                 client.packetsSent_, client.connections_, client.authFailures_,
-                ImmutableList.copyOf(client.events_).reverse(), client.traffic_.snapshot(scheduler_.now()),
-                client.latency_.snapshot(scheduler_.now()));
+                ImmutableList.copyOf(client.events_).reverse(), client.traffic_.snapshot(now),
+                client.latency_.snapshot(now), client.internetLatency_.snapshot(now), client.segments_.snapshot(now),
+                client.connectionsOpened_.snapshot(now), client.connectionsOpen_.snapshot(now),
+                client.mix_.snapshot(now));
     }
 
     private void log(

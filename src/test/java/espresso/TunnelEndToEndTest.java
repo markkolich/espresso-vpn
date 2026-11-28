@@ -135,7 +135,7 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
      * data, through the tunnel.
      */
     @Test
-    public void measuresLatencyFromTcpRoundTrips() throws Exception {
+    public void measuresLatencyConnectionsAndTheMixFromTcpFlows() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("carol", "carol-test-key-0123456789abcdef");
             final TunnelTcpClient tcp = new TunnelTcpClient(phone, phone.getVirtualIp(), 41500, GATEWAY, DNS_PORT);
@@ -146,13 +146,24 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
             tcp.close();
             assertTrue(tcp.awaitFin(), "the server's FIN never arrived");
 
-            final JsonNode lowest = getJson("/clients/carol/activity").get("latency").get("lowestMicros");
+            final JsonNode activity = getJson("/clients/carol/activity");
+            final JsonNode lowest = activity.get("latency").get("lowestMicros");
             final long newest = lowest.get(lowest.size() - 1).asLong();
             assertTrue(newest >= 0L, "no round trip was measured");
+            assertTrue(activity.get("segments").get("totals").get(0).asLong() >= 1L, "no data segment counted");
+            assertTrue(activity.get("connectionsOpened").get("totals").get(0).asLong() >= 1L,
+                    "no connection counted");
+            assertTrue(activity.get("mix").get("totals").get(0).asLong() > 0L, "no TCP bytes in the mix");
             final String metrics = getPage("/metrics").body();
             assertTrue(metrics.contains("# TYPE espresso_client_round_trip_seconds gauge\n"));
             assertTrue(metrics.contains("espresso_client_round_trip_seconds{client=\"carol\"} "));
-            assertTrue(getPage("/devices/carol").body().contains("<path class=\"rtt\" d=\"M"));
+            assertTrue(metrics.contains("espresso_client_tcp_segments_sent_total{client=\"carol\"} "));
+            assertTrue(metrics.contains("espresso_client_tcp_connections_opened_total{client=\"carol\"} "));
+            assertTrue(metrics.contains("espresso_client_protocol_bytes_total{client=\"carol\",protocol=\"tcp\"} "));
+            final String page = getPage("/devices/carol").body();
+            assertTrue(page.contains("<path class=\"rtt\" d=\"M"));
+            assertTrue(page.contains("<polyline class=\"conn\" points=\""));
+            assertTrue(page.contains("<div class=\"mix\"><span class=\"tcp\""));
         }
     }
 

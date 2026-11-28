@@ -22,7 +22,7 @@
   </div>
   </#if>
 
-  <h2>Devices <span class="muted">&middot; last 24 hours, <span class="down-key">down</span>, <span class="up-key">up</span> and <span class="rtt-key">latency</span></span></h2>
+  <h2>Devices <span class="muted">&middot; last 24 hours, <span class="down-key">down</span>, <span class="up-key">up</span>, and latency <span class="rtt-key">to the device</span> and <span class="net-key">to the internet</span></span></h2>
   <#if devices?has_content>
   <div class="devices">
     <#list devices as d>
@@ -30,7 +30,7 @@
       <div class="device-head">
         <span><span class="dot<#if d.connected> on</#if>"></span><a href="${base}devices/${d.id?url}"><strong>${d.id}</strong></a></span>
         <#if d.postQuantum><span class="pill pq">post-quantum</span></#if>
-        <span class="totals"><span class="down-key">${d.downDay} down</span> &middot; <span class="up-key">${d.upDay} up</span><#if d.latency?has_content> &middot; <span class="rtt-key">${d.latency}</span></#if></span>
+        <span class="totals"><span class="down-key">${d.downDay} down</span> &middot; <span class="up-key">${d.upDay} up</span><#if d.latency?has_content> &middot; <span class="rtt-key" title="Latency to the device">${d.latency}</span></#if><#if d.internetLatency?has_content> &middot; <span class="net-key" title="Latency to the internet">${d.internetLatency}</span></#if></span>
       </div>
       <@l.chart line=d.traffic chart=chart/>
     </div>

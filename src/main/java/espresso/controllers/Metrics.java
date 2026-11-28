@@ -36,6 +36,7 @@ import curacao.freemarker.entities.Utf8TextEntity;
 import espresso.components.vpn.VpnServer;
 import espresso.engine.metrics.Activity;
 import espresso.engine.metrics.PrometheusText;
+import espresso.engine.metrics.Protocol;
 
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
@@ -43,6 +44,7 @@ import java.lang.management.MemoryMXBean;
 import java.lang.management.MemoryUsage;
 import java.lang.management.OperatingSystemMXBean;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.ToLongFunction;
@@ -159,6 +161,30 @@ public final class Metrics {
                 + RECENT_LATENCY_MINUTES + " minutes; absent if it sent no TCP traffic then.");
         clients.forEach(c -> c.latency().recent(RECENT_LATENCY_MINUTES)
                 .ifPresent(micros -> out.sample(roundTrip, label(c), micros / MICROS_PER_SECOND)));
+        final String internet = "espresso_client_internet_round_trip_seconds";
+        out.metric(internet, GAUGE, "The quickest TCP connect to a server for the client over the last "
+                + RECENT_LATENCY_MINUTES + " minutes: a round trip to the internet; absent if it opened none then.");
+        clients.forEach(c -> c.internetLatency().recent(RECENT_LATENCY_MINUTES)
+                .ifPresent(micros -> out.sample(internet, label(c), micros / MICROS_PER_SECOND)));
+        perClient(out, clients, "espresso_client_tcp_segments_sent_total",
+                "TCP data segments sent to the client, retransmissions included.",
+                c -> c.segments().totals().get(Activity.SEGMENTS));
+        perClient(out, clients, "espresso_client_tcp_segments_retransmitted_total",
+                "TCP data segments sent to the client again because it didn't acknowledge them.",
+                c -> c.segments().totals().get(Activity.RETRANSMITTED));
+        final String open = "espresso_client_tcp_connections";
+        out.metric(open, GAUGE, "The client's TCP connections open right now.");
+        clients.forEach(c -> out.sample(open, label(c), c.connectionsOpen().current()));
+        perClient(out, clients, "espresso_client_tcp_connections_opened_total", "TCP connections the client opened.",
+                c -> c.connectionsOpened().totals().get(0));
+        final String mix = "espresso_client_protocol_bytes_total";
+        out.metric(mix, COUNTER, "Inner bytes to and from the client, by protocol (QUIC is UDP to port 443).");
+        clients.forEach(c -> {
+            for (final Protocol protocol : Protocol.values()) {
+                out.sample(mix, ImmutableMap.of(CLIENT, c.id(), "protocol", protocol.name().toLowerCase(Locale.US)),
+                        c.mix().totals().get(protocol.ordinal()));
+            }
+        });
     }
 
     private static void perClient(

@@ -98,10 +98,21 @@ public final class NetStack {
         Cidr.parse("240.0.0.0/4"),
     };
 
+    /**
+     * Destinations on a local network, home or carrier: a connect to them says nothing about the
+     * internet, and their sub-millisecond round trips would hide every real one.
+     */
+    private static final Cidr[] LOCAL = {
+        Cidr.parse("10.0.0.0/8"),
+        Cidr.parse("100.64.0.0/10"),
+        Cidr.parse("172.16.0.0/12"),
+        Cidr.parse("192.168.0.0/16"),
+    };
+
     private final NettyLoop loop_;
     private final Settings settings_;
     private final ClientSink sink_;
-    private final RoundTripSink roundTrips_;
+    private final Meters meters_;
     private final int gateway_;
     private final Stats stats_ = new Stats();
 
@@ -132,20 +143,76 @@ public final class NetStack {
     }
 
     /**
-     * Where TCP round-trip times to clients go, as each flow measures them.
+     * What one client's TCP flows measure, for its activity. Each flow asks for its client's meter
+     * once, when it opens, and keeps it: the per-segment calls need no lookup, and a flow closed
+     * after its client's tunnel is gone is still counted against that client.
      */
-    @FunctionalInterface
-    public interface RoundTripSink {
+    public interface Meter {
 
         /**
-         * A round trip one flow measured.
+         * A meter that counts nothing, for a client nobody keeps activity for.
+         */
+        Meter NONE = new Meter() {
+        };
+
+        /**
+         * A round trip to the device.
          *
-         * @param clientIp the client's virtual IP
          * @param micros the time from sending a segment to the client to its ACK, in microseconds
          */
-        void roundTrip(
-                int clientIp,
-                long micros);
+        default void roundTrip(
+                final long micros) {
+        }
+
+        /**
+         * A round trip to the internet: how long an upstream TCP connect took, which is about one
+         * round trip from this server to the remote one.
+         *
+         * @param micros the connect time, in microseconds
+         */
+        default void internetRoundTrip(
+                final long micros) {
+        }
+
+        /**
+         * Data segments sent to the client.
+         *
+         * @param segments how many, retransmissions included
+         * @param retransmitted how many of those were retransmissions
+         */
+        default void segments(
+                final int segments,
+                final int retransmitted) {
+        }
+
+        /**
+         * A TCP flow opened.
+         */
+        default void opened() {
+        }
+
+        /**
+         * A TCP flow closed; every {@link #opened()} is matched by one.
+         */
+        default void closed() {
+        }
+
+    }
+
+    /**
+     * Where each client's {@link Meter} comes from.
+     */
+    @FunctionalInterface
+    public interface Meters {
+
+        /**
+         * The meter for a client.
+         *
+         * @param clientIp the client's virtual IP
+         * @return its meter, or {@link Meter#NONE}
+         */
+        Meter forClient(
+                int clientIp);
 
     }
 
@@ -225,11 +292,11 @@ public final class NetStack {
             final NettyLoop loop,
             final Settings settings,
             final ClientSink sink,
-            final RoundTripSink roundTrips) {
+            final Meters meters) {
         loop_ = loop;
         settings_ = settings;
         sink_ = sink;
-        roundTrips_ = roundTrips;
+        meters_ = meters;
         gateway_ = settings.pool().network() + 1;
     }
 
@@ -313,8 +380,10 @@ public final class NetStack {
             sendReset(key, segment);
             return;
         }
-        final TcpFlow flow = new TcpFlow(this, key, upstream, segment);
+        final TcpFlow flow = new TcpFlow(this, key, upstream, segment, meters_.forClient(key.clientIp()),
+                isInternet(key.remoteIp()));
         tcp_.put(key, flow);
+        flow.getMeter().opened();
         stats_.tcpFlowsOpened_.increment();
         stats_.tcpFlows_ = tcp_.size();
         flow.connect();
@@ -425,6 +494,23 @@ public final class NetStack {
         return new InetSocketAddress(Ipv4.toInetAddress(address), port);
     }
 
+    /**
+     * Whether a connect to {@code address} measures a round trip to the internet: not the
+     * gateway, whose DNS and admin API are on this host, and not a local network.
+     */
+    /* package */ boolean isInternet(
+            final int address) {
+        if (address == gateway_) {
+            return false;
+        }
+        for (final Cidr local : LOCAL) {
+            if (local.contains(address)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private boolean reserveFlow(
             final int clientIp) {
         final int count = flowsPerClient_.getOrDefault(clientIp, 0);
@@ -504,12 +590,6 @@ public final class NetStack {
         return System.nanoTime();
     }
 
-    /* package */ void roundTrip(
-            final int clientIp,
-            final long micros) {
-        roundTrips_.roundTrip(clientIp, micros);
-    }
-
     /* package */ Cancellable schedule(
             final long delayMillis,
             final Runnable task) {
@@ -560,6 +640,7 @@ public final class NetStack {
             final TcpFlow flow) {
         waitingForBudget_.remove(flow);
         if (tcp_.remove(flow.getKey(), flow)) {
+            flow.getMeter().closed();
             releaseFlow(flow.getKey().clientIp());
             stats_.tcpFlows_ = tcp_.size();
         }

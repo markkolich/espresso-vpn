@@ -54,9 +54,11 @@ import java.net.InetSocketAddress;
  * in-order data from the client, advertising as its window the room left in the upstream
  * socket's outbound buffer, so a slow server slows the client instead of filling memory.
  *
- * <p>Its round-trip samples, the handshake's and those RFC 6298 times for the RTO, also go to
- * the stack as the device's latency: the time from a segment leaving Espresso to the device's
- * ACK, over the tunnel and whatever link the device is on.
+ * <p>What it measures goes to its client's {@link NetStack.Meter}: its round-trip samples, the
+ * handshake's and those RFC 6298 times for the RTO, as the device's latency (the time from a
+ * segment leaving Espresso to the device's ACK, over the tunnel and whatever link the device is
+ * on); the upstream connect's time as the internet's; and how many data segments it sent, and
+ * how many of them again, as the device's loss.
  *
  * <p>Confined to the event loop.
  */
@@ -104,6 +106,9 @@ final class TcpFlow {
     private final NetStack stack_;
     private final FlowKey key_;
     private final InetSocketAddress upstream_;
+    private final NetStack.Meter meter_;
+    // Whether the upstream connect's time is a round trip to the internet.
+    private final boolean timeConnect_;
     private final ByteBuf sendBuffer_ = Unpooled.buffer();
 
     private State state_ = State.CONNECTING;
@@ -159,10 +164,14 @@ final class TcpFlow {
             final NetStack stack,
             final FlowKey key,
             final InetSocketAddress upstream,
-            final TcpSegment syn) {
+            final TcpSegment syn,
+            final NetStack.Meter meter,
+            final boolean timeConnect) {
         stack_ = stack;
         key_ = key;
         upstream_ = upstream;
+        meter_ = meter;
+        timeConnect_ = timeConnect;
         rcvNxt_ = syn.sequence() + 1;
         // A SYN's window is never scaled.
         clientWindow_ = syn.window();
@@ -181,6 +190,10 @@ final class TcpFlow {
         return key_;
     }
 
+    /* package */ NetStack.Meter getMeter() {
+        return meter_;
+    }
+
     /* package */ long getLastActivity() {
         return lastActivity_;
     }
@@ -190,12 +203,16 @@ final class TcpFlow {
     }
 
     /* package */ void connect() {
+        final long started = stack_.nanoTime();
         final ChannelFuture future = stack_.tcpBootstrap(new UpstreamHandler()).connect(upstream_);
         channel_ = future.channel();
         future.addListener(f -> {
             if (state_ == State.CLOSED) {
                 channel_.close();
             } else if (f.isSuccess()) {
+                if (timeConnect_) {
+                    meter_.internetRoundTrip(micros(started));
+                }
                 state_ = State.SYN_RECEIVED;
                 sendSynAck();
                 armRetransmitTimer();
@@ -363,16 +380,25 @@ final class TcpFlow {
         final int window = Math.min(clientWindow_, cwnd_);
 
         if (clientWindow_ == 0 && unsent > 0 && sndNxt_ == sndUna_) {
-            // Zero window probe: one byte, retransmitted with backoff until the window opens.
+            // Zero window probe: one byte, retransmitted with backoff until the window opens. Not
+            // counted as loss: the client is slow, not its link.
             sendData(1, inFlight);
             armRetransmitTimer();
             return;
         }
+        int segments = 0;
+        int retransmitted = 0;
         while (unsent > 0 && inFlight < window) {
             final int length = Math.min(Math.min(mss_, unsent), window - inFlight);
-            sendData(length, inFlight);
+            if (sendData(length, inFlight)) {
+                retransmitted++;
+            }
+            segments++;
             inFlight += length;
             unsent -= length;
+        }
+        if (segments > 0) {
+            meter_.segments(segments, retransmitted);
         }
         if (upstreamEof_ && unsent == 0) {
             finSeq_ = sndNxt_;
@@ -393,13 +419,19 @@ final class TcpFlow {
         return segment.window() << clientWindowScale_;
     }
 
-    private void sendData(
+    /**
+     * Sends {@code length} bytes from the send buffer.
+     *
+     * @return true if this resends data sent before, after a retransmission timeout
+     */
+    private boolean sendData(
             final int length,
             final int offsetFromUna) {
         final int seq = sndUna_ + offsetFromUna;
+        final boolean retransmission = seqGt(sndMax_, seq);
         // Only new data is timed: the ACK of a retransmission can't say which copy arrived
         // (Karn's algorithm, RFC 6298 3).
-        if (!timing_ && !seqGt(sndMax_, seq)) {
+        if (!timing_ && !retransmission) {
             timing_ = true;
             timedSeq_ = seq;
             timedAt_ = stack_.now();
@@ -416,6 +448,7 @@ final class TcpFlow {
         if (seqGt(seq + length, sndMax_)) {
             sndMax_ = seq + length;
         }
+        return retransmission;
     }
 
     private void retransmitFirst() {
@@ -425,6 +458,7 @@ final class TcpFlow {
             final byte[] payload = new byte[Math.min(mss_, buffered)];
             sendBuffer_.getBytes(sendBuffer_.readerIndex(), payload);
             sendSegment(sndUna_, rcvNxt_, TcpSegment.ACK | TcpSegment.PSH, payload);
+            meter_.segments(1, 1);
         } else if (finSent_ && !finAcked_) {
             sendSegment(finSeq_, rcvNxt_, TcpSegment.FIN | TcpSegment.ACK, new byte[0]);
         }
@@ -487,7 +521,15 @@ final class TcpFlow {
 
     private void roundTrip(
             final long sentNanos) {
-        stack_.roundTrip(key_.clientIp(), (stack_.nanoTime() - sentNanos) / NANOS_PER_MICRO);
+        meter_.roundTrip(micros(sentNanos));
+    }
+
+    /**
+     * The time since {@code startedNanos}, in microseconds.
+     */
+    private long micros(
+            final long startedNanos) {
+        return (stack_.nanoTime() - startedNanos) / NANOS_PER_MICRO;
     }
 
     private void armRetransmitTimer() {
