@@ -119,6 +119,7 @@ public final class NetStack {
     private final Map<FlowKey, TcpFlow> tcp_ = Maps.newHashMap();
     private final Map<FlowKey, UdpFlow> udp_ = Maps.newHashMap();
     private final Map<Integer, Integer> flowsPerClient_ = Maps.newHashMap();
+    private final Hostnames hostnames_ = new Hostnames();
 
     /**
      * TCP data held right now across every flow: unacknowledged data for clients plus data
@@ -213,6 +214,49 @@ public final class NetStack {
          */
         Meter forClient(
                 int clientIp);
+
+    }
+
+    /**
+     * One of a client's open flows, for its live connections view.
+     *
+     * @param protocol "TCP", "UDP" or "QUIC" (UDP to port 443)
+     * @param state "connecting", "open", "closing" (one side has closed) or "closed" (lingering
+     *     for a retransmitted FIN); UDP flows are always "open"
+     * @param clientPort the client's port
+     * @param remoteIp where it goes
+     * @param remotePort the port it goes to
+     * @param host the server's name, or empty if unknown: from TLS, else from the client's DNS
+     * @param hostSource where {@code host} came from: {@link #FROM_TLS}, {@link #FROM_DNS}, or
+     *     empty
+     * @param bytesFromClient bytes the client sent on it
+     * @param bytesToClient bytes sent to the client on it
+     * @param lowestRttMicros its lowest round trip to the device, or -1 if none was measured
+     * @param connectMicros how long the upstream connect took, a round trip to the server, or -1
+     * @param segments data segments sent to the client (TCP)
+     * @param retransmitted how many of those were sent again
+     * @param ageMillis how long ago it opened
+     * @param idleMillis how long since it last carried anything
+     */
+    public record Connection(
+            String protocol,
+            String state,
+            int clientPort,
+            int remoteIp,
+            int remotePort,
+            String host,
+            String hostSource,
+            long bytesFromClient,
+            long bytesToClient,
+            long lowestRttMicros,
+            long connectMicros,
+            long segments,
+            long retransmitted,
+            long ageMillis,
+            long idleMillis) {
+
+        public static final String FROM_TLS = "tls";
+        public static final String FROM_DNS = "dns";
 
     }
 
@@ -348,6 +392,53 @@ public final class NetStack {
         ImmutableList.copyOf(udp_.values()).stream()
                 .filter(flow -> flow.getKey().clientIp() == clientIp)
                 .forEach(UdpFlow::close);
+        hostnames_.forget(clientIp);
+    }
+
+    /**
+     * A client's open flows, TCP then UDP, for its live connections view. DNS lookups are left
+     * out: each is a flow of its own, lasting a few seconds.
+     */
+    public List<Connection> connections(
+            final int clientIp) {
+        final long now = now();
+        final ImmutableList.Builder<Connection> connections = ImmutableList.builder();
+        tcp_.values().stream()
+                .filter(flow -> flow.getKey().clientIp() == clientIp)
+                .forEach(flow -> connections.add(flow.connection(now, nameOf(flow.getKey()))));
+        udp_.values().stream()
+                .filter(flow -> flow.getKey().clientIp() == clientIp && !flow.isDns())
+                .forEach(flow -> connections.add(flow.connection(now, nameOf(flow.getKey()))));
+        return connections.build();
+    }
+
+    /**
+     * How many DNS lookups a client has in flight.
+     */
+    public int dnsLookups(
+            final int clientIp) {
+        return (int) udp_.values().stream()
+                .filter(flow -> flow.getKey().clientIp() == clientIp && flow.isDns())
+                .count();
+    }
+
+    /**
+     * The name a flow's destination goes by: this server's own services, or what the client's
+     * DNS said; null if unknown.
+     */
+    private String nameOf(
+            final FlowKey key) {
+        if (key.remoteIp() == gateway_) {
+            return key.remotePort() == HTTP_PORT ? "Espresso admin" : key.remotePort() == DNS_PORT ? "Espresso DNS"
+                    : null;
+        }
+        return hostnames_.lookup(key.clientIp(), key.remoteIp());
+    }
+
+    /* package */ void learnHostnames(
+            final int clientIp,
+            final byte[] response) {
+        hostnames_.learn(clientIp, response);
     }
 
     // TCP

@@ -484,6 +484,22 @@ public final class VpnServer implements CuracaoComponent {
         return loop_.call(() -> activity_.snapshot(clientId), CALL_TIMEOUT_MILLIS);
     }
 
+    public Connections getConnections(
+            final String clientId) throws Exception {
+        return loop_.call(() -> {
+            final List<Integer> virtualIps = registry_.findActive(clientId).stream()
+                    .map(IkeSa::getVirtualIp)
+                    .filter(ip -> ip != 0)
+                    .distinct()
+                    .collect(ImmutableList.toImmutableList());
+            return new Connections(
+                    virtualIps.stream()
+                            .flatMap(ip -> netStack_.connections(ip).stream())
+                            .collect(ImmutableList.toImmutableList()),
+                    virtualIps.stream().mapToInt(netStack_::dnsLookups).sum());
+        }, CALL_TIMEOUT_MILLIS);
+    }
+
     /**
      * The newest {@code limit} connection and authentication events, of every client and of
      * unknown identities, newest first.
@@ -544,6 +560,19 @@ public final class VpnServer implements CuracaoComponent {
                                     .collect(ImmutableList.toImmutableList())))
                     .collect(ImmutableList.toImmutableList());
         }, CALL_TIMEOUT_MILLIS);
+    }
+
+    /**
+     * A client's open connections right now, over each of its tunnels (a rekey briefly leaves
+     * two), and its DNS lookups in flight.
+     *
+     * @param connections the connections, TCP then UDP
+     * @param dnsLookups DNS lookups in flight, which the connections leave out
+     */
+    public record Connections(
+            List<NetStack.Connection> connections,
+            int dnsLookups) {
+
     }
 
     /**

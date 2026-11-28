@@ -29,6 +29,8 @@ package espresso;
 import com.kolich.buildversion.BuildVersion;
 import curacao.jetty12.CuracaoJettyServer;
 import espresso.util.AdminAddress;
+import org.eclipse.jetty.ee11.servlet.ResourceServlet;
+import org.eclipse.jetty.ee11.servlet.ServletHolder;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.util.component.LifeCycle;
@@ -53,6 +55,22 @@ public final class Application {
     private static final String CONTEXT_PATH = "/espresso";
 
     private static final String THREAD_NAME_FORMAT = "jetty-espresso-%d";
+
+    /**
+     * Static files, from {@code src/main/webapp/static} ({@code webapp/static} in the fat JAR), as
+     * in Onyx. Pages ask for them with the build number in the query string, so a new build is
+     * fetched at once however long the old one may be cached.
+     */
+    private static final String STATIC_PATH_SPEC = "/static/*";
+    private static final String STATIC_CACHE_CONTROL = "public,max-age=3600";
+    private static final String STATIC_SERVLET_DIR_ALLOWED = "dirAllowed";
+    private static final String STATIC_SERVLET_CACHE_CONTROL = "cacheControl";
+    private static final String STATIC_SERVLET_PATH_INFO_ONLY = "pathInfoOnly";
+
+    /**
+     * After the Curacao dispatcher, which is 1.
+     */
+    private static final int STATIC_SERVLET_INIT_ORDER = 2;
 
     @Option(names = {"--host"}, paramLabel = "HOST", description = "HTTP admin API host.",
             defaultValue = "127.0.0.1")
@@ -94,6 +112,7 @@ public final class Application {
                 .setThreadNameFormat(THREAD_NAME_FORMAT)
                 .setHost(host)
                 .setPort(port)
+                .addServlet(staticFiles(), STATIC_PATH_SPEC)
                 .customizeServer(server -> {
                     server.addEventListener(new LifeCycle.Listener() {
                         @Override
@@ -104,6 +123,20 @@ public final class Application {
                     });
                 })
                 .build();
+    }
+
+    private static ServletHolder staticFiles() {
+        final ServletHolder staticFiles = new ServletHolder(ResourceServlet.class);
+        // At startup, not on the first request for a file: a broken base resource fails the boot
+        // instead of a page later.
+        staticFiles.setInitOrder(STATIC_SERVLET_INIT_ORDER);
+        // Jetty's static file servlet lists directories unless told not to.
+        staticFiles.setInitParameter(STATIC_SERVLET_DIR_ALLOWED, Boolean.FALSE.toString());
+        staticFiles.setInitParameter(STATIC_SERVLET_CACHE_CONTROL, STATIC_CACHE_CONTROL);
+        // Resolve the whole path within the context ("/static/espresso.js"), not only the part after
+        // "/static", which would look for every file one directory too high.
+        staticFiles.setInitParameter(STATIC_SERVLET_PATH_INFO_ONLY, Boolean.FALSE.toString());
+        return staticFiles;
     }
 
     /**

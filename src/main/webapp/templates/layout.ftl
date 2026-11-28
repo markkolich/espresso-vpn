@@ -8,7 +8,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <#if refresh><meta http-equiv="refresh" content="10"></#if>
+  <#if refresh><noscript><meta http-equiv="refresh" content="10"></noscript></#if>
+  <script src="${base}static/espresso.js?v=${buildVersion.getBuildNumber()?url}" defer></script>
   <title>${title}</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E☕️%3C/text%3E%3C/svg%3E">
   <style type="text/css">
@@ -73,6 +74,19 @@
     .udp { background: var(--udp); }
     .other { background: var(--muted); }
     .note { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
+    .conns { font-size: 13px; }
+    .conns th[data-sort] { cursor: pointer; user-select: none; }
+    .conns th.sorted { color: var(--fg); }
+    .conns th.sorted::after { content: " \2195"; }
+    .conns .num { text-align: right; white-space: nowrap; }
+    .conns td { line-height: 1.35; }
+    .conns strong { word-break: break-all; }
+    .tcp-pill { border-color: var(--tcp); color: var(--tcp); }
+    .udp-pill { border-color: var(--udp); color: var(--udp); }
+    .quic-pill { border-color: var(--quic); color: var(--quic); }
+    .live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); margin-right: 6px; animation: pulse 2s ease-in-out infinite; }
+    @keyframes pulse { 50% { opacity: .3; } }
+    @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
     .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-top: 4px; }
     .down-key { color: var(--down); }
     .up-key { color: var(--up); }
@@ -97,7 +111,7 @@
     @media (max-width: 600px) { .bar, main, footer { padding-left: 16px; padding-right: 16px; } th, td { padding: 6px; } }
   </style>
 </head>
-<body>
+<body<#if refresh> data-refresh="10000"</#if>>
   <header>
     <div class="bar">
       <a class="brand" href="${base}">☕️ Espresso VPN</a>

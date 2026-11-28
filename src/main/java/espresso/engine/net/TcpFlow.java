@@ -42,6 +42,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.net.InetSocketAddress;
+import java.util.Arrays;
 
 /**
  * One TCP connection from a VPN client, terminated in userspace and relayed over an ordinary
@@ -58,7 +59,8 @@ import java.net.InetSocketAddress;
  * handshake's and those RFC 6298 times for the RTO, as the device's latency (the time from a
  * segment leaving Espresso to the device's ACK, over the tunnel and whatever link the device is
  * on); the upstream connect's time as the internet's; and how many data segments it sent, and
- * how many of them again, as the device's loss.
+ * how many of them again, as the device's loss. It also keeps its own counts of all of these, and
+ * the server name from the client's TLS ClientHello, for the device's live connections.
  *
  * <p>Confined to the event loop.
  */
@@ -160,6 +162,20 @@ final class TcpFlow {
 
     private long lastActivity_;
 
+    // For the live connections view.
+    private final long openedAt_;
+    private long bytesFromClient_;
+    private long bytesToClient_;
+    private long segmentsSent_;
+    private long segmentsRetransmitted_;
+    private long lowestRttMicros_ = -1L;
+    private long connectMicros_ = -1L;
+    // The connection's first bytes, until the TLS server name in them is known (or isn't there).
+    private byte[] hello_;
+    private int helloLength_;
+    private boolean helloDone_;
+    private String serverName_;
+
     /* package */ TcpFlow(
             final NetStack stack,
             final FlowKey key,
@@ -184,6 +200,7 @@ final class TcpFlow {
         sndNxt_ = iss_ + 1;
         sndMax_ = sndNxt_;
         lastActivity_ = stack.now();
+        openedAt_ = lastActivity_;
     }
 
     /* package */ FlowKey getKey() {
@@ -210,8 +227,9 @@ final class TcpFlow {
             if (state_ == State.CLOSED) {
                 channel_.close();
             } else if (f.isSuccess()) {
+                connectMicros_ = micros(started);
                 if (timeConnect_) {
-                    meter_.internetRoundTrip(micros(started));
+                    meter_.internetRoundTrip(connectMicros_);
                 }
                 state_ = State.SYN_RECEIVED;
                 sendSynAck();
@@ -355,6 +373,10 @@ final class TcpFlow {
             channel_.writeAndFlush(Unpooled.wrappedBuffer(payload, (int) skip, accepted))
                     .addListener(f -> stack_.releaseBuffered(accepted));
             rcvNxt_ += accepted;
+            bytesFromClient_ += accepted;
+            if (!helloDone_) {
+                readServerName(payload, (int) skip, accepted);
+            }
         }
         if (fin && accepted == fresh) {
             rcvNxt_++;
@@ -398,6 +420,8 @@ final class TcpFlow {
             unsent -= length;
         }
         if (segments > 0) {
+            segmentsSent_ += segments;
+            segmentsRetransmitted_ += retransmitted;
             meter_.segments(segments, retransmitted);
         }
         if (upstreamEof_ && unsent == 0) {
@@ -458,6 +482,8 @@ final class TcpFlow {
             final byte[] payload = new byte[Math.min(mss_, buffered)];
             sendBuffer_.getBytes(sendBuffer_.readerIndex(), payload);
             sendSegment(sndUna_, rcvNxt_, TcpSegment.ACK | TcpSegment.PSH, payload);
+            segmentsSent_++;
+            segmentsRetransmitted_++;
             meter_.segments(1, 1);
         } else if (finSent_ && !finAcked_) {
             sendSegment(finSeq_, rcvNxt_, TcpSegment.FIN | TcpSegment.ACK, new byte[0]);
@@ -521,7 +547,60 @@ final class TcpFlow {
 
     private void roundTrip(
             final long sentNanos) {
-        meter_.roundTrip(micros(sentNanos));
+        final long micros = micros(sentNanos);
+        if (lowestRttMicros_ < 0L || micros < lowestRttMicros_) {
+            lowestRttMicros_ = micros;
+        }
+        meter_.roundTrip(micros);
+    }
+
+    /**
+     * Collects the connection's first bytes until {@link Sni} can tell the TLS server name, or
+     * that there is none; then lets them go.
+     */
+    private void readServerName(
+            final byte[] payload,
+            final int offset,
+            final int length) {
+        if (hello_ == null) {
+            hello_ = new byte[Math.min(Sni.MAX_CLIENT_HELLO, Math.max(length, 2 * stack_.getMss()))];
+        }
+        final int copied = Math.min(length, Sni.MAX_CLIENT_HELLO - helloLength_);
+        if (helloLength_ + copied > hello_.length) {
+            hello_ = Arrays.copyOf(hello_, Math.min(Sni.MAX_CLIENT_HELLO,
+                    Math.max(hello_.length * 2, helloLength_ + copied)));
+        }
+        System.arraycopy(payload, offset, hello_, helloLength_, copied);
+        helloLength_ += copied;
+        final Sni.Result result = Sni.parse(hello_, helloLength_);
+        if (result.status() == Sni.Status.MORE && helloLength_ < Sni.MAX_CLIENT_HELLO) {
+            return;
+        }
+        serverName_ = result.name();
+        helloDone_ = true;
+        hello_ = null;
+    }
+
+    /**
+     * What this flow is doing, for the live connections view.
+     *
+     * @param now the event loop's time
+     * @param resolvedName the name the client looked up for this flow's address, or null
+     */
+    /* package */ NetStack.Connection connection(
+            final long now,
+            final String resolvedName) {
+        final String state = switch (state_) {
+            case CONNECTING, SYN_RECEIVED -> "connecting";
+            case ESTABLISHED -> isHalfClosed() ? "closing" : "open";
+            case CLOSED -> "closed";
+        };
+        final String host = serverName_ != null ? serverName_ : resolvedName;
+        final String source = serverName_ != null ? NetStack.Connection.FROM_TLS
+                : resolvedName != null ? NetStack.Connection.FROM_DNS : "";
+        return new NetStack.Connection("TCP", state, key_.clientPort(), key_.remoteIp(), key_.remotePort(),
+                host != null ? host : "", source, bytesFromClient_, bytesToClient_, lowestRttMicros_, connectMicros_,
+                segmentsSent_, segmentsRetransmitted_, now - openedAt_, now - lastActivity_);
     }
 
     /**
@@ -715,6 +794,7 @@ final class TcpFlow {
             final ByteBuf data = (ByteBuf) msg;
             try {
                 if (state_ != State.CLOSED) {
+                    bytesToClient_ += data.readableBytes();
                     stack_.reserveBuffered(data.readableBytes());
                     sendBuffer_.writeBytes(data);
                     lastActivity_ = stack_.now();

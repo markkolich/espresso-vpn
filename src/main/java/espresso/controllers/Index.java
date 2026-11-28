@@ -114,6 +114,22 @@ public final class Index {
                 .build();
     }
 
+    /**
+     * The device's open connections, as the table its page shows: the page fetches this every
+     * couple of seconds to keep the table live.
+     */
+    @Route(value = "^/devices/(?<id>[^/]+)/connections$",
+            methods = GET)
+    public FreeMarkerContent connections(
+            @Path("id") final String encodedId) throws Exception {
+        final String id = PathSegments.decode(encodedId);
+        final Optional<View.OpenConnections> connections = views_.connections(id);
+        final FreeMarkerContent.Builder fragment = EspressoFreeMarkerContent.newHtmlBuilder(
+                "templates/connections-fragment.ftl", connections.isPresent() ? SC_OK : SC_NOT_FOUND);
+        return connections.isPresent() ? fragment.withAttr("view", connections.get()).build()
+                : fragment.withAttr("missing", id).build();
+    }
+
     @Route(value = "^/activity$",
             methods = GET)
     public FreeMarkerContent activity() throws Exception {

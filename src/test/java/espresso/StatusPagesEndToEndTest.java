@@ -27,6 +27,8 @@
 package espresso;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.google.common.net.HttpHeaders;
+import com.kolich.buildversion.BuildVersion;
 import espresso.engine.net.Ipv4;
 import org.junit.jupiter.api.Test;
 
@@ -138,6 +140,31 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
         final JsonNode events = getJson("/activity").get("events");
         assertEquals("disconnected", events.get(0).get("what").asText(), "newest first");
         assertTrue(getJson("/diagnostics").get("counters").size() > 0);
+    }
+
+    /**
+     * The pages' script is a static file, loaded by build so a new one isn't served from cache.
+     */
+    @Test
+    public void servesItsScriptAsAStaticFile() throws Exception {
+        final HttpResponse<String> script = getPage("/static/espresso.js");
+        assertEquals(200, script.statusCode());
+        assertTrue(script.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("").contains("javascript"));
+        assertEquals("public,max-age=3600", script.headers().firstValue(HttpHeaders.CACHE_CONTROL).orElse(""));
+        assertTrue(script.body().contains("refreshPage"));
+        final String page = getPage("/").body();
+        assertTrue(page.contains("<script src=\"/espresso/static/espresso.js?v="
+                + BuildVersion.getInstance().getBuildNumber() + "\" defer>"), "loaded by build");
+        assertTrue(page.contains("<body data-refresh=\"10000\">"));
+        assertTrue(page.contains("<noscript><meta http-equiv=\"refresh\" content=\"10\"></noscript>"));
+        // No directory listings, no missing files, and nothing from outside static/.
+        final HttpResponse<String> directory = getPage("/static/");
+        assertTrue(directory.statusCode() >= 400, "directory: " + directory.statusCode());
+        assertTrue(!directory.body().contains("espresso.js"), "no listing");
+        assertEquals(404, getPage("/static/foobar.js").statusCode());
+        final HttpResponse<String> outside = getPage("/static/%2e%2e/templates/layout.ftl");
+        assertTrue(outside.statusCode() >= 400, "outside: " + outside.statusCode());
+        assertTrue(!outside.body().contains("<#macro"));
     }
 
     private void assertPage(

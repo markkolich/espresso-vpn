@@ -40,7 +40,7 @@ The HTTP admin API listens on http://localhost:8080/espresso (`--host` and `--po
 | `GET /espresso/api/v1/clients/{id}/mobileconfig` | the client's iOS/macOS profile |
 | `GET /espresso/api/v1/clients/{id}/activity` | the client's traffic over the last 24 hours (per minute) and its connection log |
 | `GET /espresso/api/v1/events` | every connection and failed authentication, newest first |
-| `GET /espresso/api/v1/overview`, `/devices`, `/devices/{id}`, `/activity`, `/diagnostics` | each status page as JSON: the same record the page renders, formatted for display, charts as SVG path data |
+| `GET /espresso/api/v1/overview`, `/devices`, `/devices/{id}`, `/devices/{id}/connections`, `/activity`, `/diagnostics` | each status page as JSON: the same record the page renders, formatted for display, charts as SVG path data |
 | `GET /espresso/metrics` | Prometheus metrics: server counters, per-client traffic, connections, latency to the device and to the internet, TCP retransmissions and connections, traffic by protocol, JVM basics |
 
 Activity, traffic history and metrics are kept in memory only, bounded per client (24 hours of traffic and

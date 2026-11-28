@@ -42,12 +42,15 @@ import java.util.List;
 /**
  * One UDP flow from a VPN client, relayed through its own upstream socket so replies can be
  * matched back to the client's port ("NAT"). Only datagrams from the destination the client
- * sent to are relayed back. Confined to the event loop.
+ * sent to are relayed back. DNS responses relayed (from port 53) teach the stack the names behind
+ * the addresses they give. Confined to the event loop.
  */
 final class UdpFlow {
 
     private static final int HEADER_LENGTH = 8;
     private static final int MAX_PENDING = 16;
+    private static final int DNS_PORT = 53;
+    private static final int QUIC_PORT = 443;
 
     private final NetStack stack_;
     private final FlowKey key_;
@@ -58,6 +61,9 @@ final class UdpFlow {
     private Channel channel_;
     private boolean bound_;
     private long lastActivity_;
+    private final long openedAt_;
+    private long bytesFromClient_;
+    private long bytesToClient_;
 
     /* package */ UdpFlow(
             final NetStack stack,
@@ -69,6 +75,7 @@ final class UdpFlow {
         upstream_ = upstream;
         idleTimeoutMillis_ = idleTimeoutMillis;
         lastActivity_ = stack.now();
+        openedAt_ = lastActivity_;
     }
 
     /* package */ FlowKey getKey() {
@@ -105,6 +112,7 @@ final class UdpFlow {
     /* package */ void send(
             final byte[] payload) {
         lastActivity_ = stack_.now();
+        bytesFromClient_ += payload.length;
         if (bound_) {
             write(payload);
         } else if (pending_.size() < MAX_PENDING) {
@@ -117,6 +125,25 @@ final class UdpFlow {
         if (channel_.isWritable()) {
             channel_.writeAndFlush(new DatagramPacket(Unpooled.wrappedBuffer(payload), upstream_));
         }
+    }
+
+    /* package */ boolean isDns() {
+        return key_.remotePort() == DNS_PORT;
+    }
+
+    /**
+     * What this flow is doing, for the live connections view.
+     *
+     * @param now the event loop's time
+     * @param resolvedName the name the client looked up for this flow's address, or null
+     */
+    /* package */ NetStack.Connection connection(
+            final long now,
+            final String resolvedName) {
+        return new NetStack.Connection(key_.remotePort() == QUIC_PORT ? "QUIC" : "UDP", "open", key_.clientPort(),
+                key_.remoteIp(), key_.remotePort(), resolvedName != null ? resolvedName : "",
+                resolvedName != null ? NetStack.Connection.FROM_DNS : "", bytesFromClient_, bytesToClient_, -1L, -1L,
+                0L, 0L, now - openedAt_, now - lastActivity_);
     }
 
     /* package */ void close() {
@@ -168,8 +195,13 @@ final class UdpFlow {
                 return;
             }
             lastActivity_ = stack_.now();
+            final byte[] payload = ByteBufUtil.getBytes(packet.content());
+            bytesToClient_ += payload.length;
+            if (isDns()) {
+                stack_.learnHostnames(key_.clientIp(), payload);
+            }
             stack_.toClient(key_.clientIp(), buildPacket(key_.remoteIp(), key_.remotePort(), key_.clientIp(),
-                    key_.clientPort(), ByteBufUtil.getBytes(packet.content()), stack_.nextIpId()));
+                    key_.clientPort(), payload, stack_.nextIpId()));
         }
 
         @Override

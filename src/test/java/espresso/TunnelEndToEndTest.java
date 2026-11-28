@@ -37,6 +37,7 @@ import espresso.engine.ike.PayloadType;
 import espresso.engine.ike.payload.TsPayload;
 import espresso.engine.net.Ipv4;
 import espresso.engine.net.TcpSegment;
+import espresso.engine.net.TestMessages;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 
@@ -165,6 +166,68 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
             assertTrue(page.contains("<polyline class=\"conn\" points=\""));
             assertTrue(page.contains("<div class=\"mix\"><span class=\"tcp\""));
         }
+    }
+
+    /**
+     * The device page's live connections: each open flow with what it has carried, named by the
+     * TLS server name its first bytes give, or by what the device looked up in DNS.
+     */
+    @Test
+    public void showsEachOpenConnectionByName() throws Exception {
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            phone.connect("carol", "carol-test-key-0123456789abcdef");
+            final int client = phone.getVirtualIp();
+            // The echo server plays the resolver: the phone's "lookup" comes back as the answer.
+            final int quicServer = Ipv4.parse("192.0.2.44");
+            phone.sendPacket(udp(client, 40100, GATEWAY, DNS_PORT,
+                    TestMessages.dnsResponse("quic.example.com", quicServer)));
+            phone.receivePacket();
+            // QUIC to the address it was given; nothing answers from TEST-NET, but the flow is open.
+            phone.sendPacket(udp(client, 40101, quicServer, 443, new byte[] {1, 2, 3}));
+            // TCP whose first bytes are a ClientHello naming its server.
+            final TunnelTcpClient tcp = new TunnelTcpClient(phone, client, 41600, GATEWAY, DNS_PORT);
+            tcp.connect();
+            final byte[] hello = TestMessages.clientHello("tls.example.com", 100);
+            tcp.send(hello);
+            assertArrayEquals(hello, tcp.read(hello.length));
+
+            final JsonNode open = getJson("/devices/carol/connections");
+            assertTrue(open.get("connected").asBoolean());
+            final JsonNode tls = connection(open, "tcp-41600-");
+            assertEquals("tls.example.com", tls.get("host").asText());
+            assertEquals("TLS", tls.get("hostSource").asText());
+            assertEquals(hello.length, tls.get("upBytes").asLong());
+            assertEquals(hello.length, tls.get("downBytes").asLong());
+            assertEquals("open", tls.get("state").asText());
+            final JsonNode quic = connection(open, "quic-40101-192.0.2.44-443");
+            assertEquals("QUIC", quic.get("protocol").asText());
+            assertEquals("quic.example.com", quic.get("host").asText());
+            assertEquals("DNS", quic.get("hostSource").asText());
+            assertEquals(3L, quic.get("upBytes").asLong());
+            for (final JsonNode c : open.get("connections")) {
+                assertTrue(!c.get("id").asText().startsWith("udp-40100-"), "DNS lookups are counted, not listed");
+            }
+
+            // The page, and the fragment it polls, show the same.
+            assertTrue(getPage("/devices/carol").body().contains("<strong>tls.example.com</strong>"));
+            final String fragment = getPage("/devices/carol/connections").body();
+            assertTrue(fragment.contains("data-id=\"tcp-41600-"));
+            assertTrue(fragment.contains("<strong>quic.example.com</strong>"));
+            tcp.close();
+        }
+        assertEquals(404, get("/devices/mallory/connections").statusCode());
+        assertEquals(404, getPage("/devices/mallory/connections").statusCode());
+    }
+
+    private static JsonNode connection(
+            final JsonNode open,
+            final String idPrefix) {
+        for (final JsonNode c : open.get("connections")) {
+            if (c.get("id").asText().startsWith(idPrefix)) {
+                return c;
+            }
+        }
+        throw new AssertionError("no connection " + idPrefix + " in " + open);
     }
 
     @Test

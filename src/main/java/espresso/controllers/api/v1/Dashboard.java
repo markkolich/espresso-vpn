@@ -54,6 +54,7 @@ import static curacao.core.servlet.HttpStatus.SC_NOT_FOUND;
  *   curl http://localhost:8080/espresso/api/v1/overview
  *   curl http://localhost:8080/espresso/api/v1/devices
  *   curl http://localhost:8080/espresso/api/v1/devices/iphone
+ *   curl http://localhost:8080/espresso/api/v1/devices/iphone/connections
  *   curl http://localhost:8080/espresso/api/v1/activity
  *   curl http://localhost:8080/espresso/api/v1/diagnostics
  * </pre>
@@ -95,6 +96,21 @@ public final class Dashboard extends AbstractApiController {
             return status(SC_NOT_FOUND, new ClientsResponse.Error("No client '" + id + "' in espresso.clients"));
         }
         return ok(device.get());
+    }
+
+    /**
+     * The device's connections open right now, as its page's live table shows them.
+     */
+    @Route(value = "^/api/v1/devices/(?<id>[^/]+)/connections$",
+            methods = GET)
+    public CuracaoEntity connections(
+            @Path("id") final String encodedId) throws Exception {
+        final String id = PathSegments.decode(encodedId);
+        final Optional<View.OpenConnections> connections = views_.connections(id);
+        if (connections.isEmpty()) {
+            return status(SC_NOT_FOUND, new ClientsResponse.Error("No client '" + id + "' in espresso.clients"));
+        }
+        return ok(connections.get());
     }
 
     @Route(value = "^/api/v1/activity$",

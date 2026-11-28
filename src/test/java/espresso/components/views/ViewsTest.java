@@ -26,7 +26,11 @@
 
 package espresso.components.views;
 
+import com.google.common.collect.ImmutableList;
+import espresso.components.vpn.VpnServer;
 import espresso.engine.metrics.ThroughputMeter;
+import espresso.engine.net.Ipv4;
+import espresso.engine.net.NetStack;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -45,6 +49,37 @@ public final class ViewsTest {
         assertEquals("2.1", tiles.get(1).value());
         assertEquals("148.2", tiles.get(2).value());
         assertEquals("down; 6.1 Mbit/s up", tiles.get(2).detail());
+    }
+
+    @Test
+    public void connectionsAreBusiestFirstWithTheirNumbers() {
+        final NetStack.Connection quiet = new NetStack.Connection("TCP", "open", 51_000, Ipv4.parse("17.253.144.10"),
+                443, "gateway.icloud.com", NetStack.Connection.FROM_TLS, 900L, 4_000L, 5_800L, 32_000L, 30L, 0L,
+                187_000L, 4_000L);
+        final NetStack.Connection busy = new NetStack.Connection("QUIC", "open", 51_001, Ipv4.parse("142.250.72.14"),
+                443, "", "", 20_000L, 3_000_000L, -1L, -1L, 0L, 0L, 5_000L, 0L);
+        final NetStack.Connection lossy = new NetStack.Connection("TCP", "closing", 51_002,
+                Ipv4.parse("151.101.1.140"), 443, "reddit.com", NetStack.Connection.FROM_DNS, 100L, 50_000L, 40_000L,
+                90_000L, 200L, 8L, 60_000L, 1_000L);
+        final View.OpenConnections open = Views.openConnections(true,
+                new VpnServer.Connections(ImmutableList.of(quiet, busy, lossy), 2));
+        assertEquals("3 open: 1 QUIC, 2 TCP; 2 DNS lookups in flight", open.summary());
+        assertEquals(ImmutableList.of("quic-51001-142.250.72.14-443", "tcp-51002-151.101.1.140-443",
+                "tcp-51000-17.253.144.10-443"), open.connections().stream().map(View.Connection::id).toList());
+        final View.Connection first = open.connections().get(2);
+        assertEquals("gateway.icloud.com", first.host());
+        assertEquals("TLS", first.hostSource());
+        assertEquals("17.253.144.10:443", first.destination());
+        assertEquals("3.9 KiB", first.down());
+        assertEquals("5.8 ms", first.latency());
+        assertEquals("32 ms", first.server());
+        assertEquals("", first.retransmitted(), "nothing resent");
+        assertEquals("3m 07s", first.age());
+        assertEquals(187L, first.ageSeconds());
+        assertEquals("4.0%", open.connections().get(1).retransmitted());
+        assertEquals("", open.connections().get(0).server(), "UDP has no connect");
+        assertEquals("Not connected", Views.openConnections(false,
+                new VpnServer.Connections(ImmutableList.of(), 0)).summary());
     }
 
 }

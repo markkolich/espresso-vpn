@@ -37,6 +37,8 @@ import espresso.engine.metrics.Activity;
 import espresso.engine.metrics.LatencyHistory;
 import espresso.engine.metrics.ThroughputMeter;
 import espresso.engine.metrics.TrafficHistory;
+import espresso.engine.net.Ipv4;
+import espresso.engine.net.NetStack;
 import espresso.util.AdminAddress;
 
 import java.lang.management.ManagementFactory;
@@ -48,7 +50,10 @@ import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 /**
  * Builds what each status page shows, {@link View}'s records, from the VPN server's state: the
@@ -73,6 +78,7 @@ public final class Views {
      */
     private static final int RECENT_LATENCY_MINUTES = 5;
     private static final String ESTABLISHED = "ESTABLISHED";
+    private static final long MILLIS_PER_SECOND = 1_000L;
 
     @Injectable
     public Views(
@@ -127,9 +133,23 @@ public final class Views {
                 sas,
                 Charts.lossChart(client.segments(), Charts.STRIP_CHART),
                 Charts.connectionsChart(client.connectionsOpened(), client.connectionsOpen(), Charts.STRIP_CHART),
+                openConnections(device.connected(), vpnServer_.getConnections(id)),
                 events(client.events()),
                 Charts.DEVICE_CHART,
                 Charts.STRIP_CHART));
+    }
+
+    /**
+     * A device's connections open right now, or empty if no such device is configured.
+     */
+    public Optional<View.OpenConnections> connections(
+            final String id) throws Exception {
+        if (vpnServer_.getActivity(id).isEmpty()) {
+            return Optional.empty();
+        }
+        final boolean connected = vpnServer_.listSas().stream()
+                .anyMatch(sa -> id.equals(sa.identity()) && ESTABLISHED.equals(sa.state()));
+        return Optional.of(openConnections(connected, vpnServer_.getConnections(id)));
     }
 
     public View.ActivityLog activity() throws Exception {
@@ -177,6 +197,59 @@ public final class Views {
                 })
                 .sorted(Comparator.comparing((View.Device d) -> !d.connected()).thenComparing(View.Device::id))
                 .collect(ImmutableList.toImmutableList());
+    }
+
+    /* package */ static View.OpenConnections openConnections(
+            final boolean connected,
+            final VpnServer.Connections open) {
+        final Comparator<NetStack.Connection> busiest = Comparator.comparingLong(
+                (NetStack.Connection c) -> c.bytesToClient() + c.bytesFromClient());
+        final List<View.Connection> connections = open.connections().stream()
+                .sorted(busiest.reversed())
+                .map(Views::toConnection)
+                .collect(ImmutableList.toImmutableList());
+        if (!connected && connections.isEmpty()) {
+            return new View.OpenConnections(false, "Not connected", connections);
+        }
+        final Map<String, Long> byProtocol = connections.stream()
+                .collect(Collectors.groupingBy(View.Connection::protocol, TreeMap::new, Collectors.counting()));
+        final String kinds = byProtocol.entrySet().stream()
+                .map(e -> e.getValue() + " " + e.getKey())
+                .collect(Collectors.joining(", "));
+        final String lookups = open.dnsLookups() > 0 ? "; " + open.dnsLookups() + " DNS lookup"
+                + (open.dnsLookups() == 1 ? "" : "s") + " in flight" : "";
+        return new View.OpenConnections(connected, connections.size() + " open"
+                + (kinds.isEmpty() ? "" : ": " + kinds) + lookups, connections);
+    }
+
+    private static View.Connection toConnection(
+            final NetStack.Connection c) {
+        final String destination = Ipv4.format(c.remoteIp()) + ":" + c.remotePort();
+        final String source = switch (c.hostSource()) {
+            case NetStack.Connection.FROM_TLS -> "TLS";
+            case NetStack.Connection.FROM_DNS -> "DNS";
+            default -> "";
+        };
+        final String retransmitted = c.retransmitted() > 0 ? Charts.retransmitted(c.segments(), c.retransmitted()) : "";
+        return new View.Connection(
+                c.protocol().toLowerCase(Locale.ROOT) + "-" + c.clientPort() + "-" + destination.replace(':', '-'),
+                c.protocol(),
+                c.protocol().toLowerCase(Locale.ROOT),
+                c.host(),
+                source,
+                destination,
+                c.state(),
+                Formats.bytes(c.bytesToClient()),
+                Formats.bytes(c.bytesFromClient()),
+                c.bytesToClient(),
+                c.bytesFromClient(),
+                c.lowestRttMicros() >= 0L ? Formats.milliseconds(c.lowestRttMicros()) : "",
+                c.connectMicros() >= 0L ? Formats.milliseconds(c.connectMicros()) : "",
+                c.connectMicros(),
+                retransmitted,
+                Formats.duration(Duration.ofMillis(c.ageMillis())),
+                c.ageMillis() / MILLIS_PER_SECOND,
+                Formats.duration(Duration.ofMillis(c.idleMillis())));
     }
 
     /**

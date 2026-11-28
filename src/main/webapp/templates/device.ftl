@@ -1,4 +1,5 @@
 <#import "/templates/layout.ftl" as l>
+<#import "/templates/connections.ftl" as c>
 <#if missing??>
 <@l.page>
   <h1>Not found</h1>
@@ -13,6 +14,10 @@
   <h2>Last 24 hours <span class="muted">&middot; <span class="down-key">${device.downDay} down</span>, <span class="up-key">${device.upDay} up</span><#if device.latencyTypical?has_content>, latency <span class="rtt-key">to the device</span></#if><#if device.internetTypical?has_content><#if device.latencyTypical?has_content> and<#else>, latency</#if> <span class="net-key">to the internet</span></#if></span></h2>
   <@l.chart line=device.traffic chart=chart big=true/>
   <div class="axis"><span>24 hours ago</span><span>18h</span><span>12h</span><span>6h</span><span>now</span></div>
+
+  <h2>Connections <span class="muted">&middot; open right now, updated live</span></h2>
+  <div id="live" data-src="${base}devices/${device.id?url}/connections"><@c.table open=view.openConnections/></div>
+  <p class="note">Names come from each connection's TLS server name, else from what the device looked up in DNS. Latency is the lowest round trip <span class="rtt-key">to the device</span>, and how long connecting <span class="net-key">to the server</span> took. Tap a heading to sort.</p>
 
   <h2>Retransmissions <span class="muted">&middot; <span class="loss-key">share of TCP data resent to the device</span></span></h2>
   <svg class="chart strip" viewBox="0 0 ${strip.width?c} ${strip.height?c}" preserveAspectRatio="none" role="img" aria-label="${loss.summary}"><title>${loss.summary}</title><path class="base" d="M0,${(strip.height - 1)?c} H${strip.width?c}"/><#if loss.bars?has_content><path class="loss" d="${loss.bars}"/></#if></svg>

@@ -268,6 +268,68 @@ public final class View {
     }
 
     /**
+     * One of a device's open connections.
+     *
+     * @param id a key for the connection that stays the same while it is open, e.g.
+     *     "tcp-51034-17.253.144.10-443"
+     * @param protocol "TCP", "UDP" or "QUIC"
+     * @param style its CSS class: tcp, udp or quic
+     * @param host the server's name, or empty if unknown
+     * @param hostSource where the name came from: "TLS" (the connection's own server name) or
+     *     "DNS" (what the device looked up), or empty
+     * @param destination the server's address and port, e.g. "17.253.144.10:443"
+     * @param state "connecting", "open", "closing" or "closed"
+     * @param down what it has sent to the device, e.g. "1.2 MiB"
+     * @param up what the device has sent on it
+     * @param downBytes {@code down} in bytes, for sorting and rates
+     * @param upBytes {@code up} in bytes
+     * @param latency its lowest round trip to the device, e.g. "5.8 ms", or empty
+     * @param server how long connecting to the server took, a round trip from Espresso to it, or
+     *     empty (UDP, or not connected yet)
+     * @param serverMicros {@code server} in microseconds, or -1
+     * @param retransmitted the share of its data resent to the device, e.g. "2.1%", or empty if
+     *     none was, or too little was sent to tell
+     * @param age how long ago it opened, e.g. "3m 07s"
+     * @param ageSeconds {@code age} in seconds
+     * @param idle how long since it last carried anything
+     */
+    public record Connection(
+            String id,
+            String protocol,
+            String style,
+            String host,
+            String hostSource,
+            String destination,
+            String state,
+            String down,
+            String up,
+            long downBytes,
+            long upBytes,
+            String latency,
+            String server,
+            long serverMicros,
+            String retransmitted,
+            String age,
+            long ageSeconds,
+            String idle) {
+
+    }
+
+    /**
+     * A device's open connections right now.
+     *
+     * @param connected whether the device is connected
+     * @param summary how many, of what, in words
+     * @param connections the connections, busiest (most data either way) first
+     */
+    public record OpenConnections(
+            boolean connected,
+            String summary,
+            List<Connection> connections) {
+
+    }
+
+    /**
      * The overview page.
      *
      * @param connected how many devices are connected right now
@@ -317,6 +379,7 @@ public final class View {
      * @param sas its IKE SAs right now
      * @param loss its retransmissions, charted in {@code strip}
      * @param connections its TCP connections, charted in {@code strip}
+     * @param openConnections its connections open right now
      * @param events its log, newest first
      * @param chart the size of its traffic chart
      * @param strip the size of its retransmission and connection charts
@@ -327,6 +390,7 @@ public final class View {
             List<Sa> sas,
             LossChart loss,
             ConnectionsChart connections,
+            OpenConnections openConnections,
             List<Event> events,
             Chart chart,
             Chart strip) {
