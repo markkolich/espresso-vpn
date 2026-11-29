@@ -88,6 +88,20 @@ public final class NettyLoop implements Scheduler {
     }
 
     /**
+     * Whether the loop runs on epoll, so datagram channels can receive with {@code recvmmsg}.
+     */
+    public boolean isNativeTransport() {
+        return epoll_;
+    }
+
+    /**
+     * Whether datagram channels can send with UDP GSO: epoll, on a kernel with UDP_SEGMENT.
+     */
+    public boolean isUdpGsoSupported() {
+        return epoll_ && EpollDatagramChannel.isSegmentedDatagramPacketSupported();
+    }
+
+    /**
      * Why epoll is not available here, for the log; null when it is.
      */
     public static Throwable getNativeTransportUnavailability() {

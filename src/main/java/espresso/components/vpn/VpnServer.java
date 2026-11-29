@@ -46,7 +46,7 @@ import espresso.engine.loop.NettyLoop;
 import espresso.engine.metrics.Activity;
 import espresso.engine.metrics.Protocol;
 import espresso.engine.metrics.ThroughputMeter;
-import espresso.engine.loop.BatchedFlush;
+import espresso.engine.loop.DatagramBatcher;
 import espresso.engine.net.AddressPool;
 import espresso.engine.net.Cidr;
 import espresso.engine.net.Ipv4;
@@ -54,13 +54,13 @@ import espresso.engine.net.NetStack;
 import espresso.util.AdminAddress;
 import io.netty.bootstrap.Bootstrap;
 import io.netty.buffer.ByteBufUtil;
-import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelOption;
 import io.netty.channel.FixedRecvByteBufAllocator;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.channel.WriteBufferWaterMark;
+import io.netty.channel.epoll.EpollChannelOption;
 import io.netty.channel.socket.DatagramPacket;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -119,6 +119,11 @@ public final class VpnServer implements CuracaoComponent {
      */
     private static final int SOCKET_BUFFER_BYTES = 4 * 1024 * 1024;
 
+    /**
+     * Datagrams the ESP socket takes per {@code recvmmsg} under epoll.
+     */
+    private static final int RECEIVE_BATCH = 16;
+
     private final NettyLoop loop_;
     private final SaRegistry registry_;
     private final AddressPool pool_;
@@ -128,8 +133,8 @@ public final class VpnServer implements CuracaoComponent {
     private final CryptoThread[] cryptoThreads_;
     private final Channel ikeChannel_;
     private final Channel natTraversalChannel_;
-    private final BatchedFlush ikeWriter_;
-    private final BatchedFlush natTraversalWriter_;
+    private final DatagramBatcher ikeWriter_;
+    private final DatagramBatcher natTraversalWriter_;
 
     private final Counters counters_ = new Counters();
 
@@ -139,11 +144,11 @@ public final class VpnServer implements CuracaoComponent {
             final NetworkConfig networkConfig,
             final ClientsConfig clientsConfig) throws Exception {
         loop_ = new NettyLoop("espresso-vpn", networkConfig.isNativeTransport());
-        if (networkConfig.isNativeTransport() && !"epoll".equals(loop_.getTransport())) {
+        if (networkConfig.isNativeTransport() && !loop_.isNativeTransport()) {
             LOG.info("Sockets use NIO: the native epoll transport is not available here ({})",
                     String.valueOf(NettyLoop.getNativeTransportUnavailability()));
         } else {
-            LOG.info("Sockets use the {} transport", loop_.getTransport());
+            LOG.info("Sockets use the {} transport", getTransport());
         }
         cryptoThreads_ = new CryptoThread[networkConfig.getThreads() - 1];
         for (int i = 0; i < cryptoThreads_.length; i++) {
@@ -194,8 +199,8 @@ public final class VpnServer implements CuracaoComponent {
             loop_.shutdown();
             throw e;
         }
-        ikeWriter_ = new BatchedFlush(ikeChannel_);
-        natTraversalWriter_ = new BatchedFlush(natTraversalChannel_);
+        ikeWriter_ = new DatagramBatcher(ikeChannel_, false);
+        natTraversalWriter_ = new DatagramBatcher(natTraversalChannel_, loop_.isUdpGsoSupported());
         LOG.info("Server identity {}, {} client(s), pool {} (gateway {}), DNS via {}", ikeConfig.getServerId(),
                 clientsConfig.getClients().size(), networkConfig.getPool(), Ipv4.format(pool_.getGateway()),
                 networkConfig.getDnsUpstream());
@@ -205,10 +210,20 @@ public final class VpnServer implements CuracaoComponent {
             final InetSocketAddress address,
             final boolean natTraversal,
             final int maxDatagramSize) throws InterruptedException {
-        return new Bootstrap()
+        final Bootstrap bootstrap = new Bootstrap()
                 .group(loop_.getGroup())
-                .channel(loop_.getDatagramChannel())
-                .option(ChannelOption.RECVBUF_ALLOCATOR, new FixedRecvByteBufAllocator(maxDatagramSize))
+                .channel(loop_.getDatagramChannel());
+        if (natTraversal && loop_.isNativeTransport()) {
+            // ESP: receive up to RECEIVE_BATCH datagrams per recvmmsg. Each gets a whole slot of
+            // the largest size, because recvmmsg truncates what doesn't fit, and a large IKE
+            // message (IP fragments the kernel reassembled) arrives here too.
+            bootstrap.option(EpollChannelOption.MAX_DATAGRAM_PAYLOAD_SIZE, maxDatagramSize)
+                    .option(ChannelOption.RECVBUF_ALLOCATOR,
+                            new FixedRecvByteBufAllocator(maxDatagramSize * RECEIVE_BATCH));
+        } else {
+            bootstrap.option(ChannelOption.RECVBUF_ALLOCATOR, new FixedRecvByteBufAllocator(maxDatagramSize));
+        }
+        return bootstrap
                 .option(ChannelOption.SO_RCVBUF, SOCKET_BUFFER_BYTES)
                 .option(ChannelOption.SO_SNDBUF, SOCKET_BUFFER_BYTES)
                 .option(ChannelOption.WRITE_BUFFER_WATER_MARK,
@@ -426,12 +441,13 @@ public final class VpnServer implements CuracaoComponent {
     }
 
     /**
-     * Sends on the event loop, flushed once after the current task (see {@link BatchedFlush}),
-     * so a burst of ESP leaves in one {@code sendmmsg} under epoll.
+     * Sends on the event loop, after the current task with the rest of its burst (see
+     * {@link DatagramBatcher}): under epoll in one {@code sendmmsg}, runs of full-size ESP as
+     * UDP GSO.
      */
     private void send(
             final Channel channel,
-            final BatchedFlush writer,
+            final DatagramBatcher writer,
             final byte[] datagram,
             final InetSocketAddress to) {
         if (!channel.isWritable()) {
@@ -439,16 +455,27 @@ public final class VpnServer implements CuracaoComponent {
             counters_.sendDropped_.increment();
             return;
         }
-        writer.write(new DatagramPacket(Unpooled.wrappedBuffer(datagram), to));
+        writer.send(datagram, to);
     }
 
     // Status
 
     /**
-     * The socket transport in use: "epoll" or "nio".
+     * The socket transport in use: "nio", "epoll", or epoll with what it batches.
      */
     public String getTransport() {
-        return loop_.getTransport();
+        if (!loop_.isNativeTransport()) {
+            return loop_.getTransport();
+        }
+        return loop_.isUdpGsoSupported() ? "epoll (recvmmsg, UDP GSO)" : "epoll (recvmmsg)";
+    }
+
+    /**
+     * The UDP GSO sends on the ESP socket so far, and the datagrams they carried.
+     */
+    public long[] getGsoSends() throws Exception {
+        return loop_.call(() -> new long[] {natTraversalWriter_.getGsoSends(), natTraversalWriter_.getGsoDatagrams()},
+                CALL_TIMEOUT_MILLIS);
     }
 
     public InetSocketAddress getListenAddress() {

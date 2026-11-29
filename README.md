@@ -102,8 +102,10 @@ onto a second thread, so a device can use two cores; more threads let several de
 Each device's tunnel stays on one encryption thread, so its packets stay in order.
 
 On 64-bit Linux (x86-64, or ARM such as a Raspberry Pi with a 64-bit JVM) Espresso uses Netty's
-native epoll transport, which sends a burst of ESP datagrams in one system call; elsewhere it uses
-NIO. The log says which (`Sockets use the epoll transport`), as does the Diagnostics page.
+native epoll transport: it receives up to 16 ESP datagrams per system call (`recvmmsg`), sends a
+burst in one (`sendmmsg`), and hands the kernel runs of full-size ESP to split itself (UDP GSO,
+Linux 4.18+); elsewhere it uses NIO. The log says which (`Sockets use the epoll (recvmmsg, UDP GSO)
+transport`), and the Diagnostics page also counts the GSO sends.
 `espresso.network.transport = "nio"` forces NIO, to compare the two.
 
 ### Split tunnelling

@@ -36,10 +36,16 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   for the status API. A second surefire execution (`crypto-threads`) reruns the tunnel tests with 3.
 - `NettyLoop` picks the transport: epoll on 64-bit Linux (`network.transport = "auto"`), else NIO.
   Create channels with its `getDatagramChannel()`/`getSocketChannel()`, never a `Nio*Channel` class.
-  Writes on the loop go through `engine/loop/BatchedFlush`, which flushes once after the current task
-  so epoll sends a burst in one `sendmmsg`/`writev`; Netty fails unflushed writes on
-  `shutdownOutput()`/`close()`, so call `flushNow()` first (`TcpFlow` does). `EmbeddedChannel` runs
-  pending tasks on every write, so test batching on a real loop (`BatchedFlushTest`).
+  Upstream TCP writes go through `engine/loop/BatchedFlush`, which flushes once after the current
+  task (one `writev` under epoll); Netty fails unflushed writes on `shutdownOutput()`/`close()`, so
+  call `flushNow()` first (`TcpFlow` does). The UDP 500/4500 sockets send through
+  `engine/loop/DatagramBatcher`: a task's datagrams go in one `sendmmsg`, runs of equal-size
+  datagrams to one address as UDP GSO (`SegmentedDatagramPacket`, at most 64 and 65,000 bytes,
+  only datagrams that fit a 1500-byte frame). Under epoll the NAT-T socket also receives with
+  `recvmmsg`, 16 slots of `max-datagram-size` each: recvmmsg truncates what doesn't fit a slot.
+  `EmbeddedChannel` runs pending tasks on every write, so test batching on a real loop
+  (`BatchedFlushTest`, `DatagramBatcherTest`). macOS is always NIO: run the suite in a Linux
+  container to exercise epoll (`docker run ... maven:3.9-eclipse-temurin-21 mvn -o package`).
 - `engine/` is the VPN itself, free of Curacao, Jetty and config (beyond `util/Logs` and the
   `EspressoException` base class); `components/` and `controllers/` wire it into the app.
 - `engine/ike/` is the IKE wire format, free of I/O: `IkeHeader`, `Payload` (generic chain),

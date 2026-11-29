@@ -309,7 +309,21 @@ public final class Views {
                 new View.Row("IKE listening on", Formats.address(vpnServer_.getListenAddress())),
                 new View.Row("NAT-T and ESP listening on", Formats.address(vpnServer_.getNatTraversalListenAddress())),
                 new View.Row("Socket transport", vpnServer_.getTransport()),
+                new View.Row("UDP GSO sends", gsoSends()),
                 new View.Row("Admin API listening on", admin != null ? Formats.address(admin) : "-"));
+    }
+
+    /**
+     * How many UDP GSO sends the ESP socket made, and how many datagrams each carried.
+     */
+    private String gsoSends() {
+        try {
+            final long[] gso = vpnServer_.getGsoSends();
+            return gso[0] == 0L ? "0" : String.format(Locale.US, "%,d, %.1f datagrams each", gso[0],
+                    (double) gso[1] / gso[0]);
+        } catch (final Exception e) {
+            return "-";
+        }
     }
 
     private static String uptime() {
