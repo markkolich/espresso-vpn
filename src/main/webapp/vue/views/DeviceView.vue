@@ -27,7 +27,7 @@ const open = computed(() => live.value || (view.value && view.value.openConnecti
     <p class="sub">No device <code>{{ id }}</code> in <code>espresso.clients</code>. <router-link :to="{ name: 'devices' }">All devices</router-link></p>
   </template>
   <template v-else>
-    <h1><span :class="['dot', { on: device && device.connected }]"></span>{{ id }} <span v-if="device && device.postQuantum" class="pill pq">post-quantum</span></h1>
+    <h1><span :class="['dot', { on: device && device.connected }]"></span>{{ id }} <span v-if="device && device.postQuantum" class="pill pq" title="Post-quantum preshared key">PQ</span></h1>
     <PageState :data="view" :error="error">
       <p class="sub"><template v-if="device.connected">Connected for {{ device.connectedFor }} from <code>{{ device.peer }}</code> as <code>{{ device.virtualIp }}</code></template><template v-else>Not connected</template> &middot; <a :href="links.mobileconfig(id)">{{ id }}.mobileconfig</a></p>
 

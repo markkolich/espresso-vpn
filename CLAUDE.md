@@ -96,9 +96,9 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   front end does no date, number or chart math. Path ids arrive percent-encoded: `util/PathSegments.decode`.
 - **Front end**, as in Otium: `controllers/Index` renders `templates/index.ftl` (FreeMarker, through
   `EspressoFreeMarkerContent`) for every GET outside `/api/`, `/metrics` and `/static/`; the Vue app
-  (`src/main/webapp`: `package.json`, `vite.config.js` and `src/`, next to `static/` and `templates/`;
+  (`src/main/webapp`: `package.json`, `vite.config.js` and the sources in `vue/`, next to `static/` and `templates/`;
   Vite 8 + Vue 3 + vue-router, no other dependencies) mounts on `#app` and reads
-  the context path and build from its data attributes. Routes (`src/main.js`): `/` (overview),
+  the context path and build from its data attributes. Routes (`vue/main.js`): `/` (overview),
   `/devices`, `/devices/:id`, `/activity`, `/config`, `/diagnostics`, and a not-found catch-all; each
   view loads its `/api/v1` record through `poll.js` (every 10 s, the device's open connections every
   2 s, paused while the tab is hidden, stopped by a 404; the config page loads once).

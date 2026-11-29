@@ -16,7 +16,7 @@ export default defineConfig({
     emptyOutDir: true,
     manifest: 'manifest.json',
     rollupOptions: {
-      input: 'src/main.js',
+      input: 'vue/main.js',
     },
   },
   server: {

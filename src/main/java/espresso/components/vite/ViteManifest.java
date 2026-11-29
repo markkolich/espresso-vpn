@@ -77,7 +77,7 @@ public final class ViteManifest {
     /**
      * The entry module, as named in {@code vite.config.js} and keyed in the manifest.
      */
-    private static final String ENTRY = "src/main.js";
+    private static final String ENTRY = "vue/main.js";
 
     private final String contextPath_;
     private final String devServer_;
