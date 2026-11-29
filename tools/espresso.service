@@ -5,8 +5,7 @@
 #   /opt/espresso/espresso.conf                                       # from tools/espresso.conf.example, mode 0600
 #   /etc/systemd/system/espresso.service                              # this file
 #
-# Libreswan (and with it xl2tpd's L2TP/IPsec) must be stopped first; both need UDP 500 and 4500:
-#   sudo systemctl disable --now xl2tpd ipsec
+# Espresso needs UDP 500 and 4500 to itself. To install:
 #   sudo systemctl daemon-reload && sudo systemctl enable --now espresso
 #
 # To deploy a new build, scp the JAR over the old one and: sudo systemctl restart espresso
