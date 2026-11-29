@@ -27,6 +27,7 @@
 package espresso;
 
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.Sets;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 
@@ -37,6 +38,7 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 
@@ -51,6 +53,9 @@ public final class LossyDownloadEndToEndTest extends AbstractEndToEndTest {
     // Apple's shift: a 4 MiB window, so plenty is in flight when a segment is lost.
     private static final int CLIENT_SHIFT = 6;
     private static final int RECEIVE_TIMEOUT_MILLIS = 30_000;
+    private static final int MIB = 1024 * 1024;
+    // Espresso's segments to this client: the test client's MSS.
+    private static final int SEGMENT = 1360;
 
     private static final byte[] CONTENT = pattern(DOWNLOAD_BYTES);
 
@@ -77,10 +82,25 @@ public final class LossyDownloadEndToEndTest extends AbstractEndToEndTest {
         download(45100, (arrival, sequence) -> arrival % 50 == 49);
     }
 
+    /**
+     * Two bursts, of 30 and 60 segments in a row, as Wi-Fi loses them: the first copy of each
+     * segment in two stretches of the download. Not "the next 60 to arrive": once a flow is
+     * down to one retransmission per timeout, every arrival is that retransmission, and such a
+     * burst would swallow each one in turn (a lost retransmission has its own test below).
+     */
     @Test
     public void recoversFromBurstsOfLoss() throws Exception {
-        download(45101, (arrival, sequence) -> (arrival >= 1_000 && arrival < 1_030)
-                || (arrival >= 3_000 && arrival < 3_060));
+        final int[] start = new int[1];
+        final Set<Integer> dropped = Sets.newHashSet();
+        download(45101, (arrival, sequence) -> {
+            if (arrival == 0) {
+                start[0] = sequence;
+            }
+            final int offset = sequence - start[0];
+            final boolean inBurst = (offset >= MIB && offset < MIB + 30 * SEGMENT)
+                    || (offset >= 3 * MIB && offset < 3 * MIB + 60 * SEGMENT);
+            return inBurst && dropped.add(sequence);
+        });
     }
 
     /**

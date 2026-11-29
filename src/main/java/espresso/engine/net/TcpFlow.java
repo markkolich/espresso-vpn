@@ -362,6 +362,13 @@ final class TcpFlow {
                 cwnd_ += cwnd_ < ssthresh_ ? Math.min(acked, mss_) : Math.max(1, mss_ * mss_ / cwnd_);
             }
             dupAcks_ = 0;
+            if (retransmits_ > 0) {
+                // The path delivers again: drop the timeouts' exponential backoff, as Linux does,
+                // rather than keep it until a fresh sample (only new data is timed, and after a
+                // burst of losses most of what goes is resent). Kept, a timeout that had backed
+                // off to most of a minute made the flow's next loss stall it for that long.
+                rto_ = rtoFromEstimates();
+            }
             retransmits_ = 0;
             cancelRetransmitTimer();
             if (sndNxt_ != sndUna_) {
@@ -600,7 +607,18 @@ final class TcpFlow {
             rttvar_ = (3 * rttvar_ + Math.abs(srtt_ - rtt)) / 4;
             srtt_ = (7 * srtt_ + rtt) / 8;
         }
-        rto_ = Math.min(MAX_RTO_MILLIS, Math.max(MIN_RTO_MILLIS, srtt_ + Math.max(1L, 4 * rttvar_)));
+        rto_ = rtoFromEstimates();
+    }
+
+    /**
+     * The RTO from the smoothed round trip and its variance (RFC 6298 2.3), or the initial RTO
+     * before the first sample.
+     */
+    private long rtoFromEstimates() {
+        if (srtt_ < 0L) {
+            return INITIAL_RTO_MILLIS;
+        }
+        return Math.min(MAX_RTO_MILLIS, Math.max(MIN_RTO_MILLIS, srtt_ + Math.max(1L, 4 * rttvar_)));
     }
 
     /**
