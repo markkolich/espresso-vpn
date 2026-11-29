@@ -84,6 +84,15 @@ public final class NetStack {
     private static final int UPSTREAM_LOW_WATER_MARK = 256 * 1024;
     private static final int UPSTREAM_HIGH_WATER_MARK = 1024 * 1024;
 
+    /**
+     * The receive buffer each upstream UDP socket asks for. The OS default (about 208 KB on
+     * Linux) overflows when an HTTP/3 download bursts faster than the loop drains it, and every
+     * datagram dropped there is loss the QUIC connection has to recover from. This is a cap, not
+     * an allocation: the kernel only uses it while datagrams wait. On Linux, {@code
+     * net.core.rmem_max} must be at least this to get all of it.
+     */
+    private static final int UPSTREAM_UDP_RECEIVE_BUFFER = 1024 * 1024;
+
     private static final long REAP_INTERVAL_MILLIS = 15_000L;
 
     private static final Cidr[] BLOCKED = {
@@ -722,6 +731,7 @@ public final class NetStack {
                 .group(loop_.getGroup())
                 .channel(loop_.getDatagramChannel())
                 .option(ChannelOption.RECVBUF_ALLOCATOR, new FixedRecvByteBufAllocator(MAX_DATAGRAM))
+                .option(ChannelOption.SO_RCVBUF, UPSTREAM_UDP_RECEIVE_BUFFER)
                 .handler(handler);
     }
 
