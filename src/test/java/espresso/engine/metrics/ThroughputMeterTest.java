@@ -51,6 +51,26 @@ public final class ThroughputMeterTest {
     }
 
     @Test
+    public void liveIsEachOfTheLastCompleteSecondsOldestFirst() {
+        final ThroughputMeter meter = new ThroughputMeter(0L);
+        meter.add(100 * SECOND + 100, 1_000L, 10L);
+        meter.add(101 * SECOND + 100, 2_000L, 20L);
+        // Not yet: the second still being counted.
+        meter.add(102 * SECOND + 100, 9_000L, 90L);
+        final ThroughputMeter.Live live = meter.live(102 * SECOND + 500);
+        assertEquals(101L, live.second());
+        assertEquals(ThroughputMeter.LIVE_SECONDS, live.down().size());
+        assertEquals(ThroughputMeter.LIVE_SECONDS, live.up().size());
+        final int newest = ThroughputMeter.LIVE_SECONDS - 1;
+        assertEquals(16_000L, live.down().get(newest));
+        assertEquals(8_000L, live.down().get(newest - 1));
+        assertEquals(160L, live.up().get(newest));
+        assertEquals(0L, live.down().get(newest - 2));
+        // A minute and more later, it has all moved out.
+        assertEquals(0L, meter.live(200 * SECOND).down().stream().mapToLong(Long::longValue).sum());
+    }
+
+    @Test
     public void peakIsTheBusiestWindowOfTheLastDay() {
         final ThroughputMeter meter = new ThroughputMeter(0L);
         // A one-second burst of 1 MB: every 5-second window holding it averages 1.6 Mbit/s.

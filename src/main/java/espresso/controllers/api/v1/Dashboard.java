@@ -34,7 +34,9 @@ import curacao.entities.CuracaoEntity;
 import espresso.components.EspressoJacksonObjectMapper;
 import espresso.components.views.View;
 import espresso.components.views.Views;
+import espresso.components.vpn.VpnServer;
 import espresso.controllers.api.AbstractApiController;
+import espresso.engine.metrics.ThroughputMeter;
 import espresso.entities.api.response.ApiResponseEntity;
 import espresso.entities.api.response.v1.ClientsResponse;
 import espresso.util.PathSegments;
@@ -53,6 +55,7 @@ import static curacao.core.servlet.HttpStatus.SC_NOT_FOUND;
  *
  * <pre>
  *   curl http://localhost:8080/espresso/api/v1/overview
+ *   curl http://localhost:8080/espresso/api/v1/throughput
  *   curl http://localhost:8080/espresso/api/v1/devices
  *   curl http://localhost:8080/espresso/api/v1/devices/iphone
  *   curl http://localhost:8080/espresso/api/v1/devices/iphone/connections
@@ -66,19 +69,32 @@ import static curacao.core.servlet.HttpStatus.SC_NOT_FOUND;
 public final class Dashboard extends AbstractApiController {
 
     private final Views views_;
+    private final VpnServer vpnServer_;
 
     @Injectable
     public Dashboard(
             final EspressoJacksonObjectMapper espressoJacksonObjectMapper,
-            final Views views) {
+            final Views views,
+            final VpnServer vpnServer) {
         super(espressoJacksonObjectMapper);
         views_ = views;
+        vpnServer_ = vpnServer;
     }
 
     @Route(value = "^/api/v1/overview$",
             methods = GET)
     public ApiResponseEntity<View.Overview> overview() throws Exception {
         return ok(views_.overview());
+    }
+
+    /**
+     * Every device's traffic together, each second of the last minute in bits per second, oldest
+     * first: the overview's live chart, which draws them itself and so takes plain numbers.
+     */
+    @Route(value = "^/api/v1/throughput$",
+            methods = GET)
+    public ApiResponseEntity<ThroughputMeter.Live> throughput() throws Exception {
+        return ok(vpnServer_.getLiveThroughput());
     }
 
     @Route(value = "^/api/v1/devices$",

@@ -35,6 +35,7 @@ const id = (deviceId) => encodeURIComponent(deviceId);
 
 export const api = {
   overview: () => get('/overview'),
+  throughput: () => get('/throughput'),
   devices: () => get('/devices'),
   device: (deviceId) => get(`/devices/${id(deviceId)}`),
   connections: (deviceId) => get(`/devices/${id(deviceId)}/connections`),

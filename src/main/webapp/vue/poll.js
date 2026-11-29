@@ -76,6 +76,8 @@ export function usePoll(load, intervalMillis = 0, { report = true } = {}) {
   return { data, error, reload: run };
 }
 
-// How often the pages that change refresh themselves, and a device's live connections.
+// How often the pages that change refresh themselves, a device's live connections, and the
+// overview's live throughput chart.
 export const PAGE_REFRESH_MILLIS = 10_000;
 export const LIVE_REFRESH_MILLIS = 2_000;
+export const LIVE_THROUGHPUT_MILLIS = 1_000;

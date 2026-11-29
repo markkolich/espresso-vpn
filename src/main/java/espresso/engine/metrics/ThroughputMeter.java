@@ -26,11 +26,15 @@
 
 package espresso.engine.metrics;
 
+import com.google.common.collect.ImmutableList;
+
 import java.util.Arrays;
+import java.util.List;
 
 /**
  * Every device's traffic together, as rates: the current one (the average over the last
- * {@link #WINDOW_SECONDS} complete seconds) and the highest such rate in the last 24 hours. Fixed
+ * {@link #WINDOW_SECONDS} complete seconds), each second of the last minute for the live chart, and
+ * the highest such rate in the last 24 hours. Fixed
  * size: a minute of one-second buckets, and the busiest window of each of the last 1,440 minutes.
  * In memory only, so it starts again from zero when the server restarts.
  *
@@ -39,6 +43,12 @@ import java.util.Arrays;
 public final class ThroughputMeter {
 
     public static final int WINDOW_SECONDS = 5;
+
+    /**
+     * How many complete seconds {@link #live} returns: a minute for the live chart, and two more
+     * for it to slide in from.
+     */
+    public static final int LIVE_SECONDS = 62;
 
     private static final long SECOND_MILLIS = 1_000L;
     private static final long MINUTE_SECONDS = 60L;
@@ -74,6 +84,21 @@ public final class ThroughputMeter {
 
     }
 
+    /**
+     * Each of the last {@link #LIVE_SECONDS} complete seconds, oldest first, in bits per second.
+     *
+     * @param second the newest one's number, which goes up by one every second: how far the chart
+     *     has moved since the last time
+     * @param down to the devices
+     * @param up from the devices
+     */
+    public record Live(
+            long second,
+            List<Long> down,
+            List<Long> up) {
+
+    }
+
     public ThroughputMeter(
             final long now) {
         second_ = Math.floorDiv(now, SECOND_MILLIS);
@@ -101,6 +126,18 @@ public final class ThroughputMeter {
         }
         return new Snapshot(windowRate(secondDown_, second_ - 1), windowRate(secondUp_, second_ - 1), peakDown,
                 peakUp);
+    }
+
+    public Live live(
+            final long now) {
+        advance(now);
+        final ImmutableList.Builder<Long> down = ImmutableList.builderWithExpectedSize(LIVE_SECONDS);
+        final ImmutableList.Builder<Long> up = ImmutableList.builderWithExpectedSize(LIVE_SECONDS);
+        for (long s = second_ - LIVE_SECONDS; s < second_; s++) {
+            down.add(secondDown_[secondSlot(s)] * BITS_PER_BYTE);
+            up.add(secondUp_[secondSlot(s)] * BITS_PER_BYTE);
+        }
+        return new Live(second_ - 1, down.build(), up.build());
     }
 
     /**

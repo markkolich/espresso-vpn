@@ -30,6 +30,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.collect.ImmutableList;
 import com.google.common.net.HttpHeaders;
 import com.kolich.buildversion.BuildVersion;
+import espresso.engine.metrics.ThroughputMeter;
 import espresso.engine.net.Ipv4;
 import org.junit.jupiter.api.Test;
 
@@ -170,6 +171,10 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
         assertTrue(getJson("/config").get("sections").size() > 0);
         assertTrue(getJson("/diagnostics").get("server").size() > 0);
         assertTrue(getJson("/diagnostics").get("counters").size() > 0);
+        final JsonNode live = getJson("/throughput");
+        assertEquals(ThroughputMeter.LIVE_SECONDS, live.get("down").size());
+        assertEquals(ThroughputMeter.LIVE_SECONDS, live.get("up").size());
+        assertTrue(live.get("second").isNumber());
     }
 
     @Test

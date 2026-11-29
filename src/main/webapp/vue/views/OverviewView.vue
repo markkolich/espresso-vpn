@@ -4,6 +4,7 @@ import { PAGE_REFRESH_MILLIS, usePoll } from '../poll.js';
 import ChartAxis from '../components/ChartAxis.vue';
 import DeviceName from '../components/DeviceName.vue';
 import EventsTable from '../components/EventsTable.vue';
+import LiveThroughput from '../components/LiveThroughput.vue';
 import PageState from '../components/PageState.vue';
 import TrafficChart from '../components/TrafficChart.vue';
 
@@ -22,6 +23,8 @@ const { data: view, error } = usePoll(api.overview, PAGE_REFRESH_MILLIS);
         <div v-if="t.detail" class="tile-detail">{{ t.detail }}</div>
       </div>
     </div>
+
+    <LiveThroughput />
 
     <div class="total-head">
       <strong>All devices</strong><span class="muted">last 24 hours</span>

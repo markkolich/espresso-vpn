@@ -358,6 +358,13 @@ public final class Activity implements IkeResponder.Listener {
     }
 
     /**
+     * Every device's traffic together, each second of the last minute.
+     */
+    public ThroughputMeter.Live liveThroughput() {
+        return throughput_.live(scheduler_.now());
+    }
+
+    /**
      * Failed authentications with identities that are not configured clients, since startup.
      */
     public long getUnknownAuthFailures() {

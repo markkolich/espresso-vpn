@@ -566,6 +566,13 @@ public final class VpnServer implements CuracaoComponent {
     }
 
     /**
+     * Every device's traffic together, each second of the last minute.
+     */
+    public ThroughputMeter.Live getLiveThroughput() throws Exception {
+        return loop_.call(activity_::liveThroughput, CALL_TIMEOUT_MILLIS);
+    }
+
+    /**
      * Failed authentications with identities that are not configured clients.
      */
     public long getUnknownAuthFailures() throws Exception {
