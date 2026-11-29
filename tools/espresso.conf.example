@@ -19,7 +19,7 @@ espresso {
     # Libreswan's xauth-psk rightaddresspool, which Espresso replaces: 192.168.3.1 is the
     # gateway, phones get 192.168.3.2 and up.
     pool = "192.168.3.0/24"
-    # The home network's resolver (Libreswan's modecfgdns): dnsmasq on this Pi, forwarding to
+    # The home network's resolver (Libreswan's modecfgdns): Kona on this Pi, forwarding to
     # NextDNS, so VPN clients get the same filtering as at home.
     dns = "192.168.1.10:53"
     # The status page from a device on the VPN: http://192.168.3.1/espresso/ (on by default).
