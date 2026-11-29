@@ -75,6 +75,10 @@ public final class NetStack {
     private static final int ICMP_ECHO_REQUEST = 8;
     private static final int ICMP_HEADER_LENGTH = 8;
     private static final int UDP_HEADER_LENGTH = 8;
+    private static final int PROTOCOL_IGMP = 2;
+    private static final int PROTOCOL_GRE = 47;
+    private static final int PROTOCOL_ESP = 50;
+    private static final String TOO_MANY_FLOWS = "too many open flows (network.max-flows-per-client)";
     private static final int MAX_DATAGRAM = 65_535;
 
     /**
@@ -95,14 +99,14 @@ public final class NetStack {
 
     private static final long REAP_INTERVAL_MILLIS = 15_000L;
 
-    private static final Cidr[] BLOCKED = {
-        Cidr.parse("0.0.0.0/8"),
-        Cidr.parse("127.0.0.0/8"),
+    private static final Blocked[] BLOCKED = {
+        new Blocked(Cidr.parse("0.0.0.0/8"), "\"this network\" (0.0.0.0/8), which isn't routable"),
+        new Blocked(Cidr.parse("127.0.0.0/8"), "loopback"),
         // Link-local, which includes cloud metadata services (169.254.169.254): a VPN client must
         // not be able to read the host's credentials.
-        Cidr.parse("169.254.0.0/16"),
-        Cidr.parse("224.0.0.0/4"),
-        Cidr.parse("240.0.0.0/4"),
+        new Blocked(Cidr.parse("169.254.0.0/16"), "link-local"),
+        new Blocked(Cidr.parse("224.0.0.0/4"), "multicast, which isn't relayed"),
+        new Blocked(Cidr.parse("240.0.0.0/4"), "reserved (240.0.0.0/4)"),
     };
 
     /**
@@ -204,6 +208,32 @@ public final class NetStack {
          */
         default void closed() {
         }
+
+        /**
+         * A packet from the client that was not relayed.
+         */
+        default void refused(
+                final Refusal refusal) {
+        }
+
+    }
+
+    /**
+     * A packet from a client that was not relayed, and why: for its device page, since nothing
+     * else can see inside the tunnel.
+     *
+     * @param protocol "TCP", "UDP", "ICMP", "IGMP" and so on, or "IP protocol N"
+     * @param destination where it was going
+     * @param port its destination port; -1 when it has none (ICMP, other protocols)
+     * @param host the destination's name, if the client looked it up in DNS; null otherwise
+     * @param reason why, in a few words
+     */
+    public record Refusal(
+            String protocol,
+            int destination,
+            int port,
+            String host,
+            String reason) {
 
     }
 
@@ -376,15 +406,26 @@ public final class NetStack {
             final byte[] packet) {
         stats_.packetsFromClients_.increment();
         final Ipv4.Header ip = Ipv4.parseHeader(packet);
-        if (ip == null || ip.source() != clientIp || ip.fragment()) {
-            stats_.refused_.increment();
+        if (ip == null) {
+            refuse(clientIp, "IP", 0, -1, "malformed IPv4 header");
+            return;
+        }
+        if (ip.source() != clientIp) {
+            refuse(clientIp, protocolName(ip.protocol()), ip.destination(), -1,
+                    "its source isn't the device's VPN address");
+            return;
+        }
+        if (ip.fragment()) {
+            refuse(clientIp, protocolName(ip.protocol()), ip.destination(), -1,
+                    "an IP fragment: fragments aren't reassembled");
             return;
         }
         switch (ip.protocol()) {
             case Ipv4.PROTOCOL_TCP -> onTcp(packet, ip);
             case Ipv4.PROTOCOL_UDP -> onUdp(packet, ip);
             case Ipv4.PROTOCOL_ICMP -> onIcmp(packet, ip);
-            default -> stats_.refused_.increment();
+            default -> refuse(clientIp, protocolName(ip.protocol()), ip.destination(), -1,
+                    "only TCP, UDP and ping are relayed");
         }
     }
 
@@ -455,7 +496,7 @@ public final class NetStack {
             final Ipv4.Header ip) {
         final TcpSegment segment = TcpSegment.parse(packet, ip);
         if (segment == null) {
-            stats_.refused_.increment();
+            refuse(ip.source(), "TCP", ip.destination(), -1, "malformed TCP segment");
             return;
         }
         final FlowKey key = new FlowKey(ip.source(), segment.sourcePort(), ip.destination(),
@@ -474,7 +515,8 @@ public final class NetStack {
         }
         final InetSocketAddress upstream = upstreamFor(key.remoteIp(), key.remotePort());
         if (upstream == null || !reserveFlow(key.clientIp())) {
-            stats_.refused_.increment();
+            refuse(key.clientIp(), "TCP", key.remoteIp(), key.remotePort(), upstream == null
+                    ? refusalReason(key.remoteIp(), key.remotePort()) : TOO_MANY_FLOWS);
             sendReset(key, segment);
             return;
         }
@@ -509,7 +551,7 @@ public final class NetStack {
             final byte[] packet,
             final Ipv4.Header ip) {
         if (ip.payloadLength() < UDP_HEADER_LENGTH) {
-            stats_.refused_.increment();
+            refuse(ip.source(), "UDP", ip.destination(), -1, "malformed UDP header");
             return;
         }
         final ByteBuffer buffer = ByteBuffer.wrap(packet, ip.headerLength(), ip.payloadLength());
@@ -517,7 +559,7 @@ public final class NetStack {
         final int destinationPort = Short.toUnsignedInt(buffer.getShort());
         final int length = Short.toUnsignedInt(buffer.getShort());
         if (length < UDP_HEADER_LENGTH || length > ip.payloadLength()) {
-            stats_.refused_.increment();
+            refuse(ip.source(), "UDP", ip.destination(), destinationPort, "malformed UDP length");
             return;
         }
         final byte[] payload = new byte[length - UDP_HEADER_LENGTH];
@@ -528,7 +570,8 @@ public final class NetStack {
         if (flow == null) {
             final InetSocketAddress upstream = upstreamFor(key.remoteIp(), key.remotePort());
             if (upstream == null || !reserveFlow(key.clientIp())) {
-                stats_.refused_.increment();
+                refuse(key.clientIp(), "UDP", key.remoteIp(), key.remotePort(), upstream == null
+                        ? refusalReason(key.remoteIp(), key.remotePort()) : TOO_MANY_FLOWS);
                 return;
             }
             final long idle = destinationPort == DNS_PORT
@@ -548,10 +591,15 @@ public final class NetStack {
             final byte[] packet,
             final Ipv4.Header ip) {
         final int offset = ip.headerLength();
-        if (ip.destination() != gateway_ || ip.payloadLength() < ICMP_HEADER_LENGTH
-                || Byte.toUnsignedInt(packet[offset]) != ICMP_ECHO_REQUEST) {
+        if (ip.payloadLength() < ICMP_HEADER_LENGTH) {
+            refuse(ip.source(), "ICMP", ip.destination(), -1, "malformed ICMP header");
+            return;
+        }
+        final int type = Byte.toUnsignedInt(packet[offset]);
+        if (ip.destination() != gateway_ || type != ICMP_ECHO_REQUEST) {
             // Only the gateway answers ping: a userspace stack cannot send ICMP elsewhere.
-            stats_.refused_.increment();
+            refuse(ip.source(), "ICMP", ip.destination(), -1, type != ICMP_ECHO_REQUEST
+                    ? "ICMP type " + type + ": only ping is answered" : "only the gateway answers ping");
             return;
         }
         final byte[] reply = new byte[ip.payloadLength()];
@@ -584,12 +632,63 @@ public final class NetStack {
         if (settings_.pool().contains(address) || address == -1) {
             return null;
         }
-        for (final Cidr blocked : BLOCKED) {
-            if (blocked.contains(address)) {
+        for (final Blocked blocked : BLOCKED) {
+            if (blocked.range().contains(address)) {
                 return null;
             }
         }
         return new InetSocketAddress(Ipv4.toInetAddress(address), port);
+    }
+
+    /**
+     * Why {@link #upstreamFor} has no upstream for a destination.
+     */
+    private String refusalReason(
+            final int address,
+            final int port) {
+        if (address == gateway_) {
+            return port == HTTP_PORT ? "the admin API isn't reachable over the tunnel"
+                    : "the gateway only serves DNS (53) and the admin API (80)";
+        }
+        if (address == -1) {
+            return "broadcast, which isn't relayed";
+        }
+        if (settings_.pool().contains(address)) {
+            return "another VPN address";
+        }
+        for (final Blocked blocked : BLOCKED) {
+            if (blocked.range().contains(address)) {
+                return blocked.reason();
+            }
+        }
+        return "not relayed";
+    }
+
+    /**
+     * Counts a refused packet, and tells the client's meter why.
+     */
+    private void refuse(
+            final int clientIp,
+            final String protocol,
+            final int destination,
+            final int port,
+            final String reason) {
+        stats_.refused_.increment();
+        meters_.forClient(clientIp).refused(new Refusal(protocol, destination, port,
+                hostnames_.lookup(clientIp, destination), reason));
+    }
+
+    private static String protocolName(
+            final int protocol) {
+        return switch (protocol) {
+            case Ipv4.PROTOCOL_ICMP -> "ICMP";
+            case Ipv4.PROTOCOL_TCP -> "TCP";
+            case Ipv4.PROTOCOL_UDP -> "UDP";
+            case PROTOCOL_IGMP -> "IGMP";
+            case PROTOCOL_GRE -> "GRE";
+            case PROTOCOL_ESP -> "ESP";
+            default -> "IP protocol " + protocol;
+        };
     }
 
     /**
@@ -751,6 +850,15 @@ public final class NetStack {
             releaseFlow(flow.getKey().clientIp());
             stats_.udpFlows_ = udp_.size();
         }
+    }
+
+    /**
+     * A destination range never relayed, and why, as the device page says it.
+     */
+    private record Blocked(
+            Cidr range,
+            String reason) {
+
     }
 
 }

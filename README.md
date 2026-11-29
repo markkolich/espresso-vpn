@@ -1,7 +1,46 @@
-# espresso-vpn
+# ☕️ Espresso VPN
 
 Espresso is a self-hosted IKEv2 VPN server, written in Java, that works with the VPN client built into
 iOS and macOS (Settings → VPN). No app needed.
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.png">
+    <img src="docs/overview-light.png" alt="Espresso's overview page: live throughput, the last 24 hours, and each device" width="100%">
+  </picture>
+</p>
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/devices-dark.png">
+    <img src="docs/devices-light.png" alt="The devices page: each device's connection, traffic and latency" width="100%">
+  </picture>
+</p>
+
+## Features
+
+- **No app to install.** Works with the IKEv2 client built into iOS and macOS. Espresso makes each
+  device's configuration profile: AirDrop it to the device, install it, connect.
+- **Stays on as you move (MOBIKE, RFC 4555).** Walk out of the house from Wi-Fi onto cellular, or back,
+  and the tunnel follows the device to its new address without reconnecting. Connect On Demand brings
+  it back after it drops, and an optional kill switch keeps traffic from going around the tunnel
+  meanwhile.
+- **Modern encryption.** ChaCha20-Poly1305 or AES-256-GCM, with perfect forward secrecy on every rekey,
+  and optional post-quantum preshared keys (RFC 8784) for iOS 18 and macOS 15.
+- **All in userspace.** ESP and a small TCP/UDP network stack in Java: no kernel IPsec, TUN device,
+  routing or firewall rules. One runnable JAR, needing only UDP 500 and 4500.
+- **Full or split tunnel.** Everything through the VPN, or only the networks you list.
+- **Per-device settings.** Each device has its own key, and can have its own Connect On Demand, kill
+  switch and post-quantum key.
+- **Status pages and metrics.** Live throughput, each device's last 24 hours of traffic and latency,
+  connections and failed logins, configuration and diagnostics, also reachable from inside the tunnel;
+  Prometheus metrics too.
+- **Hardened for the internet.** Cookies and half-open limits, overall and per address, against
+  IKE_SA_INIT floods; only authenticated packets can move a tunnel to a new address.
+- **Fast on Linux.** Netty's native epoll transport, batching datagrams with `recvmmsg`, `sendmmsg` and
+  UDP GSO.
+
+## How it works
 
 Espresso speaks standard IPsec: IKEv2 negotiates keys, and every packet between the phone and the server
 is encrypted and authenticated with ESP (ChaCha20-Poly1305 or AES-256-GCM). What's different is *where* that happens. Most

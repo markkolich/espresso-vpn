@@ -62,7 +62,7 @@ public final class ViewsTest {
                 Ipv4.parse("151.101.1.140"), 443, "reddit.com", NetStack.Connection.FROM_DNS, 100L, 50_000L, 40_000L,
                 90_000L, 200L, 8L, 60_000L, 1_000L);
         final View.OpenConnections open = Views.openConnections(true,
-                new VpnServer.Connections(ImmutableList.of(quiet, busy, lossy), 2));
+                new VpnServer.Connections(ImmutableList.of(quiet, busy, lossy), 2, ImmutableList.of()));
         assertEquals("3 open: 1 QUIC, 2 TCP; 2 DNS lookups in flight", open.summary());
         assertEquals(ImmutableList.of("quic-51001-142.250.72.14-443", "tcp-51002-151.101.1.140-443",
                 "tcp-51000-17.253.144.10-443"), open.connections().stream().map(View.Connection::id).toList());
@@ -79,7 +79,7 @@ public final class ViewsTest {
         assertEquals("4.0%", open.connections().get(1).retransmitted());
         assertEquals("", open.connections().get(0).server(), "UDP has no connect");
         assertEquals("Not connected", Views.openConnections(false,
-                new VpnServer.Connections(ImmutableList.of(), 0)).summary());
+                new VpnServer.Connections(ImmutableList.of(), 0, ImmutableList.of())).summary());
     }
 
 }

@@ -77,7 +77,9 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   handshake and RTO samples, and to the internet, from its upstream connect time, skipped for the
   gateway and local networks), `CounterHistory`s (TCP data segments sent and retransmitted, connections
   opened, bytes by `Protocol`: TCP, UDP, QUIC = UDP port 443) and a `GaugeHistory` (connections open),
-  and the last 100 events. Flows get their client's `NetStack.Meter` once, when they open (an
+  and the last 100 events, and the last 50 kinds of packet `NetStack` refused for it (`Activity.Refused`:
+  protocol, destination, reason, count; a repeat moves to the front), which the device page lists
+  under its live connections: the only view of what a device sends that Espresso drops. Flows get their client's `NetStack.Meter` once, when they open (an
   `Activity` client is one), so per-segment counting needs no lookup and a flow that closes after its
   SA is gone is still counted; unknown identities share one bounded log. `VpnServer` feeds it per packet with
   one map lookup. `controllers/Metrics` serves `/metrics` with `PrometheusText` (text format 0.0.4) via

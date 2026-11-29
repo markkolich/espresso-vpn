@@ -26,18 +26,35 @@
 
 package espresso.engine.net;
 
+import com.google.common.collect.Lists;
 import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
+import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public final class NetStackTest {
 
+    private static final int CLIENT = Ipv4.parse("10.99.0.2");
+    private static final int PROTOCOL_IGMP = 2;
+    private static final int MORE_FRAGMENTS = 0x2000;
+
+    private final List<NetStack.Refusal> refused_ = Lists.newArrayList();
+
     private final NetStack stack_ = new NetStack(null, new NetStack.Settings(Cidr.parse("10.99.0.0/24"),
             new InetSocketAddress("127.0.0.1", 53), 1360, 64, 10_000, 60_000L, 60_000L, 10_000L, 1L << 20, null),
-            (clientIp, packet) -> { }, clientIp -> NetStack.Meter.NONE);
+            (clientIp, packet) -> { }, clientIp -> new NetStack.Meter() {
+                @Override
+                public void refused(
+                        final NetStack.Refusal refusal) {
+                    refused_.add(refusal);
+                }
+            });
 
     @Test
     public void onlyConnectsBeyondLocalNetworksTimeTheInternet() {
@@ -49,6 +66,53 @@ public final class NetStackTest {
         assertFalse(stack_.isInternet(Ipv4.parse("10.1.2.3")));
         assertFalse(stack_.isInternet(Ipv4.parse("172.16.5.5")));
         assertFalse(stack_.isInternet(Ipv4.parse("100.64.0.1")));
+    }
+
+    @Test
+    public void saysWhyItRefusesEachPacket() {
+        // mDNS, to the gateway's NTP port, to another device on the VPN, IGMP, a fragment, and a
+        // ping past the gateway.
+        stack_.onPacket(CLIENT, udp("224.0.0.251", 5353));
+        stack_.onPacket(CLIENT, udp("10.99.0.1", 123));
+        stack_.onPacket(CLIENT, udp("10.99.0.3", 443));
+        stack_.onPacket(CLIENT, Ipv4.build(PROTOCOL_IGMP, CLIENT, Ipv4.parse("224.0.0.22"), 1, new byte[8]));
+        final byte[] fragment = udp("192.0.2.1", 443);
+        ByteBuffer.wrap(fragment).putShort(6, (short) MORE_FRAGMENTS);
+        stack_.onPacket(CLIENT, fragment);
+        final byte[] ping = new byte[8];
+        ping[0] = 8;
+        stack_.onPacket(CLIENT, Ipv4.build(Ipv4.PROTOCOL_ICMP, CLIENT, Ipv4.parse("192.0.2.1"), 1, ping));
+
+        assertEquals(6, refused_.size());
+        assertRefusal(refused_.get(0), "UDP", "224.0.0.251", 5353, "multicast, which isn't relayed");
+        assertRefusal(refused_.get(1), "UDP", "10.99.0.1", 123,
+                "the gateway only serves DNS (53) and the admin API (80)");
+        assertRefusal(refused_.get(2), "UDP", "10.99.0.3", 443, "another VPN address");
+        assertRefusal(refused_.get(3), "IGMP", "224.0.0.22", -1, "only TCP, UDP and ping are relayed");
+        assertRefusal(refused_.get(4), "UDP", "192.0.2.1", -1, "an IP fragment: fragments aren't reassembled");
+        assertRefusal(refused_.get(5), "ICMP", "192.0.2.1", -1, "only the gateway answers ping");
+        assertNull(refused_.get(0).host(), "never looked up");
+        assertEquals(6L, stack_.getStats().getRefused());
+    }
+
+    private static void assertRefusal(
+            final NetStack.Refusal refusal,
+            final String protocol,
+            final String destination,
+            final int port,
+            final String reason) {
+        assertEquals(protocol, refusal.protocol());
+        assertEquals(Ipv4.parse(destination), refusal.destination());
+        assertEquals(port, refusal.port());
+        assertEquals(reason, refusal.reason());
+    }
+
+    private static byte[] udp(
+            final String destination,
+            final int port) {
+        final byte[] datagram = new byte[8 + 4];
+        ByteBuffer.wrap(datagram).putShort((short) 50_000).putShort((short) port).putShort((short) datagram.length);
+        return Ipv4.build(Ipv4.PROTOCOL_UDP, CLIENT, Ipv4.parse(destination), 1, datagram);
     }
 
 }

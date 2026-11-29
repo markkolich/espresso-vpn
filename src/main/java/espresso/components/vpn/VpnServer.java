@@ -545,7 +545,8 @@ public final class VpnServer implements CuracaoComponent {
                     virtualIps.stream()
                             .flatMap(ip -> netStack_.connections(ip).stream())
                             .collect(ImmutableList.toImmutableList()),
-                    virtualIps.stream().mapToInt(netStack_::dnsLookups).sum());
+                    virtualIps.stream().mapToInt(netStack_::dnsLookups).sum(),
+                    activity_.refused(clientId));
         }, CALL_TIMEOUT_MILLIS);
     }
 
@@ -620,14 +621,16 @@ public final class VpnServer implements CuracaoComponent {
 
     /**
      * A client's open connections right now, over each of its tunnels (a rekey briefly leaves
-     * two), and its DNS lookups in flight.
+     * two), its DNS lookups in flight, and the packets it sent that weren't relayed.
      *
      * @param connections the connections, TCP then UDP
      * @param dnsLookups DNS lookups in flight, which the connections leave out
+     * @param refused the last {@link Activity#MAX_REFUSED} kinds of packet not relayed, newest first
      */
     public record Connections(
             List<NetStack.Connection> connections,
-            int dnsLookups) {
+            int dnsLookups,
+            List<Activity.Refused> refused) {
 
     }
 

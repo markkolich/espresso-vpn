@@ -208,8 +208,11 @@ public final class Views {
                 .sorted(busiest.reversed())
                 .map(Views::toConnection)
                 .collect(ImmutableList.toImmutableList());
+        final List<View.Refused> refused = open.refused().stream()
+                .map(Views::toRefused)
+                .collect(ImmutableList.toImmutableList());
         if (!connected && connections.isEmpty()) {
-            return new View.OpenConnections(false, "Not connected", connections);
+            return new View.OpenConnections(false, "Not connected", connections, refused);
         }
         final Map<String, Long> byProtocol = connections.stream()
                 .collect(Collectors.groupingBy(View.Connection::protocol, TreeMap::new, Collectors.counting()));
@@ -219,7 +222,19 @@ public final class Views {
         final String lookups = open.dnsLookups() > 0 ? "; " + open.dnsLookups() + " DNS lookup"
                 + (open.dnsLookups() == 1 ? "" : "s") + " in flight" : "";
         return new View.OpenConnections(connected, connections.size() + " open"
-                + (kinds.isEmpty() ? "" : ": " + kinds) + lookups, connections);
+                + (kinds.isEmpty() ? "" : ": " + kinds) + lookups, connections, refused);
+    }
+
+    private static View.Refused toRefused(
+            final Activity.Refused refused) {
+        final NetStack.Refusal r = refused.refusal();
+        return new View.Refused(
+                EVENT_TIME.format(refused.last()),
+                r.protocol(),
+                Ipv4.format(r.destination()) + (r.port() >= 0 ? ":" + r.port() : ""),
+                r.host() != null ? r.host() : "",
+                r.reason(),
+                refused.count());
     }
 
     private static View.Connection toConnection(

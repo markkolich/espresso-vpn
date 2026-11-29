@@ -39,6 +39,26 @@ const open = computed(() => live.value || (view.value && view.value.openConnecti
       <ConnectionsTable :open="open" />
       <p class="note">Names come from each connection's TLS server name, else from what the device looked up in DNS. Latency is the lowest round trip <span class="rtt-key">to the device</span>, and how long connecting <span class="net-key">to the server</span> took. Tap a heading to sort.</p>
 
+      <h2>Refused <span class="muted">&middot; packets Espresso didn't relay, newest first, updated live</span></h2>
+      <div v-if="open && open.refused && open.refused.length" class="scroll">
+        <table class="refused">
+          <thead>
+            <tr><th>Last</th><th>Protocol</th><th>Destination</th><th>Why</th><th class="num">Times</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in open.refused" :key="`${r.protocol}-${r.destination}-${r.reason}`">
+              <td class="label">{{ r.when }}</td>
+              <td>{{ r.protocol }}</td>
+              <td><code>{{ r.destination }}</code><template v-if="r.host"> <span class="muted">{{ r.host }}</span></template></td>
+              <td>{{ r.reason }}</td>
+              <td class="num">{{ r.count }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else class="muted">Nothing refused since the server started.</p>
+      <p class="note">The last 50 kinds of packet, by protocol, destination and reason; a repeat moves to the top and counts again. Nothing records what they contained.</p>
+
       <h2>Retransmissions <span class="muted">&middot; <span class="loss-key">share of TCP data resent to the device</span></span></h2>
       <svg class="chart strip" :viewBox="`0 0 ${view.strip.width} ${view.strip.height}`" preserveAspectRatio="none" role="img" :aria-label="view.loss.summary">
         <title>{{ view.loss.summary }}</title>

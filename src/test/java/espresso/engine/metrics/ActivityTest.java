@@ -171,4 +171,34 @@ public final class ActivityTest {
         return sa;
     }
 
+    @Test
+    public void keepsTheLastFiftyKindsOfRefusedPacketNewestFirst() {
+        final NetStack.Meter foo = activity_.meter("foo");
+        final NetStack.Refusal mdns = new NetStack.Refusal("UDP", Ipv4.parse("224.0.0.251"), 5353, null,
+                "multicast, which isn't relayed");
+        foo.refused(mdns);
+        for (int i = 0; i < Activity.MAX_REFUSED; i++) {
+            foo.refused(new NetStack.Refusal("UDP", Ipv4.parse("10.99.0.3"), 1_000 + i, "foobar.example",
+                    "another VPN address"));
+        }
+        List<Activity.Refused> refused = activity_.refused("foo");
+        assertEquals(Activity.MAX_REFUSED, refused.size());
+        assertEquals(1_049, refused.get(0).refusal().port(), "newest first");
+        assertTrue(refused.stream().noneMatch(r -> r.refusal().port() == 5353), "the oldest went");
+
+        // A repeat moves to the front and counts, keeping the name it had.
+        final NetStack.Refusal again = new NetStack.Refusal("UDP", Ipv4.parse("10.99.0.3"), 1_000, null,
+                "another VPN address");
+        foo.refused(again);
+        foo.refused(again);
+        refused = activity_.refused("foo");
+        assertEquals(Activity.MAX_REFUSED, refused.size());
+        assertEquals(1_000, refused.get(0).refusal().port());
+        assertEquals(3L, refused.get(0).count());
+        assertEquals("foobar.example", refused.get(0).refusal().host());
+        assertTrue(refused.get(0).last().isAfter(refused.get(0).first()));
+        assertTrue(activity_.refused("bar").isEmpty());
+        assertTrue(activity_.refused("nobody").isEmpty());
+    }
+
 }

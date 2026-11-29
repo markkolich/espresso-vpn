@@ -316,16 +316,38 @@ public final class View {
     }
 
     /**
+     * Packets of one kind a device sent that Espresso didn't relay.
+     *
+     * @param when when the newest was, e.g. "Nov 28 22:52:48"
+     * @param protocol e.g. "UDP"
+     * @param destination where they were going, e.g. "224.0.0.251:5353"
+     * @param host the destination's name, if the device looked it up; may be empty
+     * @param reason why, e.g. "multicast, which isn't relayed"
+     * @param count how many since the server started
+     */
+    public record Refused(
+            String when,
+            String protocol,
+            String destination,
+            String host,
+            String reason,
+            long count) {
+
+    }
+
+    /**
      * A device's open connections right now.
      *
      * @param connected whether the device is connected
      * @param summary how many, of what, in words
      * @param connections the connections, busiest (most data either way) first
+     * @param refused the packets it sent that weren't relayed, newest first
      */
     public record OpenConnections(
             boolean connected,
             String summary,
-            List<Connection> connections) {
+            List<Connection> connections,
+            List<Refused> refused) {
 
     }
 

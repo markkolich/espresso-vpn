@@ -42,6 +42,7 @@ import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.Deque;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -66,6 +67,11 @@ public final class Activity implements IkeResponder.Listener {
      * Events kept per client, and for unknown identities.
      */
     public static final int MAX_EVENTS = 100;
+
+    /**
+     * Refusals kept per client: different ones, since a repeat only counts again.
+     */
+    public static final int MAX_REFUSED = 50;
 
     /**
      * The series of {@link ClientSnapshot#segments()}: data segments sent to the device, and how
@@ -108,6 +114,29 @@ public final class Activity implements IkeResponder.Listener {
             Kind kind,
             String peer,
             String detail) {
+
+    }
+
+    /**
+     * Packets of one kind that a client sent and Espresso didn't relay: the same protocol,
+     * destination, port and reason.
+     *
+     * @param refusal the newest one
+     * @param first when the first was refused
+     * @param last when the newest was
+     * @param count how many
+     */
+    public record Refused(
+            NetStack.Refusal refusal,
+            Instant first,
+            Instant last,
+            long count) {
+
+        private boolean sameAs(
+                final NetStack.Refusal other) {
+            return refusal.destination() == other.destination() && refusal.port() == other.port()
+                    && refusal.protocol().equals(other.protocol()) && refusal.reason().equals(other.reason());
+        }
 
     }
 
@@ -167,6 +196,7 @@ public final class Activity implements IkeResponder.Listener {
         private final GaugeHistory connectionsOpen_;
         private final CounterHistory mix_;
         private final Deque<Event> events_ = new ArrayDeque<>(MAX_EVENTS);
+        private final Deque<Refused> refused_ = new ArrayDeque<>(MAX_REFUSED);
         private long bytesReceived_;
         private long bytesSent_;
         private long packetsReceived_;
@@ -224,6 +254,32 @@ public final class Activity implements IkeResponder.Listener {
         public void closed() {
             open_ = Math.max(0L, open_ - 1);
             connectionsOpen_.set(scheduler_.now(), open_);
+        }
+
+        /**
+         * Newest first. A repeat moves to the front with its count raised (keeping a name the
+         * newer one lacks), so a device that keeps sending one thing doesn't push out the rest.
+         */
+        @Override
+        public void refused(
+                final NetStack.Refusal refusal) {
+            final Instant now = Instant.ofEpochMilli(wallClock_.getAsLong());
+            final Iterator<Refused> it = refused_.iterator();
+            while (it.hasNext()) {
+                final Refused seen = it.next();
+                if (seen.sameAs(refusal)) {
+                    it.remove();
+                    final String host = refusal.host() != null ? refusal.host() : seen.refusal().host();
+                    final NetStack.Refusal newest = new NetStack.Refusal(refusal.protocol(), refusal.destination(),
+                            refusal.port(), host, refusal.reason());
+                    refused_.addFirst(new Refused(newest, seen.first(), now, seen.count() + 1));
+                    return;
+                }
+            }
+            if (refused_.size() == MAX_REFUSED) {
+                refused_.removeLast();
+            }
+            refused_.addFirst(new Refused(refusal, now, now, 1));
         }
 
     }
@@ -348,6 +404,15 @@ public final class Activity implements IkeResponder.Listener {
     public Optional<ClientSnapshot> snapshot(
             final String id) {
         return Optional.ofNullable(clients_.get(id)).map(this::toSnapshot);
+    }
+
+    /**
+     * The packets a client sent that weren't relayed, newest first; empty for an unknown client.
+     */
+    public List<Refused> refused(
+            final String id) {
+        final Client client = clients_.get(id);
+        return client != null ? ImmutableList.copyOf(client.refused_) : ImmutableList.of();
     }
 
     /**
