@@ -29,11 +29,11 @@ package espresso.components.views;
 import java.util.List;
 
 /**
- * What each status page shows, as records: the one model behind both the HTML pages
- * ({@code controllers/Index}, through FreeMarker) and their JSON ({@code /api/v1/overview},
- * {@code /api/v1/devices} and so on). Numbers come formatted for display, as the pages show
- * them; charts come as SVG path data for the {@link Chart} each record names. The raw numbers are
- * in {@code /api/v1/clients/{id}/activity}.
+ * What each status page shows, as records: the JSON ({@code /api/v1/overview},
+ * {@code /api/v1/devices} and so on) the Vue front end in {@code src/main/webapp} draws the
+ * pages from. Numbers come formatted for display, as the pages show them; charts come as SVG path
+ * data for the {@link Chart} each record names. The raw numbers are in
+ * {@code /api/v1/clients/{id}/activity}.
  */
 public final class View {
 

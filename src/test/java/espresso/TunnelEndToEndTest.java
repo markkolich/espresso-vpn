@@ -161,15 +161,16 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
             assertTrue(metrics.contains("espresso_client_tcp_segments_sent_total{client=\"carol\"} "));
             assertTrue(metrics.contains("espresso_client_tcp_connections_opened_total{client=\"carol\"} "));
             assertTrue(metrics.contains("espresso_client_protocol_bytes_total{client=\"carol\",protocol=\"tcp\"} "));
-            final String page = getPage("/devices/carol").body();
-            assertTrue(page.contains("<path class=\"rtt\" d=\"M"));
-            assertTrue(page.contains("<polyline class=\"conn\" points=\""));
-            assertTrue(page.contains("<div class=\"mix\"><span class=\"tcp\""));
+            // And the device's page draws them: latency, open connections, and the traffic mix.
+            final JsonNode page = getJson("/devices/carol");
+            assertTrue(page.get("device").get("traffic").get("latency").asText().startsWith("M"));
+            assertTrue(page.get("connections").get("open").asText().length() > 0);
+            assertEquals("tcp", page.get("device").get("mix").get(0).get("style").asText());
         }
     }
 
     /**
-     * The device page's live connections: each open flow with what it has carried, named by the
+     * A device's live connections: each open flow with what it has carried, named by the
      * TLS server name its first bytes give, or by what the device looked up in DNS.
      */
     @Test
@@ -207,16 +208,9 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
             for (final JsonNode c : open.get("connections")) {
                 assertTrue(!c.get("id").asText().startsWith("udp-40100-"), "DNS lookups are counted, not listed");
             }
-
-            // The page, and the fragment it polls, show the same.
-            assertTrue(getPage("/devices/carol").body().contains("<strong>tls.example.com</strong>"));
-            final String fragment = getPage("/devices/carol/connections").body();
-            assertTrue(fragment.contains("data-id=\"tcp-41600-"));
-            assertTrue(fragment.contains("<strong>quic.example.com</strong>"));
             tcp.close();
         }
         assertEquals(404, get("/devices/mallory/connections").statusCode());
-        assertEquals(404, getPage("/devices/mallory/connections").statusCode());
     }
 
     private static JsonNode connection(
@@ -394,7 +388,7 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void statusPageShowsConnectedClients() throws Exception {
+    public void statusPagesShowConnectedClients() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("alice", "alice-test-key-0123456789abcdef");
             ping(phone, 1);
@@ -402,17 +396,16 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
             final java.net.http.HttpResponse<String> page = getPage("/");
             assertEquals(200, page.statusCode());
             assertTrue(page.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("").startsWith("text/html"));
-            final String html = page.body();
-            assertTrue(html.contains("<title>Espresso VPN</title>"));
-            assertTrue(html.contains("☕"), "the coffee icon survives the template's UTF-8 round trip");
-            assertTrue(html.contains("<strong>alice</strong>"), "the connected client is listed");
-            final String devices = getPage("/devices").body();
-            assertTrue(devices.contains(Ipv4.format(phone.getVirtualIp())), "with its virtual IP");
-            assertTrue(devices.contains("/espresso/api/v1/clients/alice/mobileconfig"), "with a profile link");
-            assertTrue(getPage("/config").body().contains("vpn.example.com"), "and the server identity");
-            for (final String path : new String[] {"/", "/devices", "/devices/alice", "/activity", "/config",
-                    "/diagnostics"}) {
-                assertTrue(!getPage(path).body().contains("alice-test-key"), "keys never appear on " + path);
+            assertTrue(page.body().contains("<title>Espresso VPN</title>"));
+            assertTrue(page.body().contains("☕"), "the coffee icon survives the template's UTF-8 round trip");
+            final JsonNode alice = getJson("/devices/alice").path("device");
+            assertTrue(alice.path("connected").asBoolean(), "the connected client is listed");
+            assertEquals(Ipv4.format(phone.getVirtualIp()), alice.path("virtualIp").asText(),
+                    "with its virtual IP");
+            assertTrue(get("/config").body().contains("vpn.example.com"), "and the server identity");
+            for (final String path : new String[] {"/overview", "/devices", "/devices/alice",
+                    "/devices/alice/connections", "/activity", "/config", "/diagnostics"}) {
+                assertTrue(!get(path).body().contains("alice-test-key"), "keys never appear in " + path);
             }
         }
     }

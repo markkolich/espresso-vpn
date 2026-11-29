@@ -58,8 +58,8 @@ public final class Application {
 
     /**
      * Static files, from {@code src/main/webapp/static} ({@code webapp/static} in the fat JAR), as
-     * in Onyx. Pages ask for them with the build number in the query string, so a new build is
-     * fetched at once however long the old one may be cached.
+     * in Onyx: the front end Vite builds into {@code static/app}, whose file names carry a hash of
+     * their content, so a new build is fetched at once however long the old one may be cached.
      */
     private static final String STATIC_PATH_SPEC = "/static/*";
     private static final String STATIC_CACHE_CONTROL = "public,max-age=3600";
@@ -133,7 +133,7 @@ public final class Application {
         // Jetty's static file servlet lists directories unless told not to.
         staticFiles.setInitParameter(STATIC_SERVLET_DIR_ALLOWED, Boolean.FALSE.toString());
         staticFiles.setInitParameter(STATIC_SERVLET_CACHE_CONTROL, STATIC_CACHE_CONTROL);
-        // Resolve the whole path within the context ("/static/espresso.js"), not only the part after
+        // Resolve the whole path within the context ("/static/robots.txt"), not only the part after
         // "/static", which would look for every file one directory too high.
         staticFiles.setInitParameter(STATIC_SERVLET_PATH_INFO_ONLY, Boolean.FALSE.toString());
         return staticFiles;

@@ -27,6 +27,7 @@
 package espresso;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.google.common.collect.ImmutableList;
 import com.google.common.net.HttpHeaders;
 import com.kolich.buildversion.BuildVersion;
 import espresso.engine.net.Ipv4;
@@ -35,27 +36,73 @@ import org.junit.jupiter.api.Test;
 import java.net.URLEncoder;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The status pages: an overview, devices (and each device), activity, configuration and
- * diagnostics, under one navigation bar.
+ * The status pages: one HTML page for every path outside the API, on which the Vue front end
+ * (src/main/webapp) draws an overview, devices (and each device), activity, configuration and
+ * diagnostics from the JSON API.
  */
 public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
+
+    /**
+     * Where {@code vite build} writes its manifest; absent when the front end build was skipped.
+     */
+    private static final String VITE_MANIFEST = "src/main/webapp/static/app/manifest.json";
+
+    private static final Pattern MODULE_SCRIPT =
+            Pattern.compile("<script type=\"module\" src=\"(/espresso/static/app/assets/[^\"]+\\.js)\">");
+    private static final Pattern STYLESHEET =
+            Pattern.compile("<link rel=\"stylesheet\" href=\"(/espresso/static/app/assets/[^\"]+\\.css)\">");
 
     public StatusPagesEndToEndTest() {
         super("espresso-test.conf");
     }
 
+    /**
+     * The Vue router's history-mode URLs work on reload: each gets the page, which it then draws.
+     */
     @Test
-    public void everyPageHasTheNavigationWithItselfSelected() throws Exception {
-        assertPage("/", "Overview");
-        assertPage("/devices", "Devices");
-        assertPage("/activity", "Activity");
-        assertPage("/config", "Configuration");
-        assertPage("/diagnostics", "Diagnostics");
+    public void everyPathOutsideTheApiGetsTheIndexPage() throws Exception {
+        final String bob = URLEncoder.encode("bob@example.com", StandardCharsets.UTF_8);
+        for (final String path : ImmutableList.of("/", "/devices", "/devices/dave", "/devices/" + bob,
+                "/activity", "/config", "/diagnostics", "/foobar")) {
+            final HttpResponse<String> page = getPage(path);
+            assertEquals(200, page.statusCode(), path);
+            assertTrue(page.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("").startsWith("text/html"), path);
+            assertTrue(page.body().contains("<title>Espresso VPN</title>"), path);
+            assertTrue(page.body().contains("<div id=\"app\" data-context-path=\"/espresso\""), path);
+            assertTrue(page.body().contains("data-build-number=\"" + BuildVersion.getInstance().getBuildNumber()
+                    + "\""), path);
+        }
+        // The API, the metrics and the static files are not the page.
+        assertFalse(get("/foobar").body().contains("id=\"app\""));
+        assertFalse(getPage("/metrics").body().contains("id=\"app\""));
+        assertEquals(404, getPage("/static/foobar.js").statusCode());
+    }
+
+    @Test
+    public void theIndexPageLoadsTheBuiltFrontEnd() throws Exception {
+        final String page = getPage("/").body();
+        if (!Files.exists(Paths.get(VITE_MANIFEST))) {
+            assertTrue(page.contains("The front end has not been built"), page);
+            return;
+        }
+        final Matcher script = MODULE_SCRIPT.matcher(page);
+        assertTrue(script.find(), page);
+        final HttpResponse<String> bundle = getPage(script.group(1).substring("/espresso".length()));
+        assertEquals(200, bundle.statusCode());
+        assertTrue(bundle.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("").contains("javascript"));
+        final Matcher stylesheet = STYLESHEET.matcher(page);
+        assertTrue(stylesheet.find(), page);
+        assertEquals(200, getPage(stylesheet.group(1).substring("/espresso".length())).statusCode());
     }
 
     @Test
@@ -63,18 +110,25 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("carol", "carol-test-key-0123456789abcdef");
             ping(phone, 1);
-            final String html = getPage("/").body();
-            assertTrue(html.contains("1 of 5 devices connected"));
-            // Connected devices first, each with its chart.
-            assertTrue(html.indexOf("<strong>carol</strong>") < html.indexOf("<strong>alice</strong>"));
-            assertEquals(5, count(html, "<svg class=\"chart\""));
-            // Headline numbers first: now, both ways, and the peak.
-            assertTrue(html.contains(">Down now<") && html.contains(">Up now<") && html.contains(">Peak, 24 hours<"));
-            assertTrue(html.indexOf("class=\"tiles\"") < html.indexOf("<svg class=\"chart total\""));
-            // And every device together, above them.
-            assertTrue(html.contains("<strong>All devices</strong>"));
-            assertTrue(html.indexOf("<svg class=\"chart total\"") < html.indexOf("<svg class=\"chart\""));
-            assertTrue(html.contains("Recent activity"));
+            final JsonNode overview = getJson("/overview");
+            assertEquals(1L, overview.get("connected").asLong());
+            assertEquals(5, overview.get("devices").size());
+            final JsonNode first = overview.get("devices").get(0);
+            assertEquals("carol", first.get("id").asText(), "connected devices first");
+            assertEquals(Ipv4.format(phone.getVirtualIp()), first.get("virtualIp").asText());
+            // Each device with its chart, drawn for the chart size the overview names.
+            assertEquals(96, overview.get("chart").get("points").asInt());
+            for (final JsonNode device : overview.get("devices")) {
+                assertEquals(96, device.get("traffic").get("down").asText().split(" ").length, device.toString());
+            }
+            // Headline numbers: now, both ways, and the peak.
+            final ImmutableList.Builder<String> tiles = ImmutableList.builder();
+            overview.get("tiles").forEach(tile -> tiles.add(tile.get("label").asText()));
+            assertEquals(ImmutableList.of("Down now", "Up now", "Peak, 24 hours"), tiles.build());
+            // And every device together.
+            assertTrue(overview.get("total").get("down").asText().length() > 0);
+            assertTrue(overview.get("totalChart").get("height").asInt() > overview.get("chart").get("height").asInt());
+            assertEquals("connected", overview.get("events").get(0).get("what").asText());
             phone.disconnect();
         }
     }
@@ -84,107 +138,53 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("dave", "dave-test-key-0123456789abcdef");
             ping(phone, 1);
-            final HttpResponse<String> page = getPage("/devices/dave");
-            assertEquals(200, page.statusCode());
-            final String html = page.body();
-            assertTrue(html.contains("<title>dave · Espresso VPN</title>"));
-            assertTrue(html.contains("<svg class=\"chart big\""));
-            assertTrue(html.contains(Ipv4.format(phone.getVirtualIp())));
-            assertTrue(html.contains(">connected<"), "its activity");
-            assertTrue(html.contains("/espresso/api/v1/clients/dave/mobileconfig"));
+            final JsonNode dave = getJson("/devices/dave");
+            assertTrue(dave.get("device").get("connected").asBoolean());
+            assertEquals(Ipv4.format(phone.getVirtualIp()), dave.get("device").get("virtualIp").asText());
+            assertEquals("ESTABLISHED", dave.get("sas").get(0).get("state").asText());
+            assertEquals(288, dave.get("chart").get("points").asInt());
+            assertEquals("connected", dave.get("events").get(0).get("what").asText(), "its activity");
+            assertTrue(dave.get("openConnections").get("connected").asBoolean());
+            assertTrue(getJson("/devices/dave/connections").get("connected").asBoolean(), "live");
             phone.disconnect();
         }
-        // Ids that need escaping in a URL work too.
+        // Ids that need escaping in a URL work too, and so do their profiles.
         final String bob = URLEncoder.encode("bob@example.com", StandardCharsets.UTF_8);
-        assertTrue(getPage("/devices").body().contains("/espresso/devices/" + bob));
-        assertEquals(200, getPage("/devices/" + bob).statusCode());
-        assertEquals(200, get("/clients/" + bob + "/mobileconfig").statusCode(), "and its profile link");
-        assertEquals(404, getPage("/devices/mallory").statusCode());
-    }
-
-    /**
-     * Each page's JSON is the record the page renders: what one shows, the other says.
-     */
-    @Test
-    public void everyPageServesItsViewAsJson() throws Exception {
-        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
-            phone.connect("carol", "carol-test-key-0123456789abcdef");
-            ping(phone, 1);
-            final String virtualIp = Ipv4.format(phone.getVirtualIp());
-
-            final JsonNode overview = getJson("/overview");
-            assertEquals(1L, overview.get("connected").asLong());
-            assertEquals(5, overview.get("devices").size());
-            final JsonNode first = overview.get("devices").get(0);
-            assertEquals("carol", first.get("id").asText(), "connected devices first");
-            assertEquals(virtualIp, first.get("virtualIp").asText());
-            assertEquals(96, overview.get("chart").get("points").asInt());
-            assertEquals(96, first.get("traffic").get("down").asText().split(" ").length);
-            final String page = getPage("/").body();
-            assertTrue(page.contains(overview.get("totalDown").asText() + " down"));
-            assertTrue(page.contains("points=\"" + first.get("traffic").get("down").asText() + "\""),
-                    "the page draws the JSON's chart");
-
-            final JsonNode carol = getJson("/devices/carol");
-            assertEquals(virtualIp, carol.get("device").get("virtualIp").asText());
-            assertEquals("ESTABLISHED", carol.get("sas").get(0).get("state").asText());
-            assertEquals(288, carol.get("chart").get("points").asInt());
-            assertTrue(getPage("/devices/carol").body().contains(carol.get("connections").get("summary").asText()));
-            phone.disconnect();
-        }
-        assertEquals(5, getJson("/devices").get("devices").size());
-        assertEquals(200, get("/devices/" + URLEncoder.encode("bob@example.com", StandardCharsets.UTF_8)).statusCode());
+        assertEquals("bob@example.com", getJson("/devices/" + bob).get("device").get("id").asText());
+        assertEquals(200, get("/clients/" + bob + "/mobileconfig").statusCode());
         final HttpResponse<String> missing = get("/devices/mallory");
         assertEquals(404, missing.statusCode());
         assertTrue(missing.body().contains("No client 'mallory'"));
+        assertEquals(404, get("/devices/mallory/connections").statusCode());
+    }
+
+    @Test
+    public void everyOtherPageServesItsViewAsJson() throws Exception {
+        assertEquals(5, getJson("/devices").get("devices").size());
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            phone.connect("carol", "carol-test-key-0123456789abcdef");
+            phone.disconnect();
+        }
         final JsonNode events = getJson("/activity").get("events");
         assertEquals("disconnected", events.get(0).get("what").asText(), "newest first");
+        assertTrue(getJson("/config").get("sections").size() > 0);
+        assertTrue(getJson("/diagnostics").get("server").size() > 0);
         assertTrue(getJson("/diagnostics").get("counters").size() > 0);
     }
 
-    /**
-     * The pages' script is a static file, loaded by build so a new one isn't served from cache.
-     */
     @Test
-    public void servesItsScriptAsAStaticFile() throws Exception {
-        final HttpResponse<String> script = getPage("/static/espresso.js");
-        assertEquals(200, script.statusCode());
-        assertTrue(script.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("").contains("javascript"));
-        assertEquals("public,max-age=3600", script.headers().firstValue(HttpHeaders.CACHE_CONTROL).orElse(""));
-        assertTrue(script.body().contains("refreshPage"));
-        final String page = getPage("/").body();
-        assertTrue(page.contains("<script src=\"/espresso/static/espresso.js?v="
-                + BuildVersion.getInstance().getBuildNumber() + "\" defer>"), "loaded by build");
-        assertTrue(page.contains("<body data-refresh=\"10000\">"));
-        assertTrue(page.contains("<noscript><meta http-equiv=\"refresh\" content=\"10\"></noscript>"));
+    public void servesStaticFiles() throws Exception {
+        final HttpResponse<String> robots = getPage("/static/robots.txt");
+        assertEquals(200, robots.statusCode());
+        assertEquals("public,max-age=3600", robots.headers().firstValue(HttpHeaders.CACHE_CONTROL).orElse(""));
         // No directory listings, no missing files, and nothing from outside static/.
         final HttpResponse<String> directory = getPage("/static/");
         assertTrue(directory.statusCode() >= 400, "directory: " + directory.statusCode());
-        assertTrue(!directory.body().contains("espresso.js"), "no listing");
+        assertFalse(directory.body().contains("robots.txt"), "no listing");
         assertEquals(404, getPage("/static/foobar.js").statusCode());
-        final HttpResponse<String> outside = getPage("/static/%2e%2e/templates/layout.ftl");
+        final HttpResponse<String> outside = getPage("/static/%2e%2e/templates/index.ftl");
         assertTrue(outside.statusCode() >= 400, "outside: " + outside.statusCode());
-        assertTrue(!outside.body().contains("<#macro"));
-    }
-
-    private void assertPage(
-            final String path,
-            final String name) throws Exception {
-        final HttpResponse<String> page = getPage(path);
-        assertEquals(200, page.statusCode(), path);
-        assertTrue(page.body().contains("class=\"active\">" + name + "</a>"), path);
-        assertEquals(1, count(page.body(), "class=\"active\""), path);
-        assertTrue(page.body().contains("<a href=\"/espresso/diagnostics\""), path);
-    }
-
-    private static int count(
-            final String haystack,
-            final String needle) {
-        int count = 0;
-        for (int i = haystack.indexOf(needle); i >= 0; i = haystack.indexOf(needle, i + 1)) {
-            count++;
-        }
-        return count;
+        assertFalse(outside.body().contains("<#--"));
     }
 
 }

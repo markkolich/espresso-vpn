@@ -21,7 +21,15 @@ Requires JDK 21+ and Maven 3.6.3+.
 
     mvn clean package
 
-This compiles, runs the tests, Checkstyle and PMD, and produces `dist/espresso-vpn-0.1-runnable.jar`.
+This compiles, runs the tests, Checkstyle and PMD, builds the status pages' Vue front end
+(`src/main/webapp`, with a Node that Maven downloads into `src/main/webapp/node`; your own Node is
+never used), and produces `dist/espresso-vpn-0.1-runnable.jar`. The front end is built into the jar, so
+running Espresso needs only Java.
+
+To work on the front end with hot reloading, run the Vite dev server and point Espresso at it:
+
+    cd src/main/webapp && PATH="$PWD/node:$PATH" npm run dev
+    java -Despresso.vite.dev-server=http://localhost:5173 -Dconfig.file=... -jar dist/espresso-vpn-0.1-runnable.jar
 
 ## Running
 
@@ -31,7 +39,7 @@ The HTTP admin API listens on http://localhost:8080/espresso (`--host` and `--po
 
 | | |
 |---|---|
-| `GET /espresso/` | status pages: an overview (each device and its last 24 hours, recent activity, warnings), then devices (each with its own page), activity, configuration and diagnostics |
+| `GET /espresso/` | status pages (a Vue app drawn from the JSON below): an overview (each device and its last 24 hours, recent activity, warnings), then devices (each with its own page), activity, configuration and diagnostics |
 | `GET /espresso/api/v1/config` | how the server is configured: each setting, and whether it's a default or set in the config file |
 | `GET /espresso/api/v1/status` | listeners and counters |
 | `GET /espresso/api/v1/sas` | connected clients: virtual IPs, algorithms, traffic |
@@ -40,7 +48,7 @@ The HTTP admin API listens on http://localhost:8080/espresso (`--host` and `--po
 | `GET /espresso/api/v1/clients/{id}/mobileconfig` | the client's iOS/macOS profile |
 | `GET /espresso/api/v1/clients/{id}/activity` | the client's traffic over the last 24 hours (per minute) and its connection log |
 | `GET /espresso/api/v1/events` | every connection and failed authentication, newest first |
-| `GET /espresso/api/v1/overview`, `/devices`, `/devices/{id}`, `/devices/{id}/connections`, `/activity`, `/diagnostics` | each status page as JSON: the same record the page renders, formatted for display, charts as SVG path data |
+| `GET /espresso/api/v1/overview`, `/devices`, `/devices/{id}`, `/devices/{id}/connections`, `/activity`, `/diagnostics` | each status page as JSON: the same record the page draws, formatted for display, charts as SVG path data |
 | `GET /espresso/metrics` | Prometheus metrics: server counters, per-client traffic, connections, latency to the device and to the internet, TCP retransmissions and connections, traffic by protocol, JVM basics |
 
 Activity, traffic history and metrics are kept in memory only, bounded per client (24 hours of traffic and

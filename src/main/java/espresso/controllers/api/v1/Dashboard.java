@@ -45,8 +45,9 @@ import static curacao.annotations.Route.Method.GET;
 import static curacao.core.servlet.HttpStatus.SC_NOT_FOUND;
 
 /**
- * The status pages as JSON: each route serves the record its page renders ({@link View}), so a
- * frontend of any kind shows exactly what the pages do. Numbers come formatted for display, and
+ * The status pages as JSON: each route serves the record its page draws ({@link View}). The Vue
+ * front end in {@code src/main/webapp} renders the pages from these, and anything else that
+ * reads them sees exactly what the pages show. Numbers come formatted for display, and
  * charts as SVG path data for the chart size each record names; the raw numbers behind them are
  * in {@code /api/v1/clients/{id}/activity}.
  *

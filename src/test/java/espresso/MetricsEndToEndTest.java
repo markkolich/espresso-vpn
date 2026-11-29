@@ -106,11 +106,10 @@ public final class MetricsEndToEndTest extends AbstractEndToEndTest {
         assertEquals("mallory", events.get(2).path("client").asText());
         assertEquals("unknown identity", events.get(2).path("detail").asText());
 
-        final HttpResponse<String> page = getPage("/");
-        assertEquals(200, page.statusCode());
-        assertTrue(page.body().contains("Recent activity"));
-        assertTrue(page.body().contains("authentication failed"));
-        assertTrue(page.body().contains("<polyline class=\"down\""));
+        // The overview's recent activity says the same, for people.
+        final JsonNode overview = getJson("/overview");
+        assertEquals("authentication failed", overview.path("events").get(2).path("what").asText());
+        assertTrue(overview.path("total").path("down").asText().length() > 0);
     }
 
     private String metrics() throws Exception {

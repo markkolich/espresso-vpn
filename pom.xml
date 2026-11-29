@@ -245,6 +245,11 @@
                             <directory>dist</directory>
                             <followSymlinks>false</followSymlinks>
                         </fileset>
+                        <!-- Vite's build output; rebuilt by the frontend-maven-plugin on every package. -->
+                        <fileset>
+                            <directory>src/main/webapp/static/app</directory>
+                            <followSymlinks>false</followSymlinks>
+                        </fileset>
                     </filesets>
                 </configuration>
             </plugin>
@@ -320,6 +325,52 @@
                 <artifactId>buildnumber-maven-plugin</artifactId>
             </plugin>
             <!--
+                Builds the Vite + Vue front end in src/main/webapp (package.json, vite.config.js, src/)
+                into src/main/webapp/static/app, with a Node and npm installed locally into
+                src/main/webapp/node (the system Node is never used). Skip the whole front end build
+                with -Dskip.installnodenpm -Dskip.npm.
+            -->
+            <plugin>
+                <groupId>com.github.eirslett</groupId>
+                <artifactId>frontend-maven-plugin</artifactId>
+                <configuration>
+                    <workingDirectory>${project.basedir}/src/main/webapp</workingDirectory>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>install node and npm</id>
+                        <phase>initialize</phase>
+                        <goals>
+                            <goal>install-node-and-npm</goal>
+                        </goals>
+                        <configuration>
+                            <nodeVersion>${maven-frontend-node.version}</nodeVersion>
+                            <npmVersion>${maven-frontend-npm.version}</npmVersion>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>npm ci</id>
+                        <phase>initialize</phase>
+                        <goals>
+                            <goal>npm</goal>
+                        </goals>
+                        <configuration>
+                            <arguments>ci --no-color --no-audit --no-fund --ignore-scripts</arguments>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>vite build</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>npm</goal>
+                        </goals>
+                        <configuration>
+                            <arguments>run build</arguments>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <!--
                 Enforces the build environment: required Maven, required build JDK, and that no
                 shipped dependency carries bytecode newer than this project's release target.
                 Configured in kolich-parent; runs in validate.
@@ -356,7 +407,8 @@
                     <!--
                         Bundles src/main/webapp into the fat JAR under webapp/. curacao-jetty12-server needs
                         a base resource: src/main/webapp when run from the source tree, else a "webapp"
-                        directory on the classpath. It holds the status page template.
+                        directory on the classpath. It holds the index page template and the static files,
+                        including the front end Vite builds into static/app.
                     -->
                     <execution>
                         <id>copy-resources</id>

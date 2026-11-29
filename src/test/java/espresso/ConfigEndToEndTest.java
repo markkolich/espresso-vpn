@@ -37,7 +37,6 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * How the server is configured, at {@code api/v1/config} and at the top of the status page:
@@ -73,16 +72,6 @@ public final class ConfigEndToEndTest extends AbstractEndToEndTest {
         assertSetting(sections, "espresso.network.admin.enabled", "on: http://10.77.0.1/espresso/", "default");
         assertSetting(sections, "espresso.ike.idle-timeout", "30m", "default");
         assertSetting(sections, "espresso.clients", "5 configured", "espresso-test.conf");
-    }
-
-    @Test
-    public void showsThemOnTheConfigurationPage() throws Exception {
-        final String page = getPage("/config").body();
-        assertTrue(page.contains("<h1>Configuration</h1>"));
-        assertTrue(page.contains("class=\"active\">Configuration</a>"), "selected in the navigation");
-        assertTrue(page.contains("espresso.profile.kill-switch"));
-        assertTrue(page.contains("<span class=\"pill src\">espresso-test.conf</span>"));
-        assertFalse(page.contains("test-key"));
     }
 
     private static void assertSetting(

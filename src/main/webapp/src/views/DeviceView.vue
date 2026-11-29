@@ -1,0 +1,112 @@
+<script setup>
+import { computed } from 'vue';
+import { useRoute } from 'vue-router';
+import { api, links } from '../api.js';
+import { LIVE_REFRESH_MILLIS, PAGE_REFRESH_MILLIS, usePoll } from '../poll.js';
+import ChartAxis from '../components/ChartAxis.vue';
+import ConnectionsTable from '../components/ConnectionsTable.vue';
+import EventsTable from '../components/EventsTable.vue';
+import PageState from '../components/PageState.vue';
+import TrafficChart from '../components/TrafficChart.vue';
+
+// The router remounts this view for each device (App.vue keys it by path), so the id is fixed.
+const id = useRoute().params.id;
+
+const { data: view, error } = usePoll(() => api.device(id), PAGE_REFRESH_MILLIS);
+// The open connections refresh on their own, faster; until their first load, the page's copy.
+const { data: live } = usePoll(() => api.connections(id), LIVE_REFRESH_MILLIS, { report: false });
+
+const missing = computed(() => error.value && error.value.status === 404);
+const device = computed(() => view.value && view.value.device);
+const open = computed(() => live.value || (view.value && view.value.openConnections));
+</script>
+
+<template>
+  <template v-if="missing">
+    <h1>Not found</h1>
+    <p class="sub">No device <code>{{ id }}</code> in <code>espresso.clients</code>. <router-link :to="{ name: 'devices' }">All devices</router-link></p>
+  </template>
+  <template v-else>
+    <h1><span :class="['dot', { on: device && device.connected }]"></span>{{ id }} <span v-if="device && device.postQuantum" class="pill pq">post-quantum</span></h1>
+    <PageState :data="view" :error="error">
+      <p class="sub"><template v-if="device.connected">Connected for {{ device.connectedFor }} from <code>{{ device.peer }}</code> as <code>{{ device.virtualIp }}</code></template><template v-else>Not connected</template> &middot; <a :href="links.mobileconfig(id)">{{ id }}.mobileconfig</a></p>
+
+      <h2>Last 24 hours <span class="muted">&middot; <span class="down-key">{{ device.downDay }} down</span>, <span class="up-key">{{ device.upDay }} up</span><template v-if="device.latencyTypical">, latency <span class="rtt-key">to the device</span></template><template v-if="device.internetTypical">{{ device.latencyTypical ? ' and' : ', latency' }} <span class="net-key">to the internet</span></template></span></h2>
+      <TrafficChart :line="device.traffic" :chart="view.chart" size="big" />
+      <ChartAxis detailed />
+
+      <h2>Connections <span class="muted">&middot; open right now, updated live</span></h2>
+      <ConnectionsTable :open="open" />
+      <p class="note">Names come from each connection's TLS server name, else from what the device looked up in DNS. Latency is the lowest round trip <span class="rtt-key">to the device</span>, and how long connecting <span class="net-key">to the server</span> took. Tap a heading to sort.</p>
+
+      <h2>Retransmissions <span class="muted">&middot; <span class="loss-key">share of TCP data resent to the device</span></span></h2>
+      <svg class="chart strip" :viewBox="`0 0 ${view.strip.width} ${view.strip.height}`" preserveAspectRatio="none" role="img" :aria-label="view.loss.summary">
+        <title>{{ view.loss.summary }}</title>
+        <path class="base" :d="`M0,${view.strip.height - 1} H${view.strip.width}`" />
+        <path v-if="view.loss.bars" class="loss" :d="view.loss.bars" />
+      </svg>
+      <p class="note">{{ view.loss.summary }}. Data the device didn't acknowledge in time, so Espresso sent it again: loss on the device's link, usually cellular or weak Wi-Fi.</p>
+
+      <h2>TCP connections <span class="muted">&middot; <span class="conn-key">open</span>, and bars of opened per minute</span></h2>
+      <svg class="chart strip" :viewBox="`0 0 ${view.strip.width} ${view.strip.height}`" preserveAspectRatio="none" role="img" :aria-label="view.connections.summary">
+        <title>{{ view.connections.summary }}</title>
+        <path class="base" :d="`M0,${view.strip.height - 1} H${view.strip.width}`" />
+        <path v-if="view.connections.opened" class="opened" :d="view.connections.opened" />
+        <polyline class="conn" :points="view.connections.open" />
+      </svg>
+      <p class="note">{{ view.connections.summary }}.</p>
+
+      <h2>Traffic mix <span class="muted">&middot; last 24 hours, both ways</span></h2>
+      <template v-if="device.mix && device.mix.length">
+        <div class="mix"><span v-for="m in device.mix" :key="m.name" :class="m.style" :style="{ width: m.width }" :title="`${m.name}: ${m.percent}, ${m.bytes}`"></span></div>
+        <div class="mix-legend"><span v-for="m in device.mix" :key="m.name"><span :class="['swatch', m.style]"></span>{{ m.name }} {{ m.percent }} <span class="muted">{{ m.bytes }}</span></span></div>
+        <p class="note">QUIC is UDP to port 443: HTTP/3, which much of an iPhone's traffic uses.</p>
+      </template>
+      <p v-else class="muted">No traffic in the last 24 hours.</p>
+
+      <div class="grid">
+        <div>
+          <h2>Since startup</h2>
+          <table>
+            <tr><td class="label">Down / up</td><td>{{ device.downTotal }} / {{ device.upTotal }}</td></tr>
+            <tr><td class="label">Packets down / up</td><td>{{ view.packets }}</td></tr>
+            <tr>
+              <td class="label">Latency</td>
+              <td><template v-if="device.latency"><span class="rtt-key">{{ device.latency }}</span> now</template><span v-else class="muted">no recent TCP traffic</span><template v-if="device.latencyTypical">, typically {{ device.latencyTypical }}</template><br><span class="muted">lowest TCP round trip to the device each minute</span></td>
+            </tr>
+            <tr>
+              <td class="label">Internet latency</td>
+              <td><template v-if="device.internetLatency"><span class="net-key">{{ device.internetLatency }}</span> now</template><span v-else class="muted">no recent connections</span><template v-if="device.internetTypical">, typically {{ device.internetTypical }}</template><br><span class="muted">quickest TCP connect from Espresso to a server each minute</span></td>
+            </tr>
+            <tr>
+              <td class="label">Retransmitted</td>
+              <td><template v-if="device.retransmitted"><span class="loss-key">{{ device.retransmitted }}</span> of TCP data, last 24 hours</template><span v-else class="muted">too little TCP data to tell</span></td>
+            </tr>
+            <tr><td class="label">TCP connections</td><td>{{ device.connectionsOpen }} open, {{ device.connectionsOpened }} opened in 24 hours</td></tr>
+            <tr><td class="label">Connections</td><td>{{ device.connections }}</td></tr>
+            <tr><td class="label">Auth failures</td><td><span v-if="device.authFailures > 0" class="warn">{{ device.authFailures }}</span><template v-else>0</template></td></tr>
+          </table>
+        </div>
+        <div v-for="(sa, i) in view.sas" :key="i">
+          <h2>IKE SA <span class="muted">&middot; {{ sa.state }}</span></h2>
+          <table>
+            <tr><td class="label">Virtual IP</td><td><code>{{ sa.virtualIp }}</code></td></tr>
+            <tr><td class="label">From</td><td><code>{{ sa.peer }}</code></td></tr>
+            <tr><td class="label">IKE</td><td><code>{{ sa.suite }}</code></td></tr>
+            <tr><td class="label">MOBIKE</td><td>{{ sa.mobike }}</td></tr>
+            <tr><td class="label">Post-quantum</td><td :class="{ ok: sa.postQuantum === 'yes' }">{{ sa.postQuantum }}</td></tr>
+            <tr><td class="label">Up / idle</td><td>{{ sa.age }} / {{ sa.idle }}</td></tr>
+            <tr v-for="t in sa.tunnels" :key="t.spis" :class="{ muted: t.retired }">
+              <td class="label">Tunnel<template v-if="t.retired"> (retired)</template></td>
+              <td><code>{{ t.spis }}</code> <code>{{ t.suite }}</code><br>in {{ t.in }}, out {{ t.out }}</td>
+            </tr>
+          </table>
+        </div>
+      </div>
+
+      <h2>Activity</h2>
+      <EventsTable v-if="view.events.length" :events="view.events" :show-client="false" />
+      <p v-else class="muted">Nothing since the server started.</p>
+    </PageState>
+  </template>
+</template>
