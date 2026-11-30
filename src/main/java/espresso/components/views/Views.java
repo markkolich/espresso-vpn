@@ -156,6 +156,28 @@ public final class Views {
         return new View.ActivityLog(events(vpnServer_.getRecentEvents(Integer.MAX_VALUE)));
     }
 
+    public View.Forwarding forwarding() throws Exception {
+        final String gateway = vpnServer_.getGatewayAddress();
+        final List<View.Forward> forwards = vpnServer_.getForwardStats().stream()
+                .map(stats -> forward(stats, gateway))
+                .collect(ImmutableList.toImmutableList());
+        return new View.Forwarding(gateway, forwards);
+    }
+
+    private static View.Forward forward(
+            final NetStack.ForwardStats stats,
+            final String gateway) {
+        final NetStack.Forward forward = stats.forward();
+        final String to = forward.target().getAddress().getHostAddress() + ":" + forward.target().getPort();
+        final String at = gateway + ":" + forward.port();
+        final String devices = forward.clients().isEmpty() ? "Every device"
+                : forward.clients().stream().sorted().collect(Collectors.joining(", "));
+        return new View.Forward(forward.name() != null ? forward.name() : to, at, to,
+                forward.path() != null ? "http://" + at + forward.path() : null, devices,
+                String.format(Locale.US, "%,d", stats.open()), String.format(Locale.US, "%,d", stats.opened()),
+                String.format(Locale.US, "%,d", stats.refused()));
+    }
+
     public View.Diagnostics diagnostics() throws Exception {
         return new View.Diagnostics(server(), counters(vpnServer_.getStats()));
     }

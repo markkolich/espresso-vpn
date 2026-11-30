@@ -27,6 +27,7 @@
 package espresso.components.network;
 
 import espresso.engine.net.Cidr;
+import espresso.engine.net.NetStack;
 
 import java.net.InetSocketAddress;
 import java.time.Duration;
@@ -51,6 +52,7 @@ public interface NetworkConfig {
     String MAX_BUFFERED_BYTES_PROP = "max-buffered-bytes";
     String ROUTES_PROP = "routes";
     String ADMIN_ENABLED_PROP = "admin.enabled";
+    String FORWARDS_PROP = "forwards";
     String THREADS_PROP = "threads";
     String TRANSPORT_PROP = "transport";
 
@@ -71,6 +73,12 @@ public interface NetworkConfig {
      * e.g. {@code http://192.168.3.1/espresso/}.
      */
     boolean isAdminEnabled();
+
+    /**
+     * The gateway's TCP ports relayed to fixed destinations ({@code espresso.network.forwards}),
+     * e.g. {@code 192.168.3.1:8084} to Kona's {@code 127.0.0.1:8084}; empty for none.
+     */
+    List<NetStack.Forward> getForwards();
 
     /**
      * Threads for the tunnel, in all: 1 runs everything on the event loop; more adds that many

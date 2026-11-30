@@ -110,6 +110,26 @@ The gateway address exists only inside the tunnel, and Espresso relays its port 
 Every device on the VPN can then use all of the admin API, including every device's profile and key. To
 turn this off: `espresso.network.admin.enabled = false`.
 
+### Forwarding
+
+The gateway can relay more of its TCP ports to services on the server's loopback or the local network,
+so a device on the VPN reaches, say, a web page that listens on `127.0.0.1:8084` at
+`http://<gateway>:8084/`, without opening a port anywhere:
+
+```hocon
+espresso.network.forwards = [
+  { port = 8084, to = "127.0.0.1:8084", name = "Kona", path = "/kona/" }
+  { port = 8443, to = "192.168.1.1:443", clients = ["iphone"] }
+]
+```
+
+Each forward relays connections as they are, so HTTPS runs end to end (its certificate won't name the
+gateway). A destination must be on loopback or a private network outside the pool, never the internet or
+link-local, and can only come from the configuration. `clients` limits a forward to some devices; without
+it every device on the VPN can use it, so forward only what they may all see. A connection to a port with
+no forward, or one not for its device, is refused, and the device's page says why. The Forwarding page
+lists the forwards and how much each is used.
+
 ### Configuration
 
 Espresso is configured with HOCON using [lightbend/config](https://github.com/lightbend/config). Defaults,

@@ -38,6 +38,7 @@ import espresso.components.network.NetworkConfig;
 import espresso.components.profile.ProfileConfig;
 import espresso.engine.net.Cidr;
 import espresso.engine.net.Ipv4;
+import espresso.engine.net.NetStack;
 
 import java.net.InetSocketAddress;
 import java.nio.file.Path;
@@ -129,6 +130,7 @@ public final class ConfigSummary {
                                 network.getDnsUpstream())),
                         setting("network.admin.enabled", "Admin API over the VPN", network.isAdminEnabled()
                                 ? "on: http://" + Ipv4.format(gateway) + "/espresso/" : OFF),
+                        setting("network.forwards", "Forwarded ports", forwards(network.getForwards())),
                         setting("network.tcp-mss", "TCP MSS", network.getTcpMss() + " bytes"),
                         setting("clients", "Devices", clients.getClients().size() + " configured"),
                         new Setting(PREFIX + "clients[*].ppk", "Post-quantum PPK", ppks(clients.getClients()),
@@ -164,6 +166,17 @@ public final class ConfigSummary {
                         setting("state.dir", "Saved in", raw("state.dir").isBlank() ? "nowhere: off"
                                 : raw("state.dir")),
                         setting("state.save-interval", "Saved every", raw("state.save-interval")))));
+    }
+
+    private static String forwards(
+            final List<NetStack.Forward> forwards) {
+        if (forwards.isEmpty()) {
+            return "none";
+        }
+        return forwards.stream()
+                .map(f -> f.port() + " → " + f.target().getAddress().getHostAddress() + ":" + f.target().getPort()
+                        + (f.clients().isEmpty() ? "" : " (" + String.join(", ", f.clients()) + ")"))
+                .collect(Collectors.joining(", "));
     }
 
     public List<Section> getSections() {

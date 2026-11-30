@@ -27,6 +27,8 @@
 package espresso.components.network;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Sets;
 import com.google.common.net.HostAndPort;
 import com.typesafe.config.Config;
 import curacao.annotations.Component;
@@ -35,6 +37,7 @@ import espresso.components.config.EspressoConfig;
 import espresso.exceptions.EspressoException;
 import espresso.engine.net.Cidr;
 import espresso.engine.net.Ipv4;
+import espresso.engine.net.NetStack;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -47,6 +50,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Reads {@code espresso.network}, resolving {@code dns = "system"} to the first IPv4
@@ -75,6 +79,20 @@ public final class EspressoNetworkConfig implements NetworkConfig {
     private static final int MAX_ROUTES = 32;
     private static final int MAX_THREADS = 64;
 
+    private static final int MAX_PORT = 0xFFFF;
+    private static final int HTTP_PORT = 80;
+    private static final String FORWARD_PORT = "port";
+    private static final String FORWARD_TO = "to";
+    private static final String FORWARD_CLIENTS = "clients";
+    private static final String FORWARD_NAME = "name";
+    private static final String FORWARD_PATH = "path";
+
+    /**
+     * Where a forward may go: this host's loopback, or a private network (RFC 1918).
+     */
+    private static final List<Cidr> FORWARD_TARGETS = ImmutableList.of(Cidr.parse("127.0.0.0/8"),
+            Cidr.parse("10.0.0.0/8"), Cidr.parse("172.16.0.0/12"), Cidr.parse("192.168.0.0/16"));
+
     private final Cidr pool_;
     private final InetSocketAddress dnsUpstream_;
     private final int tcpMss_;
@@ -86,6 +104,7 @@ public final class EspressoNetworkConfig implements NetworkConfig {
     private final long maxBufferedBytes_;
     private final List<Cidr> routes_;
     private final boolean adminEnabled_;
+    private final List<NetStack.Forward> forwards_;
     private final int threads_;
     private final boolean nativeTransport_;
 
@@ -115,6 +134,7 @@ public final class EspressoNetworkConfig implements NetworkConfig {
         maxBufferedBytes_ = config.getBytes(MAX_BUFFERED_BYTES_PROP);
         routes_ = parseRoutes(config.getStringList(ROUTES_PROP));
         adminEnabled_ = config.getBoolean(ADMIN_ENABLED_PROP);
+        forwards_ = parseForwards(config.getConfigList(FORWARDS_PROP), pool_);
         threads_ = config.getInt(THREADS_PROP);
         if (threads_ < 1 || threads_ > MAX_THREADS) {
             throw new EspressoException("'espresso.network.threads' must be between 1 and " + MAX_THREADS + ": "
@@ -126,6 +146,76 @@ public final class EspressoNetworkConfig implements NetworkConfig {
             LOG.warn("'espresso.network.threads' is {}, but this machine has {} CPUs; more threads than CPUs "
                     + "only adds overhead", threads_, processors);
         }
+    }
+
+    /**
+     * Parses {@code espresso.network.forwards}: each a gateway port (not 53 or 80, each once) and
+     * a destination, an IPv4 {@code address:port} on loopback or a private network outside the
+     * client pool (never the internet, link-local, multicast or another device on the VPN), with
+     * optionally the devices it's for, a name and a path for the pages.
+     */
+    /* package */ static List<NetStack.Forward> parseForwards(
+            final List<? extends Config> forwards,
+            final Cidr pool) {
+        final ImmutableList.Builder<NetStack.Forward> parsed = ImmutableList.builder();
+        final Set<Integer> ports = Sets.newHashSet();
+        for (final Config forward : forwards) {
+            final String where = "'espresso.network.forwards' entry " + (ports.size() + 1);
+            if (!forward.hasPath(FORWARD_PORT) || !forward.hasPath(FORWARD_TO)) {
+                throw new EspressoException(where + " needs a port and a to");
+            }
+            final int port = forward.getInt(FORWARD_PORT);
+            if (port < 1 || port > MAX_PORT || port == DNS_PORT || port == HTTP_PORT) {
+                throw new EspressoException(where + ": port " + port + " isn't one the gateway can forward (1-65535,"
+                        + " not 53 or 80)");
+            }
+            if (!ports.add(port)) {
+                throw new EspressoException(where + ": port " + port + " is forwarded twice");
+            }
+            final Set<String> clients = forward.hasPath(FORWARD_CLIENTS)
+                    ? ImmutableSet.copyOf(forward.getStringList(FORWARD_CLIENTS)) : ImmutableSet.of();
+            parsed.add(new NetStack.Forward(port, forwardTarget(where, forward.getString(FORWARD_TO), pool), clients,
+                    forward.hasPath(FORWARD_NAME) ? forward.getString(FORWARD_NAME) : null,
+                    forwardPath(where, forward)));
+        }
+        return parsed.build();
+    }
+
+    private static InetSocketAddress forwardTarget(
+            final String where,
+            final String to,
+            final Cidr pool) {
+        final HostAndPort hostAndPort;
+        final int address;
+        try {
+            hostAndPort = HostAndPort.fromString(to.trim());
+            address = Ipv4.parse(hostAndPort.getHost());
+        } catch (final IllegalArgumentException e) {
+            throw new EspressoException(where + ": '" + to + "' isn't an IPv4 address and port", e);
+        }
+        if (!hostAndPort.hasPort()) {
+            throw new EspressoException(where + ": '" + to + "' has no port");
+        }
+        final boolean allowed = FORWARD_TARGETS.stream().anyMatch(range -> range.contains(address))
+                && !pool.contains(address);
+        if (!allowed) {
+            throw new EspressoException(where + ": " + to + " isn't on loopback or a private network outside the VPN"
+                    + " pool, which is all a forward may go to");
+        }
+        return new InetSocketAddress(Ipv4.toInetAddress(address), hostAndPort.getPort());
+    }
+
+    private static String forwardPath(
+            final String where,
+            final Config forward) {
+        if (!forward.hasPath(FORWARD_PATH)) {
+            return null;
+        }
+        final String path = forward.getString(FORWARD_PATH).trim();
+        if (!path.startsWith("/")) {
+            throw new EspressoException(where + ": path '" + path + "' must start with /");
+        }
+        return path;
     }
 
     /**
@@ -179,6 +269,11 @@ public final class EspressoNetworkConfig implements NetworkConfig {
     @Override
     public Cidr getPool() {
         return pool_;
+    }
+
+    @Override
+    public List<NetStack.Forward> getForwards() {
+        return forwards_;
     }
 
     @Override

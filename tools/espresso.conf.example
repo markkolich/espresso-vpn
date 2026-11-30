@@ -26,6 +26,13 @@ espresso {
     # At most 2 of the Pi's 4 cores for the tunnel: the main thread plus one encrypting, leaving
     # the rest for Onyx and the other services.
     threads = 2
+
+    # The Pi's own pages, for every device on the VPN, at http://192.168.3.1:<port>/<path>.
+    forwards = [
+      { port = 8081, to = "127.0.0.1:8081", name = "unifi-rebooter", path = "/unifi-rebooter/" }
+      { port = 8082, to = "127.0.0.1:8082", name = "Beacon", path = "/beacon/" }
+      { port = 8084, to = "127.0.0.1:8084", name = "Kona", path = "/kona/" }
+    ]
   }
 
   profile {

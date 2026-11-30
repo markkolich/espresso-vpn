@@ -27,11 +27,16 @@
 package espresso.components.network;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
+import com.typesafe.config.ConfigFactory;
 import espresso.exceptions.EspressoException;
 import espresso.engine.net.Cidr;
+import espresso.engine.net.NetStack;
 import org.junit.jupiter.api.Test;
 
+import java.net.InetSocketAddress;
 import java.util.Collections;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -63,6 +68,44 @@ public final class EspressoNetworkConfigTest {
         assertTrue(EspressoNetworkConfig.parseTransport(" AUTO "));
         assertFalse(EspressoNetworkConfig.parseTransport("nio"));
         assertThrows(EspressoException.class, () -> EspressoNetworkConfig.parseTransport("epoll"));
+    }
+
+    private static List<NetStack.Forward> forwards(
+            final String hocon) {
+        return EspressoNetworkConfig.parseForwards(ConfigFactory.parseString("forwards = " + hocon)
+                .getConfigList("forwards"), Cidr.parse("192.168.3.0/24"));
+    }
+
+    @Test
+    public void parsesForwardsToLoopbackAndPrivateNetworks() {
+        final List<NetStack.Forward> forwards = forwards("[{ port = 8084, to = \"127.0.0.1:8084\", name = \"Kona\","
+                + " path = \"/kona/\" }, { port = 8443, to = \" 192.168.1.1:443 \", clients = [\"foobar\"] }]");
+        assertEquals(2, forwards.size());
+        assertEquals(new NetStack.Forward(8084, new InetSocketAddress("127.0.0.1", 8084), ImmutableSet.of(), "Kona",
+                "/kona/"), forwards.get(0));
+        assertEquals(new NetStack.Forward(8443, new InetSocketAddress("192.168.1.1", 443), ImmutableSet.of("foobar"),
+                null, null), forwards.get(1));
+        assertEquals(ImmutableList.of(), forwards("[]"));
+    }
+
+    @Test
+    public void refusesForwardsAnywhereButLoopbackOrPrivateNetworks() {
+        for (final String bad : ImmutableList.of(
+                "[{ port = 8084, to = \"8.8.8.8:53\" }]",
+                "[{ port = 8084, to = \"169.254.169.254:80\" }]",
+                "[{ port = 8084, to = \"192.168.3.5:80\" }]",
+                "[{ port = 8084, to = \"224.0.0.1:80\" }]",
+                "[{ port = 53, to = \"127.0.0.1:5353\" }]",
+                "[{ port = 80, to = \"127.0.0.1:8080\" }]",
+                "[{ port = 0, to = \"127.0.0.1:8080\" }]",
+                "[{ port = 70000, to = \"127.0.0.1:8080\" }]",
+                "[{ port = 8084, to = \"127.0.0.1:8084\" }, { port = 8084, to = \"127.0.0.1:8085\" }]",
+                "[{ port = 8084, to = \"127.0.0.1\" }]",
+                "[{ port = 8084, to = \"foobar.local:8084\" }]",
+                "[{ port = 8084, to = \"127.0.0.1:8084\", path = \"kona/\" }]",
+                "[{ port = 8084 }]")) {
+            assertThrows(EspressoException.class, () -> forwards(bad), bad);
+        }
     }
 
 }

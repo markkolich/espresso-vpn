@@ -6,6 +6,7 @@ import OverviewView from './views/OverviewView.vue';
 import DevicesView from './views/DevicesView.vue';
 import DeviceView from './views/DeviceView.vue';
 import ActivityView from './views/ActivityView.vue';
+import ForwardingView from './views/ForwardingView.vue';
 import ConfigView from './views/ConfigView.vue';
 import DiagnosticsView from './views/DiagnosticsView.vue';
 import NotFoundView from './views/NotFoundView.vue';
@@ -34,6 +35,12 @@ const router = createRouter({
       meta: { section: 'devices', title: (route) => route.params.id },
     },
     { path: '/activity', name: 'activity', component: ActivityView, meta: { section: 'activity', title: 'Activity' } },
+    {
+      path: '/forwarding',
+      name: 'forwarding',
+      component: ForwardingView,
+      meta: { section: 'forwarding', title: 'Forwarding' },
+    },
     { path: '/config', name: 'config', component: ConfigView, meta: { section: 'config', title: 'Configuration' } },
     {
       path: '/diagnostics',

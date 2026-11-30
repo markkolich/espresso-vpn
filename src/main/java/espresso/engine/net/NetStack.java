@@ -27,6 +27,7 @@
 package espresso.engine.net;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Sets;
 import com.google.common.collect.Maps;
 import espresso.engine.loop.NettyLoop;
@@ -45,7 +46,9 @@ import java.util.Map;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.IntFunction;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * The userspace network stack: turns the IPv4 packets VPN clients send through the tunnel into
@@ -125,6 +128,11 @@ public final class NetStack {
     private final ClientSink sink_;
     private final Meters meters_;
     private final int gateway_;
+    private final IntFunction<String> identities_;
+    private final Map<Integer, Forward> forwards_;
+    private final Map<Integer, Integer> forwardIndex_;
+    private final long[] forwardOpened_;
+    private final long[] forwardRefused_;
     private final Stats stats_ = new Stats();
 
     private final Map<FlowKey, TcpFlow> tcp_ = Maps.newHashMap();
@@ -311,6 +319,7 @@ public final class NetStack {
      * @param maxBufferedBytes the most TCP data held for all clients together, both directions
      * @param admin where the admin API listens, to relay the gateway's port 80 to; null (or
      *     returning null, before it has started) to refuse those connections
+     * @param forwards the gateway's other TCP ports, each relayed to a fixed destination
      */
     public record Settings(
             Cidr pool,
@@ -322,7 +331,51 @@ public final class NetStack {
             long udpIdleTimeoutMillis,
             long dnsIdleTimeoutMillis,
             long maxBufferedBytes,
-            Supplier<InetSocketAddress> admin) {
+            Supplier<InetSocketAddress> admin,
+            List<Forward> forwards) {
+
+    }
+
+    /**
+     * One of the gateway's TCP ports, relayed to a fixed destination ({@code
+     * espresso.network.forwards}): how a device on the VPN reaches a service that listens on this
+     * host's loopback, or on the local network, at {@code gateway:port}. Bytes are relayed as
+     * they are, so TLS runs end to end.
+     *
+     * @param port the gateway's port
+     * @param target where its connections go: on loopback or a private network, never chosen by
+     *     the client
+     * @param clients the devices that may use it, by identity; empty for every device
+     * @param name what the pages call it, e.g. "Kona"; null for none
+     * @param path a path to link to on the pages, e.g. "/kona/"; null for none
+     */
+    public record Forward(
+            int port,
+            InetSocketAddress target,
+            Set<String> clients,
+            String name,
+            String path) {
+
+        public boolean allows(
+                final String identity) {
+            return clients.isEmpty() || identity != null && clients.contains(identity);
+        }
+
+    }
+
+    /**
+     * A forward's use since startup.
+     *
+     * @param forward the forward
+     * @param open its connections open now
+     * @param opened its connections opened since startup
+     * @param refused connections to it refused, from devices it isn't for
+     */
+    public record ForwardStats(
+            Forward forward,
+            int open,
+            long opened,
+            long refused) {
 
     }
 
@@ -373,12 +426,36 @@ public final class NetStack {
             final NettyLoop loop,
             final Settings settings,
             final ClientSink sink,
-            final Meters meters) {
+            final Meters meters,
+            final IntFunction<String> identities) {
         loop_ = loop;
         settings_ = settings;
         sink_ = sink;
         meters_ = meters;
+        identities_ = identities;
         gateway_ = settings.pool().network() + 1;
+        final ImmutableMap.Builder<Integer, Forward> forwards = ImmutableMap.builder();
+        settings.forwards().forEach(forward -> forwards.put(forward.port(), forward));
+        forwards_ = forwards.buildOrThrow();
+        forwardOpened_ = new long[forwards_.size()];
+        forwardRefused_ = new long[forwards_.size()];
+        forwardIndex_ = Maps.newHashMap();
+        settings.forwards().forEach(forward -> forwardIndex_.put(forward.port(), forwardIndex_.size()));
+    }
+
+    /**
+     * Each forward's use, in the order configured. Loop confined.
+     */
+    public List<ForwardStats> forwardStats() {
+        return settings_.forwards().stream()
+                .map(forward -> {
+                    final int index = forwardIndex_.get(forward.port());
+                    final int open = (int) tcp_.keySet().stream()
+                            .filter(key -> key.remoteIp() == gateway_ && key.remotePort() == forward.port())
+                            .count();
+                    return new ForwardStats(forward, open, forwardOpened_[index], forwardRefused_[index]);
+                })
+                .collect(ImmutableList.toImmutableList());
     }
 
     public Stats getStats() {
@@ -477,8 +554,19 @@ public final class NetStack {
     private String nameOf(
             final FlowKey key) {
         if (key.remoteIp() == gateway_) {
-            return key.remotePort() == HTTP_PORT ? "Espresso admin" : key.remotePort() == DNS_PORT ? "Espresso DNS"
-                    : null;
+            if (key.remotePort() == HTTP_PORT) {
+                return "Espresso admin";
+            }
+            if (key.remotePort() == DNS_PORT) {
+                return "Espresso DNS";
+            }
+            final Forward forward = forwards_.get(key.remotePort());
+            if (forward == null) {
+                return null;
+            }
+            final InetSocketAddress target = forward.target();
+            return forward.name() != null ? forward.name()
+                    : "forwarded to " + target.getAddress().getHostAddress() + ":" + target.getPort();
         }
         return hostnames_.lookup(key.clientIp(), key.remoteIp());
     }
@@ -513,16 +601,20 @@ public final class NetStack {
             }
             return;
         }
-        final InetSocketAddress upstream = upstreamFor(key.remoteIp(), key.remotePort());
+        final InetSocketAddress upstream = upstreamFor(key.clientIp(), key.remoteIp(), key.remotePort(), true);
         if (upstream == null || !reserveFlow(key.clientIp())) {
+            if (upstream == null) {
+                countForwardRefused(key.remoteIp(), key.remotePort());
+            }
             refuse(key.clientIp(), "TCP", key.remoteIp(), key.remotePort(), upstream == null
-                    ? refusalReason(key.remoteIp(), key.remotePort()) : TOO_MANY_FLOWS);
+                    ? refusalReason(key.remoteIp(), key.remotePort(), true) : TOO_MANY_FLOWS);
             sendReset(key, segment);
             return;
         }
         final TcpFlow flow = new TcpFlow(this, key, upstream, segment, meters_.forClient(key.clientIp()),
                 isInternet(key.remoteIp()));
         tcp_.put(key, flow);
+        countForwardOpened(key.remoteIp(), key.remotePort());
         flow.getMeter().opened();
         stats_.tcpFlowsOpened_.increment();
         stats_.tcpFlows_ = tcp_.size();
@@ -568,10 +660,10 @@ public final class NetStack {
         final FlowKey key = new FlowKey(ip.source(), sourcePort, ip.destination(), destinationPort);
         UdpFlow flow = udp_.get(key);
         if (flow == null) {
-            final InetSocketAddress upstream = upstreamFor(key.remoteIp(), key.remotePort());
+            final InetSocketAddress upstream = upstreamFor(key.clientIp(), key.remoteIp(), key.remotePort(), false);
             if (upstream == null || !reserveFlow(key.clientIp())) {
                 refuse(key.clientIp(), "UDP", key.remoteIp(), key.remotePort(), upstream == null
-                        ? refusalReason(key.remoteIp(), key.remotePort()) : TOO_MANY_FLOWS);
+                        ? refusalReason(key.remoteIp(), key.remotePort(), false) : TOO_MANY_FLOWS);
                 return;
             }
             final long idle = destinationPort == DNS_PORT
@@ -619,15 +711,22 @@ public final class NetStack {
      * Where a client's packet to {@code address:port} really goes, or null to refuse it.
      */
     private InetSocketAddress upstreamFor(
+            final int clientIp,
             final int address,
-            final int port) {
+            final int port,
+            final boolean tcp) {
         if (address == gateway_) {
             if (port == DNS_PORT) {
                 return settings_.dnsUpstream();
             }
             // The admin API, which listens on this host's loopback: reachable through the tunnel
             // only by this one mapping, never as a destination of its own.
-            return port == HTTP_PORT && settings_.admin() != null ? settings_.admin().get() : null;
+            if (port == HTTP_PORT) {
+                return settings_.admin() != null ? settings_.admin().get() : null;
+            }
+            // A forward: a fixed destination from the configuration, for the devices it allows.
+            final Forward forward = tcp ? forwards_.get(port) : null;
+            return forward != null && forward.allows(identities_.apply(clientIp)) ? forward.target() : null;
         }
         if (settings_.pool().contains(address) || address == -1) {
             return null;
@@ -645,10 +744,19 @@ public final class NetStack {
      */
     private String refusalReason(
             final int address,
-            final int port) {
+            final int port,
+            final boolean tcp) {
         if (address == gateway_) {
-            return port == HTTP_PORT ? "the admin API isn't reachable over the tunnel"
-                    : "the gateway only serves DNS (53) and the admin API (80)";
+            if (port == HTTP_PORT) {
+                return "the admin API isn't reachable over the tunnel";
+            }
+            if (tcp && forwards_.containsKey(port)) {
+                return "the gateway's port " + port + " isn't forwarded for this device";
+            }
+            return forwards_.isEmpty() ? "the gateway only serves DNS (53) and the admin API (80)"
+                    : "the gateway only serves DNS (53), the admin API (80) and its forwards (TCP "
+                    + forwards_.keySet().stream().sorted().map(String::valueOf).collect(Collectors.joining(", "))
+                    + ")";
         }
         if (address == -1) {
             return "broadcast, which isn't relayed";
@@ -706,6 +814,24 @@ public final class NetStack {
             }
         }
         return true;
+    }
+
+    private void countForwardOpened(
+            final int address,
+            final int port) {
+        final Integer index = address == gateway_ ? forwardIndex_.get(port) : null;
+        if (index != null) {
+            forwardOpened_[index]++;
+        }
+    }
+
+    private void countForwardRefused(
+            final int address,
+            final int port) {
+        final Integer index = address == gateway_ ? forwardIndex_.get(port) : null;
+        if (index != null) {
+            forwardRefused_[index]++;
+        }
     }
 
     private boolean reserveFlow(

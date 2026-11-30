@@ -40,6 +40,7 @@ export const api = {
   device: (deviceId) => get(`/devices/${id(deviceId)}`),
   connections: (deviceId) => get(`/devices/${id(deviceId)}/connections`),
   activity: () => get('/activity'),
+  forwarding: () => get('/forwarding'),
   config: () => get('/config'),
   diagnostics: () => get('/diagnostics'),
 };

@@ -54,6 +54,7 @@ import espresso.engine.net.Cidr;
 import espresso.engine.net.Ipv4;
 import espresso.engine.net.NetStack;
 import espresso.engine.state.StateFile;
+import espresso.exceptions.EspressoException;
 import espresso.util.AdminAddress;
 import io.netty.bootstrap.Bootstrap;
 import io.netty.buffer.ByteBufUtil;
@@ -180,7 +181,19 @@ public final class VpnServer implements CuracaoComponent {
                 networkConfig.getUdpIdleTimeout().toMillis(),
                 networkConfig.getDnsIdleTimeout().toMillis(),
                 networkConfig.getMaxBufferedBytes(),
-                networkConfig.isAdminEnabled() ? AdminAddress::get : null), this::toClient, this::meterFor);
+                networkConfig.isAdminEnabled() ? AdminAddress::get : null,
+                networkConfig.getForwards()), this::toClient, this::meterFor, this::identityOf);
+        for (final NetStack.Forward forward : networkConfig.getForwards()) {
+            for (final String client : forward.clients()) {
+                if (clientsConfig.find(client).isEmpty()) {
+                    throw new EspressoException("'espresso.network.forwards' port " + forward.port() + " is for '"
+                            + client + "', which isn't in espresso.clients");
+                }
+            }
+            LOG.info("Forwarding the gateway's TCP port {} to {}:{}{}", forward.port(),
+                    forward.target().getAddress().getHostAddress(), forward.target().getPort(),
+                    forward.clients().isEmpty() ? " for every device" : " for " + String.join(", ", forward.clients()));
+        }
         if (networkConfig.isAdminEnabled()) {
             LOG.info("Devices on the VPN reach the admin API at http://{}/espresso/",
                     Ipv4.format(networkConfig.getPool().network() + 1));
@@ -470,6 +483,11 @@ public final class VpnServer implements CuracaoComponent {
     /**
      * Where a new TCP flow's measurements go: the activity of the client with that virtual IP.
      */
+    private String identityOf(
+            final int clientIp) {
+        return registry_.findByVirtualIp(clientIp).map(IkeSa::getIdentity).orElse(null);
+    }
+
     private NetStack.Meter meterFor(
             final int clientIp) {
         return activity_.meter(registry_.findByVirtualIp(clientIp).map(IkeSa::getIdentity).orElse(null));
@@ -592,6 +610,20 @@ public final class VpnServer implements CuracaoComponent {
     /**
      * Every configured client's activity since startup, copied off the event loop.
      */
+    /**
+     * Each of {@code espresso.network.forwards}, with its use since startup.
+     */
+    public List<NetStack.ForwardStats> getForwardStats() throws Exception {
+        return loop_.call(netStack_::forwardStats, CALL_TIMEOUT_MILLIS);
+    }
+
+    /**
+     * The gateway's address inside the tunnel, e.g. 192.168.3.1.
+     */
+    public String getGatewayAddress() {
+        return Ipv4.format(pool_.getGateway());
+    }
+
     public List<Activity.ClientSnapshot> getActivity() throws Exception {
         return loop_.call(() -> activity_.snapshot(), CALL_TIMEOUT_MILLIS);
     }

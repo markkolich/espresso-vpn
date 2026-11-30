@@ -158,7 +158,11 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   ignore them (strongSwan does); iOS's behaviour is unverified.
 - The admin API over the tunnel (`network.admin.enabled`): `NetStack` maps only gateway:80 to
   `AdminAddress`, which `Application` publishes once Jetty has started (it may listen on port 0).
-  That mapping is the one way through the tunnel to loopback.
+  That mapping and the forwards (`network.forwards`: `NetStack.Forward`, TCP only, gateway port →
+  configured loopback or private `address:port`, optionally per device by identity from the IKE SA)
+  are the only ways through the tunnel to loopback. A forward's target never comes from the client;
+  `EspressoNetworkConfig.parseForwards` refuses public, link-local and pool destinations and ports
+  53 and 80 (`ForwardingEndToEndTest`, the Forwarding page from `/api/v1/forwarding`).
 - Post-quantum PPKs (RFC 8784): per-client `ppk`/`ppk-required`. USE_PPK is echoed only if any client
   has one; `IkeResponder.decidePpk` follows RFC 8784 Table 1 (a known PPK ID with the wrong key fails,
   NO_PPK_AUTH is only for a PPK the server lacks). `IkeKeys.withPpk` mixes SK_d/SK_pi/SK_pr; SK_e/SK_a

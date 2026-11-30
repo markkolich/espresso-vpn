@@ -26,6 +26,8 @@
 
 package espresso.engine.net;
 
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Lists;
 import org.junit.jupiter.api.Test;
 
@@ -46,15 +48,53 @@ public final class NetStackTest {
 
     private final List<NetStack.Refusal> refused_ = Lists.newArrayList();
 
-    private final NetStack stack_ = new NetStack(null, new NetStack.Settings(Cidr.parse("10.99.0.0/24"),
-            new InetSocketAddress("127.0.0.1", 53), 1360, 64, 10_000, 60_000L, 60_000L, 10_000L, 1L << 20, null),
-            (clientIp, packet) -> { }, clientIp -> new NetStack.Meter() {
-                @Override
-                public void refused(
-                        final NetStack.Refusal refusal) {
-                    refused_.add(refusal);
-                }
-            });
+    private final NetStack stack_ = stack(ImmutableList.of());
+
+    private NetStack stack(
+            final List<NetStack.Forward> forwards) {
+        return new NetStack(null, new NetStack.Settings(Cidr.parse("10.99.0.0/24"),
+                new InetSocketAddress("127.0.0.1", 53), 1360, 64, 10_000, 60_000L, 60_000L, 10_000L, 1L << 20, null,
+                forwards), (clientIp, packet) -> { }, clientIp -> new NetStack.Meter() {
+                    @Override
+                    public void refused(
+                            final NetStack.Refusal refusal) {
+                        refused_.add(refusal);
+                    }
+                }, clientIp -> "alice");
+    }
+
+    @Test
+    public void forwardsOnlyTheConfiguredPortsAndOnlyForTheirDevices() {
+        final NetStack.Forward forBob = new NetStack.Forward(8081, new InetSocketAddress("127.0.0.1", 8081),
+                ImmutableSet.of("bob"), "foobar", "/foobar/");
+        final NetStack.Forward forEveryone = new NetStack.Forward(8084, new InetSocketAddress("127.0.0.1", 8084),
+                ImmutableSet.of(), null, null);
+        final NetStack stack = stack(ImmutableList.of(forBob, forEveryone));
+        final int gateway = Ipv4.parse("10.99.0.1");
+        // Alice, to bob's forward, to a port with none, and UDP to a forwarded port.
+        stack.onPacket(CLIENT, TcpSegment.build(CLIENT, 40_000, gateway, 8081, 1, 0, TcpSegment.SYN, 65_535, 1360,
+                new byte[0], 1));
+        stack.onPacket(CLIENT, TcpSegment.build(CLIENT, 40_001, gateway, 9999, 1, 0, TcpSegment.SYN, 65_535, 1360,
+                new byte[0], 2));
+        stack.onPacket(CLIENT, udp("10.99.0.1", 8084));
+
+        assertEquals(3, refused_.size());
+        assertRefusal(refused_.get(0), "TCP", "10.99.0.1", 8081,
+                "the gateway's port 8081 isn't forwarded for this device");
+        assertRefusal(refused_.get(1), "TCP", "10.99.0.1", 9999,
+                "the gateway only serves DNS (53), the admin API (80) and its forwards (TCP 8081, 8084)");
+        assertRefusal(refused_.get(2), "UDP", "10.99.0.1", 8084,
+                "the gateway only serves DNS (53), the admin API (80) and its forwards (TCP 8081, 8084)");
+        final List<NetStack.ForwardStats> stats = stack.forwardStats();
+        assertEquals(ImmutableList.of(forBob, forEveryone), stats.stream().map(NetStack.ForwardStats::forward)
+                .collect(ImmutableList.toImmutableList()));
+        assertEquals(1L, stats.get(0).refused());
+        assertEquals(0L, stats.get(1).refused(), "UDP to it isn't a connection refused");
+        assertTrue(forBob.allows("bob"));
+        assertFalse(forBob.allows("alice"));
+        assertFalse(forBob.allows(null));
+        assertTrue(forEveryone.allows(null));
+    }
 
     @Test
     public void onlyConnectsBeyondLocalNetworksTimeTheInternet() {

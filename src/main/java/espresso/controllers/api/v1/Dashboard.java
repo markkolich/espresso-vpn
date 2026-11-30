@@ -136,6 +136,12 @@ public final class Dashboard extends AbstractApiController {
         return ok(views_.activity());
     }
 
+    @Route(value = "^/api/v1/forwarding$",
+            methods = GET)
+    public ApiResponseEntity<View.Forwarding> forwarding() throws Exception {
+        return ok(views_.forwarding());
+    }
+
     @Route(value = "^/api/v1/diagnostics$",
             methods = GET)
     public ApiResponseEntity<View.Diagnostics> diagnostics() throws Exception {

@@ -15,6 +15,7 @@ const sections = [
   { section: 'overview', label: 'Overview', to: { name: 'overview' } },
   { section: 'devices', label: 'Devices', to: { name: 'devices' } },
   { section: 'activity', label: 'Activity', to: { name: 'activity' } },
+  { section: 'forwarding', label: 'Forwarding', to: { name: 'forwarding' } },
   { section: 'config', label: 'Configuration', to: { name: 'config' } },
   { section: 'diagnostics', label: 'Diagnostics', to: { name: 'diagnostics' } },
 ];
