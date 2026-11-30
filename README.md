@@ -90,8 +90,12 @@ The HTTP admin API listens on http://localhost:8080/espresso (`--host` and `--po
 | `GET /espresso/api/v1/overview`, `/devices`, `/devices/{id}`, `/devices/{id}/connections`, `/activity`, `/diagnostics` | each status page as JSON: the same record the page draws, formatted for display, charts as SVG path data |
 | `GET /espresso/metrics` | Prometheus metrics: server counters, per-client traffic, connections, latency to the device and to the internet, TCP retransmissions and connections, traffic by protocol, JVM basics |
 
-Activity, traffic history and metrics are kept in memory only, bounded per client (24 hours of traffic and
-latency, the last 100 events), and start again from zero when Espresso restarts. Prometheus treats that as a counter
+Activity, traffic history and metrics are kept in memory, bounded per client (24 hours of traffic and
+latency, the last 100 events). With `espresso.state.dir` set, they're also saved there every minute and
+when Espresso stops, as `espresso.state.json` (`jq` reads it), and read back when it starts, moved on by
+the time it was down: a restart or a deploy picks up where it left off. On the Pi that's `/run/espresso`,
+a RAM disk systemd keeps for Espresso across restarts and clears on reboot; in development, `~/.espresso`.
+Without it, everything starts again from zero when Espresso restarts, which Prometheus treats as a counter
 reset. Failed logins with identities that aren't configured clients share one log, so strangers can't make
 it grow.
 

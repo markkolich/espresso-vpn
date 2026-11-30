@@ -201,4 +201,65 @@ public final class ActivityTest {
         assertTrue(activity_.refused("nobody").isEmpty());
     }
 
+    private static Activity activityAt(
+            final List<String> clients,
+            final long now) {
+        return new Activity(clients, new Scheduler() {
+            @Override
+            public Cancellable schedule(
+                    final long delayMillis,
+                    final Runnable task) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public long now() {
+                return now;
+            }
+        }, () -> 2_000_000L);
+    }
+
+    @Test
+    public void restoresWhatItSavedMovedOnByTheMinutesDown() {
+        now_.set(1_000L);
+        activity_.received("foo", 100, Protocol.TCP);
+        activity_.sent("foo", 200, Protocol.UDP);
+        final NetStack.Meter foo = activity_.meter("foo");
+        foo.roundTrip(40_000L);
+        foo.internetRoundTrip(20_000L);
+        foo.segments(10, 1);
+        foo.opened();
+        foo.refused(new NetStack.Refusal("UDP", Ipv4.parse("224.0.0.251"), 5353, null, "multicast"));
+        activity_.connected(sa("foo"));
+        activity_.authenticationFailed("mallory", PEER);
+        final Activity.Saved saved = activity_.save();
+
+        // A new process, its clock elsewhere, 3 minutes later by the wall clock.
+        final long later = 9_000_000L;
+        final Activity restored = activityAt(ImmutableList.of("foo", "bar"), later);
+        assertEquals(2, restored.restore(saved, 3L));
+        final Activity.ClientSnapshot snapshot = restored.snapshot("foo").orElseThrow();
+        final int then = TrafficHistory.BUCKETS - 1 - 3;
+        assertEquals(100L, snapshot.bytesReceived());
+        assertEquals(200L, snapshot.bytesSent());
+        assertEquals(1L, snapshot.connections());
+        assertEquals(Activity.Kind.CONNECTED, snapshot.events().get(0).kind());
+        assertEquals(100L, snapshot.traffic().received().get(then));
+        assertEquals(200L, snapshot.traffic().sent().get(then));
+        assertEquals(40_000L, snapshot.latency().lowestMicros().get(then));
+        assertEquals(20_000L, snapshot.internetLatency().lowestMicros().get(then));
+        assertEquals(ImmutableList.of(10L, 1L), snapshot.segments().totals());
+        assertEquals(1L, snapshot.segments().series(Activity.RETRANSMITTED).get(then));
+        assertEquals(1L, snapshot.connectionsOpened().series(0).get(then));
+        assertEquals(1L, snapshot.connectionsOpen().peaks().get(then));
+        assertEquals(0L, snapshot.connectionsOpen().current(), "a restart closes every connection");
+        assertEquals(100L, snapshot.mix().series(Protocol.TCP.ordinal()).get(then));
+        assertEquals(1, restored.refused("foo").size());
+        assertEquals(1L, restored.getUnknownAuthFailures());
+        assertTrue(restored.recentEvents(10).stream().anyMatch(e -> e.client().equals("mallory")));
+
+        // A device no longer configured is left out.
+        assertEquals(1, activityAt(ImmutableList.of("bar"), later).restore(saved, 3L));
+    }
+
 }

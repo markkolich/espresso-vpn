@@ -110,6 +110,18 @@ public final class LatencyHistory {
     /**
      * Moves the ring forward to {@code now}'s bucket, emptying every bucket skipped.
      */
+    /**
+     * Puts back a {@link Snapshot} taken {@code elapsedMinutes} ago, as
+     * {@link TrafficHistory#restore} does.
+     */
+    public void restore(
+            final Snapshot saved,
+            final long now,
+            final long elapsedMinutes) {
+        advance(now);
+        TrafficHistory.restoreInto(lowest_, newest_, saved.lowestMicros(), elapsedMinutes);
+    }
+
     private void advance(
             final long now) {
         final long bucket = Math.floorDiv(now, TrafficHistory.BUCKET_MILLIS);

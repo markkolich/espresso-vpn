@@ -90,6 +90,19 @@ public final class GaugeHistory {
      * Moves the ring forward to {@code now}'s bucket; every bucket skipped starts at the current
      * value, which held through it.
      */
+    /**
+     * Puts back a {@link Snapshot}'s peaks, taken {@code elapsedMinutes} ago, as
+     * {@link TrafficHistory#restore} does. Not its current value: a restart closes every
+     * connection, so it starts again from nothing.
+     */
+    public void restore(
+            final Snapshot saved,
+            final long now,
+            final long elapsedMinutes) {
+        advance(now);
+        TrafficHistory.restoreInto(peaks_, newest_, saved.peaks(), elapsedMinutes);
+    }
+
     private void advance(
             final long now) {
         final long bucket = Math.floorDiv(now, TrafficHistory.BUCKET_MILLIS);

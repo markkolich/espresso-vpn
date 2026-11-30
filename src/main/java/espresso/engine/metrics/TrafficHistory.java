@@ -93,6 +93,41 @@ public final class TrafficHistory {
     /**
      * Moves the ring forward to {@code now}'s bucket, zeroing every bucket skipped.
      */
+    /**
+     * Puts back a {@link Snapshot} taken {@code elapsedMinutes} ago (by the wall clock: the
+     * monotonic one starts again with the process), each minute that much further back, and
+     * what's now older than 24 hours left out.
+     */
+    public void restore(
+            final Snapshot saved,
+            final long now,
+            final long elapsedMinutes) {
+        advance(now);
+        restoreInto(received_, newest_, saved.received(), elapsedMinutes);
+        restoreInto(sent_, newest_, saved.sent(), elapsedMinutes);
+    }
+
+    /**
+     * Puts {@code values}, a day of buckets oldest first as a snapshot gives them, into
+     * {@code ring}, whose newest bucket is {@code newest}, moved on by {@code elapsedBuckets}.
+     * Values of any other length are left out.
+     */
+    /* package */ static void restoreInto(
+            final long[] ring,
+            final long newest,
+            final List<Long> values,
+            final long elapsedBuckets) {
+        if (values == null || values.size() != BUCKETS || ring.length != BUCKETS) {
+            return;
+        }
+        for (int i = 0; i < BUCKETS; i++) {
+            final long bucket = newest - elapsedBuckets - (BUCKETS - 1 - i);
+            if (bucket > newest - BUCKETS && bucket <= newest) {
+                ring[slot(bucket)] = values.get(i);
+            }
+        }
+    }
+
     private void advance(
             final long now) {
         final long bucket = Math.floorDiv(now, BUCKET_MILLIS);

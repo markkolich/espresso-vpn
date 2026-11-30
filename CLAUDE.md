@@ -71,7 +71,11 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   reads the TLS server name from its first bytes (`Sni`, buffering up to 8 KB: post-quantum ClientHellos
   span two segments), and DNS responses relayed from port 53 feed `Hostnames` (per client, LRU, from
   `Dns`). Both parsers read untrusted bytes: lengths checked, DNS pointers only backwards.
-- `engine/metrics/` is in-memory activity, lost on restart by design: `Activity` (an `IkeResponder.Listener`,
+- `engine/metrics/` is in-memory activity, kept across restarts only with `espresso.state.dir` (`/run/espresso`
+  on the Pi): `VpnServer` saves `Activity.save()` there every `espresso.state.save-interval` and once more in
+  `destroy()`, as JSON (`engine/state/StateFile`, `espresso.state.json`), and `Activity.restore` puts it back
+  in the constructor, each 24-hour history moved on by the wall-clock minutes since (`TrafficHistory.restoreInto`;
+  the monotonic clock starts again with the process). `Activity` (an `IkeResponder.Listener`,
   loop confined) keeps per configured client totals, a `TrafficHistory` (1,440 one-minute buckets), a
   `LatencyHistory` per direction (each minute's lowest TCP round trip to the device, from `TcpFlow`'s
   handshake and RTO samples, and to the internet, from its upstream connect time, skipped for the

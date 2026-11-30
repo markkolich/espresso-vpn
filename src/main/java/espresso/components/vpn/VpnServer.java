@@ -35,6 +35,7 @@ import curacao.components.CuracaoComponent;
 import espresso.components.clients.ClientsConfig;
 import espresso.components.ike.IkeConfig;
 import espresso.components.network.NetworkConfig;
+import espresso.components.state.StateConfig;
 import espresso.engine.crypto.CryptoException;
 import espresso.engine.ike.IkeHeader;
 import espresso.engine.ike.UdpEncapsulation;
@@ -46,11 +47,13 @@ import espresso.engine.loop.NettyLoop;
 import espresso.engine.metrics.Activity;
 import espresso.engine.metrics.Protocol;
 import espresso.engine.metrics.ThroughputMeter;
+import espresso.engine.metrics.TrafficHistory;
 import espresso.engine.loop.DatagramBatcher;
 import espresso.engine.net.AddressPool;
 import espresso.engine.net.Cidr;
 import espresso.engine.net.Ipv4;
 import espresso.engine.net.NetStack;
+import espresso.engine.state.StateFile;
 import espresso.util.AdminAddress;
 import io.netty.bootstrap.Bootstrap;
 import io.netty.buffer.ByteBufUtil;
@@ -68,13 +71,16 @@ import org.slf4j.LoggerFactory;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
@@ -130,6 +136,8 @@ public final class VpnServer implements CuracaoComponent {
     private final NetStack netStack_;
     private final IkeResponder responder_;
     private final Activity activity_;
+    private final Path stateDir_;
+    private final ScheduledExecutorService stateSaver_;
     private final CryptoThread[] cryptoThreads_;
     private final Channel ikeChannel_;
     private final Channel natTraversalChannel_;
@@ -142,7 +150,8 @@ public final class VpnServer implements CuracaoComponent {
     public VpnServer(
             final IkeConfig ikeConfig,
             final NetworkConfig networkConfig,
-            final ClientsConfig clientsConfig) throws Exception {
+            final ClientsConfig clientsConfig,
+            final StateConfig stateConfig) throws Exception {
         loop_ = new NettyLoop("espresso-vpn", networkConfig.isNativeTransport());
         if (networkConfig.isNativeTransport() && !loop_.isNativeTransport()) {
             LOG.info("Sockets use NIO: the native epoll transport is not available here ({})",
@@ -158,6 +167,9 @@ public final class VpnServer implements CuracaoComponent {
         pool_ = new AddressPool(networkConfig.getPool());
         activity_ = new Activity(clientsConfig.getClients().stream().map(ClientsConfig.Client::id)
                 .collect(ImmutableList.toImmutableList()), loop_, System::currentTimeMillis);
+        stateDir_ = stateConfig.getDir();
+        // What was kept from before a restart, before any device connects.
+        restore();
         netStack_ = new NetStack(loop_, new NetStack.Settings(
                 networkConfig.getPool(),
                 networkConfig.getDnsUpstream(),
@@ -204,6 +216,12 @@ public final class VpnServer implements CuracaoComponent {
         LOG.info("Server identity {}, {} client(s), pool {} (gateway {}), DNS via {}", ikeConfig.getServerId(),
                 clientsConfig.getClients().size(), networkConfig.getPool(), Ipv4.format(pool_.getGateway()),
                 networkConfig.getDnsUpstream());
+        stateSaver_ = Executors.newSingleThreadScheduledExecutor(new ThreadFactoryBuilder()
+                .setNameFormat("espresso-state").setDaemon(true).build());
+        if (stateDir_ != null) {
+            final long every = stateConfig.getSaveInterval().toMillis();
+            stateSaver_.scheduleWithFixedDelay(this::save, every, every, TimeUnit.MILLISECONDS);
+        }
     }
 
     private Channel bind(
@@ -249,9 +267,59 @@ public final class VpnServer implements CuracaoComponent {
                 natTraversalChannel_.close();
                 return null;
             }, CALL_TIMEOUT_MILLIS);
+            // Let a save under way finish, then save what's there now, once no device can connect.
+            stateSaver_.shutdown();
+            stateSaver_.awaitTermination(CALL_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+            save();
         } finally {
+            stateSaver_.shutdownNow();
             stopCryptoThreads();
             loop_.shutdown();
+        }
+    }
+
+    /**
+     * Puts back the devices' activity, if kept, moved on by the time since it was saved. Anything
+     * wrong with what was kept, and Espresso starts afresh.
+     */
+    private void restore() {
+        if (stateDir_ == null) {
+            return;
+        }
+        final long started = System.nanoTime();
+        try {
+            final Optional<StateFile.Snapshot> saved = StateFile.read(stateDir_);
+            if (saved.isEmpty()) {
+                LOG.info("Nothing kept in {}: starting afresh", stateDir_);
+                return;
+            }
+            final StateFile.Snapshot state = saved.get();
+            final Instant now = Instant.now();
+            final long downMillis = Math.max(0L, now.toEpochMilli() - state.savedAt().toEpochMilli());
+            final long elapsedMinutes = Math.max(0L, Math.floorDiv(now.toEpochMilli(), TrafficHistory.BUCKET_MILLIS)
+                    - Math.floorDiv(state.savedAt().toEpochMilli(), TrafficHistory.BUCKET_MILLIS));
+            final int devices = loop_.call(() -> activity_.restore(state.activity(), elapsedMinutes),
+                    CALL_TIMEOUT_MILLIS);
+            final String kept = String.format(Locale.US, "%.1f s", downMillis / 1_000.0);
+            LOG.info("Restored {} device(s)' activity and the last 24 hours from {}, kept {} ago, in {} ms", devices,
+                    stateDir_, kept, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+        } catch (final Exception e) {
+            LOG.warn("Couldn't restore what was kept in {} ({}): starting afresh", stateDir_, e.toString());
+        }
+    }
+
+    /**
+     * Saves the devices' activity, if it's kept: copied on the event loop, written here.
+     */
+    private synchronized void save() {
+        if (stateDir_ == null) {
+            return;
+        }
+        try {
+            final Activity.Saved activity = loop_.call(activity_::save, CALL_TIMEOUT_MILLIS);
+            StateFile.write(stateDir_, new StateFile.Snapshot(Instant.now(), activity));
+        } catch (final Exception e) {
+            LOG.warn("Couldn't save to {}: {}", stateDir_, e.toString());
         }
     }
 

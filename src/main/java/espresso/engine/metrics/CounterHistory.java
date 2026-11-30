@@ -112,6 +112,29 @@ public final class CounterHistory {
     /**
      * Moves the ring forward to {@code now}'s bucket, zeroing every bucket skipped.
      */
+    /**
+     * Puts back a {@link Snapshot} taken {@code elapsedMinutes} ago, as
+     * {@link TrafficHistory#restore} does, with its totals since startup. A snapshot of another
+     * number of series is left out.
+     */
+    public void restore(
+            final Snapshot saved,
+            final long now,
+            final long elapsedMinutes) {
+        advance(now);
+        if (saved.series() == null || saved.series().size() != counts_.length) {
+            return;
+        }
+        for (int i = 0; i < counts_.length; i++) {
+            TrafficHistory.restoreInto(counts_[i], newest_, saved.series().get(i), elapsedMinutes);
+        }
+        if (saved.totals() != null && saved.totals().size() == totals_.length) {
+            for (int i = 0; i < totals_.length; i++) {
+                totals_[i] = saved.totals().get(i);
+            }
+        }
+    }
+
     private void advance(
             final long now) {
         final long bucket = Math.floorDiv(now, TrafficHistory.BUCKET_MILLIS);

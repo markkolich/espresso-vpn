@@ -23,6 +23,12 @@ Restart=on-failure
 RestartPreventExitStatus=255
 # The JVM exits with 143 (128 + SIGTERM) when systemd stops it: a clean stop, not a failure.
 SuccessExitStatus=143
+# /run/espresso (a RAM disk) for what Espresso keeps across restarts (espresso.state.dir): systemd
+# makes it, mode 0700, and keeps it when Espresso stops, so a restart or a deploy picks up the
+# devices' activity where it left off; a reboot clears it.
+RuntimeDirectory=espresso
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 Type=simple
 
 [Install]

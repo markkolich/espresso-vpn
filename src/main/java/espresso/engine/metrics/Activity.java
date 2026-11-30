@@ -182,6 +182,24 @@ public final class Activity implements IkeResponder.Listener {
     }
 
     /**
+     * Everything kept here, for saving across a restart and {@link #restore} after it.
+     *
+     * @param clients each configured client's activity, as {@link #snapshot()} gives it
+     * @param refused each client's refused packets, newest first, by client identity
+     * @param unknown the log of identities that aren't configured, oldest first
+     * @param unknownAuthFailures failed authentications with those identities
+     * @param peaks the last 24 hours' peak rates, every client together
+     */
+    public record Saved(
+            List<ClientSnapshot> clients,
+            Map<String, List<Refused>> refused,
+            List<Event> unknown,
+            long unknownAuthFailures,
+            ThroughputMeter.Peaks peaks) {
+
+    }
+
+    /**
      * Per-client state; the totals are kept here because Child SAs (and their counters) come
      * and go with every rekey and reconnection.
      */
@@ -391,6 +409,84 @@ public final class Activity implements IkeResponder.Listener {
         if (client != null) {
             log(client.events_, client.id_, Kind.MOVED, sa.getPeer(), "from " + address(from));
         }
+    }
+
+    // Saving and restoring, across a restart
+
+    public Saved save() {
+        final ImmutableMap.Builder<String, List<Refused>> refused = ImmutableMap.builder();
+        clients_.values().forEach(client -> refused.put(client.id_, ImmutableList.copyOf(client.refused_)));
+        return new Saved(snapshot(), refused.build(), ImmutableList.copyOf(unknown_), unknownAuthFailures_,
+                throughput_.peaks(scheduler_.now()));
+    }
+
+    /**
+     * Puts back what {@link #save} gave, {@code elapsedMinutes} ago by the wall clock: totals,
+     * logs and refusals as they were, the 24-hour histories moved on by that much. Clients no
+     * longer configured are left out; none has connections open, since a restart closes them.
+     *
+     * @return how many clients were put back
+     */
+    public int restore(
+            final Saved saved,
+            final long elapsedMinutes) {
+        final long now = scheduler_.now();
+        int restored = 0;
+        for (final ClientSnapshot snapshot : orEmpty(saved.clients())) {
+            final Client client = clients_.get(snapshot.id());
+            if (client == null) {
+                continue;
+            }
+            client.bytesReceived_ = snapshot.bytesReceived();
+            client.bytesSent_ = snapshot.bytesSent();
+            client.packetsReceived_ = snapshot.packetsReceived();
+            client.packetsSent_ = snapshot.packetsSent();
+            client.connections_ = snapshot.connections();
+            client.authFailures_ = snapshot.authFailures();
+            client.events_.clear();
+            // Newest first in a snapshot; the log keeps the oldest first.
+            orEmpty(snapshot.events()).reversed().stream()
+                    .skip(Math.max(0, orEmpty(snapshot.events()).size() - MAX_EVENTS))
+                    .forEach(client.events_::addLast);
+            if (snapshot.traffic() != null) {
+                client.traffic_.restore(snapshot.traffic(), now, elapsedMinutes);
+            }
+            if (snapshot.latency() != null) {
+                client.latency_.restore(snapshot.latency(), now, elapsedMinutes);
+            }
+            if (snapshot.internetLatency() != null) {
+                client.internetLatency_.restore(snapshot.internetLatency(), now, elapsedMinutes);
+            }
+            if (snapshot.segments() != null) {
+                client.segments_.restore(snapshot.segments(), now, elapsedMinutes);
+            }
+            if (snapshot.connectionsOpened() != null) {
+                client.connectionsOpened_.restore(snapshot.connectionsOpened(), now, elapsedMinutes);
+            }
+            if (snapshot.connectionsOpen() != null) {
+                client.connectionsOpen_.restore(snapshot.connectionsOpen(), now, elapsedMinutes);
+            }
+            if (snapshot.mix() != null) {
+                client.mix_.restore(snapshot.mix(), now, elapsedMinutes);
+            }
+            client.refused_.clear();
+            final List<Refused> refused = saved.refused() != null ? saved.refused().get(snapshot.id()) : null;
+            orEmpty(refused).stream().limit(MAX_REFUSED).forEach(client.refused_::addLast);
+            restored++;
+        }
+        unknown_.clear();
+        final List<Event> unknown = orEmpty(saved.unknown());
+        unknown.stream().skip(Math.max(0, unknown.size() - MAX_EVENTS)).forEach(unknown_::addLast);
+        unknownAuthFailures_ = saved.unknownAuthFailures();
+        if (saved.peaks() != null) {
+            throughput_.restore(saved.peaks(), now, elapsedMinutes);
+        }
+        return restored;
+    }
+
+    private static <T> List<T> orEmpty(
+            final List<T> values) {
+        return values != null ? values : ImmutableList.of();
     }
 
     // Reading

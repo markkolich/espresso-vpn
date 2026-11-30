@@ -159,7 +159,11 @@ public final class ConfigSummary {
                         setting("network.udp-idle-timeout", "Idle UDP flows closed after",
                                 raw("network.udp-idle-timeout")),
                         setting("network.dns-idle-timeout", "Idle DNS flows closed after",
-                                raw("network.dns-idle-timeout")))));
+                                raw("network.dns-idle-timeout")))),
+                new Section("Kept across restarts", ImmutableList.of(
+                        setting("state.dir", "Saved in", raw("state.dir").isBlank() ? "nowhere: off"
+                                : raw("state.dir")),
+                        setting("state.save-interval", "Saved every", raw("state.save-interval")))));
     }
 
     public List<Section> getSections() {

@@ -106,4 +106,21 @@ public final class ThroughputMeterTest {
         assertEquals(8_000L, meter.snapshot(-5 * SECOND).down());
     }
 
+    @Test
+    public void restoresTheDaysPeaksMovedOnByTheMinutesDown() {
+        final ThroughputMeter meter = new ThroughputMeter(0L);
+        for (int s = 0; s < 5; s++) {
+            meter.add(s * SECOND + 100, 1_000L, 250L);
+        }
+        final ThroughputMeter.Snapshot before = meter.snapshot(70 * SECOND);
+        final ThroughputMeter.Peaks peaks = meter.peaks(70 * SECOND);
+
+        // A new process, its clock elsewhere, 2 minutes later: the same peak, 2 minutes further back.
+        final ThroughputMeter restored = new ThroughputMeter(9_000 * SECOND);
+        restored.restore(peaks, 9_000 * SECOND, 2L);
+        assertEquals(before.peakDown(), restored.snapshot(9_000 * SECOND).peakDown());
+        assertEquals(before.peakUp(), restored.snapshot(9_000 * SECOND).peakUp());
+        assertEquals(8_000L, before.peakDown());
+    }
+
 }

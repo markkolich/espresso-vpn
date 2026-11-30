@@ -48,4 +48,10 @@ espresso {
     { id = "iphone", psk = "<curl http://localhost:8083/espresso/api/v1/psk>" }
   ]
 
+  state {
+    # Each device's activity (totals, the last 24 hours, its log), kept across restarts and deploys
+    # in /run/espresso (a RAM disk systemd makes for espresso.service; gone on reboot).
+    dir = "/run/espresso"
+  }
+
 }

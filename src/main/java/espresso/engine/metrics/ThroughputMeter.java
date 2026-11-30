@@ -92,6 +92,19 @@ public final class ThroughputMeter {
      * @param down to the devices
      * @param up from the devices
      */
+    /**
+     * Each minute's peak rate of the last 24 hours, oldest first, the minute under way last: what
+     * {@link Snapshot#peakDown()} and {@link Snapshot#peakUp()} are the highest of.
+     *
+     * @param down each minute's peak, bits per second down
+     * @param up each minute's peak up
+     */
+    public record Peaks(
+            List<Long> down,
+            List<Long> up) {
+
+    }
+
     public record Live(
             long second,
             List<Long> down,
@@ -144,6 +157,31 @@ public final class ThroughputMeter {
      * Moves to {@code now}'s second. Each second that completes on the way updates its minute's
      * peak with the window ending there; seconds with no traffic are zeroed.
      */
+    public Peaks peaks(
+            final long now) {
+        advance(now);
+        final ImmutableList.Builder<Long> down = ImmutableList.builderWithExpectedSize(MINUTES);
+        final ImmutableList.Builder<Long> up = ImmutableList.builderWithExpectedSize(MINUTES);
+        for (long m = minute_ - MINUTES + 1; m <= minute_; m++) {
+            down.add(minutePeakDown_[minuteSlot(m)]);
+            up.add(minutePeakUp_[minuteSlot(m)]);
+        }
+        return new Peaks(down.build(), up.build());
+    }
+
+    /**
+     * Puts back {@link Peaks} taken {@code elapsedMinutes} ago, as {@link TrafficHistory#restore}
+     * does. The live last minute isn't kept.
+     */
+    public void restore(
+            final Peaks saved,
+            final long now,
+            final long elapsedMinutes) {
+        advance(now);
+        TrafficHistory.restoreInto(minutePeakDown_, minute_, saved.down(), elapsedMinutes);
+        TrafficHistory.restoreInto(minutePeakUp_, minute_, saved.up(), elapsedMinutes);
+    }
+
     private void advance(
             final long now) {
         final long second = Math.floorDiv(now, SECOND_MILLIS);

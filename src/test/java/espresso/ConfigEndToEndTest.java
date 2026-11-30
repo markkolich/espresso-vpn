@@ -62,7 +62,8 @@ public final class ConfigEndToEndTest extends AbstractEndToEndTest {
         final JsonNode sections = MAPPER.readTree(response.body()).path("sections");
         final ImmutableList.Builder<String> names = ImmutableList.builder();
         sections.forEach(section -> names.add(section.path("name").asText()));
-        assertEquals(ImmutableList.of("Profiles", "Tunnel", "IKE", "Limits and timeouts"), names.build());
+        assertEquals(ImmutableList.of("Profiles", "Tunnel", "IKE", "Limits and timeouts", "Kept across restarts"),
+                names.build());
 
         assertSetting(sections, "espresso.ike.server-id", "vpn.example.com", "espresso-test.conf");
         assertSetting(sections, "espresso.profile.encryption", "ChaCha20Poly1305", "default");
