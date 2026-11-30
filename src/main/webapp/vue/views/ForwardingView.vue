@@ -19,8 +19,8 @@ const { data: view, error } = usePoll(api.forwarding, PAGE_REFRESH_MILLIS);
         </thead>
         <tbody>
           <tr v-for="f in view.forwards" :key="f.gateway">
-            <td><a v-if="f.link" :href="f.link">{{ f.name }}</a><template v-else>{{ f.name }}</template></td>
-            <td><code>{{ f.gateway }}</code></td>
+            <td><a v-if="f.link" :href="f.link" target="_blank" rel="noopener noreferrer">{{ f.name }}</a><template v-else>{{ f.name }}</template></td>
+            <td><a v-if="f.link" :href="f.link" target="_blank" rel="noopener noreferrer"><code>{{ f.gateway }}</code></a><code v-else>{{ f.gateway }}</code></td>
             <td><code>{{ f.to }}</code></td>
             <td>{{ f.devices }}</td>
             <td class="num">{{ f.open }}</td>
