@@ -27,9 +27,11 @@
 package espresso.engine.ike.sa;
 
 import com.google.common.collect.Lists;
+import com.google.common.hash.Hashing;
 import espresso.engine.loop.Scheduler.Cancellable;
 
 import java.net.InetSocketAddress;
+import java.security.MessageDigest;
 import java.util.List;
 import java.util.Optional;
 
@@ -58,11 +60,12 @@ public final class IkeSa {
     private IkeKeys keys_;
     private final long createdAt_;
 
-    // IKE_SA_INIT material that IKE_AUTH needs.
+    // IKE_SA_INIT material that IKE_AUTH needs. The messages, up to a datagram each, are dropped
+    // once IKE_AUTH succeeds (see forgetInitMessages).
     private final byte[] nonceI_;
     private final byte[] nonceR_;
-    private final byte[] initRequest_;
-    private final byte[] initResponse_;
+    private byte[] initRequest_;
+    private byte[] initResponse_;
 
     private final List<ChildSa> children_ = Lists.newArrayList();
 
@@ -79,6 +82,9 @@ public final class IkeSa {
     private long expectedMessageId_;
     private long lastResponseMessageId_ = -1L;
     private byte[] lastResponse_;
+    // SHA-256 of the request lastResponse_ answers: only an exact copy of it gets that response
+    // again.
+    private byte[] lastRequestDigest_;
 
     private String identity_;
     private int virtualIp_;
@@ -88,6 +94,10 @@ public final class IkeSa {
     private boolean ppk_;
     private boolean cookieVerified_;
     private Cancellable halfOpenTimer_;
+    // The idle check and the post-rekey linger: each holds this SA until it runs, so both are
+    // cancelled when it is deleted.
+    private Cancellable idleTimer_;
+    private Cancellable lingerTimer_;
 
     public IkeSa(
             final long initiatorSpi,
@@ -160,6 +170,15 @@ public final class IkeSa {
 
     public byte[] getInitResponse() {
         return initResponse_;
+    }
+
+    /**
+     * Drops the IKE_SA_INIT messages once IKE_AUTH no longer needs them, so an established SA
+     * doesn't hold up to two datagrams it will never use again.
+     */
+    public void forgetInitMessages() {
+        initRequest_ = null;
+        initResponse_ = null;
     }
 
     public List<ChildSa> getChildren() {
@@ -252,15 +271,35 @@ public final class IkeSa {
     }
 
     /**
-     * Caches the response to the request with {@code messageId}, which is re-sent if the client
-     * retransmits that request (RFC 7296 2.1), and expects the next request.
+     * Caches the response to {@code request}, which has {@code messageId}, to send again if the
+     * client retransmits that request (RFC 7296 2.1), and expects the next request.
      */
     public void recordResponse(
             final long messageId,
+            final byte[] request,
             final byte[] response) {
         lastResponseMessageId_ = messageId;
+        lastRequestDigest_ = digest(request);
         lastResponse_ = response;
         expectedMessageId_ = messageId + 1;
+    }
+
+    /**
+     * Whether {@code request} is a retransmission of the request the cached response answers: the
+     * same message ID and bitwise identical, as RFC 7296 2.1 requires a retransmission to be.
+     * Anything else with that message ID, however it authenticates, gets nothing, so the cached
+     * response can't be solicited with a small message from a forged address.
+     */
+    public boolean isRetransmission(
+            final long messageId,
+            final byte[] request) {
+        return lastResponse_ != null && messageId == lastResponseMessageId_
+                && MessageDigest.isEqual(lastRequestDigest_, digest(request));
+    }
+
+    private static byte[] digest(
+            final byte[] request) {
+        return Hashing.sha256().hashBytes(request).asBytes();
     }
 
     public String getIdentity() {
@@ -324,6 +363,34 @@ public final class IkeSa {
         if (halfOpenTimer_ != null) {
             halfOpenTimer_.cancel();
             halfOpenTimer_ = null;
+        }
+    }
+
+    /**
+     * The pending idle check, replacing (not cancelling) the one that scheduled it.
+     */
+    public void setIdleTimer(
+            final Cancellable idleTimer) {
+        idleTimer_ = idleTimer;
+    }
+
+    public void setLingerTimer(
+            final Cancellable lingerTimer) {
+        lingerTimer_ = lingerTimer;
+    }
+
+    /**
+     * Cancels every timer still holding this SA, once it is deleted.
+     */
+    public void cancelTimers() {
+        cancelHalfOpenTimer();
+        if (idleTimer_ != null) {
+            idleTimer_.cancel();
+            idleTimer_ = null;
+        }
+        if (lingerTimer_ != null) {
+            lingerTimer_.cancel();
+            lingerTimer_ = null;
         }
     }
 

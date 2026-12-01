@@ -48,6 +48,7 @@ import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.function.UnaryOperator;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -293,6 +294,52 @@ public final class HardeningEndToEndTest extends AbstractEndToEndTest {
 
             awaitStat("ikeDropped", dropped + 1);
             assertEquals(halfOpen, stats().path("halfOpen").asInt());
+        }
+    }
+
+    /**
+     * The libreswan CVE-2016-5361 class: a cached response re-sent for any message with its
+     * message ID, to whatever address that came from, bounces it at a forged address. Anyone can
+     * run IKE_SA_INIT and get keys, but an encrypted message with message ID 0 must not bring back
+     * the IKE_SA_INIT response.
+     */
+    @Test
+    public void ikeSaInitResponseIsNotResentForAnEncryptedMessage() throws Exception {
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            phone.initOnly();
+            final long dropped = stats().path("ikeDropped").asLong();
+            final byte[] small = phone.encryptRequest(ExchangeType.INFORMATIONAL, 0L, ImmutableList.of());
+            phone.setTimeout(SILENCE_MILLIS);
+            assertThrows(IOException.class, () -> phone.exchange(small, natTraversalAddress_, true));
+            assertThrows(IOException.class, () -> phone.exchangeFromElsewhere(small));
+            awaitStat("ikeDropped", dropped + 2);
+        }
+    }
+
+    /**
+     * A retransmission is bitwise identical to the request (RFC 7296 2.1), and gets the same
+     * response again, also from a new address (the client's NAT mapping changed). Another message
+     * with that message ID, even one that authenticates, gets nothing: otherwise a client could
+     * solicit a large response (a long COOKIE2 echoed back) with small forged messages.
+     */
+    @Test
+    public void onlyAnExactRetransmissionGetsTheResponseAgain() throws Exception {
+        try (TestIkeInitiator phone = connected(ALICE, ALICE_KEY)) {
+            final long messageId = phone.getNextMessageId();
+            final byte[] request = phone.encryptRequest(ExchangeType.INFORMATIONAL, ImmutableList.of(
+                    Payload.of(PayloadType.NOTIFY, NotifyPayload.of(NotifyType.COOKIE2, Bytes.random(64)).encode())));
+            final byte[] response = phone.exchange(request, natTraversalAddress_, true);
+            assertArrayEquals(response, phone.exchange(request, natTraversalAddress_, true), "a retransmission");
+            assertArrayEquals(response, phone.exchangeFromElsewhere(request), "a retransmission from a new address");
+
+            final byte[] small = phone.encryptRequest(ExchangeType.INFORMATIONAL, messageId, ImmutableList.of());
+            phone.setTimeout(SILENCE_MILLIS);
+            assertThrows(IOException.class, () -> phone.exchange(small, natTraversalAddress_, true));
+            assertThrows(IOException.class, () -> phone.exchangeFromElsewhere(small));
+
+            phone.setTimeout(5_000);
+            phone.informational(ImmutableList.of());
+            phone.disconnect();
         }
     }
 

@@ -234,6 +234,28 @@ final class TestIkeInitiator implements AutoCloseable {
         }
     }
 
+    /**
+     * Sends an IKE message to the NAT-T port from a throwaway socket at a different address, as a
+     * client whose NAT mapping changed would, and returns the answer to it there (without its
+     * non-ESP marker).
+     */
+    /* package */ byte[] exchangeFromElsewhere(
+            final byte[] message) throws IOException {
+        try (DatagramSocket other = new DatagramSocket(new InetSocketAddress("127.0.0.1", 0))) {
+            other.setSoTimeout(socket_.getSoTimeout());
+            final byte[] datagram = Bytes.concat(new byte[MARKER], message);
+            other.send(new DatagramPacket(datagram, datagram.length, natTraversalAddress_));
+            final byte[] buffer = new byte[65_535];
+            final DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+            try {
+                other.receive(packet);
+            } catch (final SocketTimeoutException e) {
+                throw new IOException("Timed out waiting for the server", e);
+            }
+            return Arrays.copyOfRange(buffer, MARKER, packet.getLength());
+        }
+    }
+
     /* package */ int getVirtualIp() {
         return virtualIp_;
     }
@@ -465,6 +487,25 @@ final class TestIkeInitiator implements AutoCloseable {
             nextMessageId_ = 1L;
         }
         return response;
+    }
+
+    /**
+     * Encrypts a request on this IKE SA with the next message ID, without sending it.
+     */
+    /* package */ byte[] encryptRequest(
+            final ExchangeType exchange,
+            final List<Payload> payloads) {
+        return encryptRequest(exchange, nextMessageId_++, payloads);
+    }
+
+    /**
+     * Encrypts a request on this IKE SA with any message ID, without sending it.
+     */
+    /* package */ byte[] encryptRequest(
+            final ExchangeType exchange,
+            final long messageId,
+            final List<Payload> payloads) {
+        return IkeMessage.encodeEncrypted(requestHeader(exchange, spiR_, messageId), payloads, keys_.inbound());
     }
 
     /**

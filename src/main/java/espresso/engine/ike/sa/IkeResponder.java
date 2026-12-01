@@ -521,7 +521,7 @@ public final class IkeResponder {
         final IkeSa ikeSa = new IkeSa(spiI, spiR, suite, keys,
                 nonceI, nonceR, received.bytes(), response, peer, natTraversal, IkeSa.State.INIT_DONE,
                 scheduler_.now());
-        ikeSa.recordResponse(0L, response);
+        ikeSa.recordResponse(0L, received.bytes(), response);
         ikeSa.setCookieVerified(cookieVerified);
         ikeSa.setPpkOffered(ppkOffered);
         registry_.addHalfOpen(ikeSa);
@@ -657,10 +657,12 @@ public final class IkeResponder {
             return;
         }
         final IkeSa sa = found.get();
-        if (header.messageId() == sa.getLastResponseMessageId() && sa.getLastResponse() != null) {
-            // A retransmitted request. Only answer one that authenticates, so a forged copy
-            // cannot make us send.
-            received.decrypt(sa.getKeys().inbound());
+        if (sa.isRetransmission(header.messageId(), received.bytes())) {
+            // A retransmitted request: bitwise identical to one already answered (RFC 7296 2.1),
+            // which authenticated then. Anything else with that message ID falls through and is
+            // dropped, so nobody holding the keys can bounce the cached response (the bigger
+            // IKE_SA_INIT one, say) at a forged address with a small message. Message 0's request
+            // was IKE_SA_INIT, which never comes this way.
             transport_.sendIke(sa.getLastResponse(), peer, natTraversal);
             return;
         }
@@ -687,7 +689,7 @@ public final class IkeResponder {
         final IkeHeader responseHeader = responseHeader(sa.getInitiatorSpi(), sa.getResponderSpi(),
                 ExchangeType.of(header.exchangeType()).orElseThrow(), header.messageId());
         final byte[] bytes = IkeMessage.encodeEncrypted(responseHeader, response.payloads(), sa.getKeys().outbound());
-        sa.recordResponse(header.messageId(), bytes);
+        sa.recordResponse(header.messageId(), received.bytes(), bytes);
         transport_.sendIke(bytes, sa.getPeer(), sa.isNatTraversal());
         if (response.afterSend() != null) {
             response.afterSend().run();
@@ -820,6 +822,7 @@ public final class IkeResponder {
         registry_.promote(sa);
         sa.setIdentity(identity);
         sa.setState(IkeSa.State.ESTABLISHED);
+        sa.forgetInitMessages();
         stats_.established_.increment();
 
         if (parsed.initialContact()) {
@@ -1135,11 +1138,11 @@ public final class IkeResponder {
         enforceSaLimit(replacement, replacement.getIdentity());
         stats_.rekeys_.increment();
         scheduleIdleCheck(replacement);
-        scheduler_.schedule(REKEYED_LINGER_MILLIS, () -> {
+        sa.setLingerTimer(scheduler_.schedule(REKEYED_LINGER_MILLIS, () -> {
             if (sa.getState() == IkeSa.State.REKEYED) {
                 delete(sa);
             }
-        });
+        }));
         LOG.info("Rekeyed {} as {}", sa, replacement);
 
         final SaPayload.Proposal accepted = new SaPayload.Proposal(selection.proposal().number(),
@@ -1340,7 +1343,8 @@ public final class IkeResponder {
         if (sa.getState() == IkeSa.State.DELETED) {
             return;
         }
-        sa.cancelHalfOpenTimer();
+        // Nothing scheduled may keep a deleted SA (and what it holds) in memory.
+        sa.cancelTimers();
         sa.setState(IkeSa.State.DELETED);
         if (registry_.remove(sa)) {
             pool_.release(sa.getVirtualIp());
@@ -1364,7 +1368,7 @@ public final class IkeResponder {
     private void scheduleIdleCheck(
             final IkeSa sa) {
         final long timeout = settings_.idleTimeoutMillis();
-        scheduler_.schedule(timeout, new Runnable() {
+        sa.setIdleTimer(scheduler_.schedule(timeout, new Runnable() {
             @Override
             public void run() {
                 if (sa.getState() != IkeSa.State.ESTABLISHED) {
@@ -1375,10 +1379,10 @@ public final class IkeResponder {
                     LOG.info("{} idle for {}s; removing", sa, idle / 1000L);
                     close(sa, Closed.TIMED_OUT);
                 } else {
-                    scheduler_.schedule(timeout - idle, this);
+                    sa.setIdleTimer(scheduler_.schedule(timeout - idle, this));
                 }
             }
-        });
+        }));
     }
 
     // Helpers
