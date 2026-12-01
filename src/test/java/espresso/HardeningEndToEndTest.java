@@ -344,6 +344,33 @@ public final class HardeningEndToEndTest extends AbstractEndToEndTest {
     }
 
     /**
+     * COOKIE2 is 8 to 64 bytes (RFC 4555 3.5) and echoed back; one outside that is refused as
+     * INVALID_SYNTAX, so nothing big is echoed and cached, and the SA carries on.
+     */
+    @Test
+    public void cookie2OutsideEightToSixtyFourBytesIsRefused() throws Exception {
+        try (TestIkeInitiator phone = connected(ALICE, ALICE_KEY)) {
+            for (final int length : new int[] {7, 65, 60_000}) {
+                final IkeMessage response = phone.informational(ImmutableList.of(cookie2(Bytes.random(length))));
+                assertTrue(response.findNotify(NotifyType.INVALID_SYNTAX).isPresent(), length + " bytes");
+                assertTrue(response.findNotify(NotifyType.COOKIE2).isEmpty(), length + " bytes");
+            }
+            for (final int length : new int[] {8, 64}) {
+                final byte[] cookie = Bytes.random(length);
+                final IkeMessage response = phone.informational(ImmutableList.of(cookie2(cookie)));
+                assertArrayEquals(cookie, response.findNotify(NotifyType.COOKIE2).orElseThrow().data(),
+                        length + " bytes are echoed back");
+            }
+            phone.disconnect();
+        }
+    }
+
+    private static Payload cookie2(
+            final byte[] cookie) {
+        return Payload.of(PayloadType.NOTIFY, NotifyPayload.of(NotifyType.COOKIE2, cookie).encode());
+    }
+
+    /**
      * Requests out of order for the SA's state (the class of strongSwan's IKEv2 state machine
      * issues): nothing but IKE_AUTH is answered before authentication.
      */

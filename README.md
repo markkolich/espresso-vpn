@@ -241,10 +241,11 @@ To revoke a device, delete its entry and restart.
 ### Ports and privileges
 
 iOS sends IKE to UDP 500, then moves to UDP 4500. On Linux, binding ports below 1024 needs root or
-`CAP_NET_BIND_SERVICE`. `tools/espresso.service` runs Espresso as root, like the other services on the
-Pi. To run it unprivileged instead, add `User=`, `Group=` and `AmbientCapabilities=CAP_NET_BIND_SERVICE`
-to the unit. Espresso needs no other privilege. Alternatively, bind high ports and have your router
-forward external UDP 500 → 15500 and 4500 → 14500.
+`CAP_NET_BIND_SERVICE`. Espresso needs no other privilege, so `tools/espresso.service` runs it as its own
+unprivileged user, `espresso`, with only that capability (`AmbientCapabilities=CAP_NET_BIND_SERVICE`),
+no-new-privileges, and a read-only view of the system apart from `/run/espresso`. Its files under
+`/opt/espresso` stay owned by root, and `espresso.conf` is `root:espresso`, mode 0640. Alternatively,
+bind high ports and have your router forward external UDP 500 → 15500 and 4500 → 14500.
 
 ## Licensing
 

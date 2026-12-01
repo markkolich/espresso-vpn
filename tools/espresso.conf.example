@@ -1,5 +1,6 @@
 # Espresso config for the Raspberry Pi, installed as /opt/espresso/espresso.conf (owner root,
-# mode 0600, like beacon.conf and onyx.conf): it holds every device's pre-shared key.
+# group espresso, mode 0640: Espresso, running as espresso, reads it but can't change it, and no
+# one else can read it). It holds every device's pre-shared key.
 include "application"
 
 espresso {

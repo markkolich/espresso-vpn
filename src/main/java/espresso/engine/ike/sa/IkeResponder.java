@@ -102,6 +102,13 @@ public final class IkeResponder {
     private static final int NONCE_LENGTH = 32;
     private static final int MIN_NONCE_LENGTH = 16;
     private static final int MAX_NONCE_LENGTH = 256;
+
+    /**
+     * COOKIE2's length (RFC 4555 3.5): it is echoed back, so a longer one would only make the
+     * response, cached for retransmission, bigger.
+     */
+    private static final int MIN_COOKIE2_LENGTH = 8;
+    private static final int MAX_COOKIE2_LENGTH = 64;
     private static final int NAT_DETECTION_HASH_LENGTH = 20;
     private static final int ESP_SPI_LENGTH = 4;
     private static final int IKE_SPI_LENGTH = 8;
@@ -1227,6 +1234,12 @@ public final class IkeResponder {
             final IkeSa sa,
             final IkeMessage request,
             final InetSocketAddress previousPeer) {
+        final Optional<NotifyPayload> cookie2 = request.findNotify(NotifyType.COOKIE2);
+        if (cookie2.isPresent() && (cookie2.get().data().length < MIN_COOKIE2_LENGTH
+                || cookie2.get().data().length > MAX_COOKIE2_LENGTH)) {
+            // Before anything changes, as for any malformed request.
+            return Response.error(NotifyType.INVALID_SYNTAX);
+        }
         final List<Payload> payloads = Lists.newArrayList();
         Runnable afterSend = null;
 
@@ -1265,7 +1278,7 @@ public final class IkeResponder {
             }
             payloads.addAll(natDetection(sa.getInitiatorSpi(), sa.getResponderSpi(), sa.getPeer()));
         }
-        request.findNotify(NotifyType.COOKIE2).ifPresent(cookie -> payloads.add(notifyPayload(cookie)));
+        cookie2.ifPresent(cookie -> payloads.add(notifyPayload(cookie)));
 
         return new Response(payloads, afterSend);
     }

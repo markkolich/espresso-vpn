@@ -1,9 +1,15 @@
-# systemd unit for Espresso on the Raspberry Pi, following the /opt/<app> layout and root
-# convention of beacon, onyx and unifi-rebooter there.
+# systemd unit for Espresso on the Raspberry Pi, following the /opt/<app> layout of beacon, kona,
+# onyx and unifi-rebooter there, and, as Kona does, running as its own unprivileged user, espresso,
+# not root:
 #
+#   sudo adduser --system --group --no-create-home --home /nonexistent espresso
 #   scp dist/espresso-vpn-0.1-runnable.jar foobar:/opt/espresso/      # once: ln -s it as latest.jar
-#   /opt/espresso/espresso.conf                                       # from tools/espresso.conf.example, mode 0600
+#   /opt/espresso/espresso.conf                                       # from tools/espresso.conf.example,
+#                                                                     # root:espresso, mode 0640
 #   /etc/systemd/system/espresso.service                              # this file
+#
+# Everything under /opt/espresso stays owned by root: Espresso only reads it, so even a compromised
+# Espresso can't replace its own JAR or JDK, or rewrite its config.
 #
 # Espresso needs UDP 500 and 4500 to itself. To install:
 #   sudo systemctl daemon-reload && sudo systemctl enable --now espresso
@@ -14,6 +20,18 @@ Description=Espresso VPN
 After=network.target kona.service
 
 [Service]
+User=espresso
+Group=espresso
+# UDP 500 and 4500 are privileged: Espresso gets that one capability, nothing else of root's.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+# Everything is read-only to Espresso but /run/espresso (RuntimeDirectory) and its own /tmp, where
+# Netty unpacks its native epoll library.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
 # Java 21, installed under /opt/espresso/java the way Onyx bundles its own (the system
 # /usr/bin/java is 11). Port 8083 on the Pi: Onyx, unifi-rebooter and beacon have 8080-8082.
 # In development Espresso runs on the default, 8080. The admin API stays on localhost.
@@ -24,8 +42,10 @@ RestartPreventExitStatus=255
 # The JVM exits with 143 (128 + SIGTERM) when systemd stops it: a clean stop, not a failure.
 SuccessExitStatus=143
 # /run/espresso (a RAM disk) for what Espresso keeps across restarts (espresso.state.dir): systemd
-# makes it, mode 0700, and keeps it when Espresso stops, so a restart or a deploy picks up the
-# devices' activity where it left off; a reboot clears it.
+# makes it, owned by espresso with mode 0700, and keeps it when Espresso stops, so a restart or a
+# deploy picks up the devices' activity where it left off; a reboot clears it. (A /run/espresso left
+# by Espresso running as root needs a chown -R espresso:espresso while Espresso is stopped, or its
+# saved state can't be read.)
 RuntimeDirectory=espresso
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
