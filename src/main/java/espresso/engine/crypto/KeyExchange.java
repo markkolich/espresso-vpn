@@ -26,7 +26,11 @@
 
 package espresso.engine.crypto;
 
+import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
+
 import java.math.BigInteger;
+import java.security.AlgorithmParameters;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.KeyPair;
@@ -42,7 +46,10 @@ import java.security.spec.EllipticCurve;
 import java.security.spec.NamedParameterSpec;
 import java.security.spec.XECPublicKeySpec;
 import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import javax.crypto.KeyAgreement;
 import javax.crypto.interfaces.DHPublicKey;
 import javax.crypto.spec.DHParameterSpec;
@@ -80,6 +87,29 @@ public final class KeyExchange {
             + "15728E5A8AACAA68FFFFFFFFFFFFFFFF", 16);
 
     private static final BigInteger MODP_GENERATOR = BigInteger.TWO;
+
+    private static final BigInteger X25519_PRIME = BigInteger.TWO.pow(255).subtract(BigInteger.valueOf(19));
+
+    /**
+     * The u-coordinates, mod p, of Curve25519's points of small order (RFC 7748 7, the list
+     * libsodium refuses): 0, 1, the two of order 8, and p - 1. A shared secret with any of them is
+     * all zeros, so they're refused before any key is generated. {@code KeyExchangeTest} checks each is
+     * one the JDK's own X25519 refuses as small order.
+     */
+    /* package */ static final Set<BigInteger> X25519_SMALL_ORDER = ImmutableSet.of(
+            BigInteger.ZERO,
+            BigInteger.ONE,
+            littleEndianHex("e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800"),
+            littleEndianHex("5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157"),
+            X25519_PRIME.subtract(BigInteger.ONE));
+
+    /**
+     * Each supported NIST curve's parameters, for checking a peer's point without a key pair.
+     */
+    private static final Map<Integer, ECParameterSpec> CURVES = ImmutableMap.of(
+            ECP_256, curveParameters("secp256r1"),
+            ECP_384, curveParameters("secp384r1"),
+            ECP_521, curveParameters("secp521r1"));
     private static final int MODP_2048_LENGTH = 256;
 
     private final int group_;
@@ -98,6 +128,57 @@ public final class KeyExchange {
     public static boolean isSupported(
             final int group) {
         return curveName(group).isPresent() || group == CURVE25519 || group == MODP_2048;
+    }
+
+    /**
+     * Whether {@code value} could be a peer's public value for {@code group}: the right length, in
+     * range (RFC 6989 for MODP), on the curve, and not of small order. Cheap, and needs no key
+     * pair, so an IKE_SA_INIT with a bad value is refused before the responder does any
+     * Diffie-Hellman work for it. {@link #computeSharedSecret} checks again.
+     */
+    public static boolean isValidPublicValue(
+            final int group,
+            final byte[] value) {
+        if (group == CURVE25519) {
+            if (value.length != X25519_LENGTH) {
+                return false;
+            }
+            // Whether or not the top bit is masked (RFC 7748 5), u must not be of small order.
+            final BigInteger u = fromLittleEndian(value);
+            return !X25519_SMALL_ORDER.contains(u.mod(X25519_PRIME))
+                    && !X25519_SMALL_ORDER.contains(u.clearBit(255).mod(X25519_PRIME));
+        }
+        if (group == MODP_2048) {
+            final BigInteger y = new BigInteger(1, value);
+            return value.length == MODP_2048_LENGTH && y.compareTo(BigInteger.ONE) > 0
+                    && y.compareTo(MODP_2048_PRIME.subtract(BigInteger.ONE)) < 0;
+        }
+        final ECParameterSpec params = CURVES.get(group);
+        if (params == null) {
+            return false;
+        }
+        final int coordinateLength = (params.getCurve().getField().getFieldSize() + 7) / 8;
+        if (value.length != 2 * coordinateLength) {
+            return false;
+        }
+        try {
+            checkOnCurve(params.getCurve(), new BigInteger(1, Arrays.copyOfRange(value, 0, coordinateLength)),
+                    new BigInteger(1, Arrays.copyOfRange(value, coordinateLength, value.length)));
+            return true;
+        } catch (final CryptoException e) {
+            return false;
+        }
+    }
+
+    private static ECParameterSpec curveParameters(
+            final String curve) {
+        try {
+            final AlgorithmParameters parameters = AlgorithmParameters.getInstance("EC");
+            parameters.init(new ECGenParameterSpec(curve));
+            return parameters.getParameterSpec(ECParameterSpec.class);
+        } catch (final GeneralSecurityException e) {
+            throw new IllegalStateException("Curve " + curve + " is unavailable", e);
+        }
     }
 
     /**
@@ -252,6 +333,11 @@ public final class KeyExchange {
             out[i] = bigEndian[length - 1 - i];
         }
         return out;
+    }
+
+    private static BigInteger littleEndianHex(
+            final String hex) {
+        return fromLittleEndian(HexFormat.of().parseHex(hex));
     }
 
     private static BigInteger fromLittleEndian(

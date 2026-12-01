@@ -74,6 +74,8 @@ public final class NetStack {
 
     private static final int DNS_PORT = 53;
     private static final int HTTP_PORT = 80;
+    private static final long MILLIS_PER_SECOND = 1_000L;
+    private static final long FLOW_LIMIT_LOG_INTERVAL_MILLIS = 60_000L;
     private static final int ICMP_ECHO_REPLY = 0;
     private static final int ICMP_ECHO_REQUEST = 8;
     private static final int ICMP_HEADER_LENGTH = 8;
@@ -138,6 +140,9 @@ public final class NetStack {
     private final Map<FlowKey, TcpFlow> tcp_ = Maps.newHashMap();
     private final Map<FlowKey, UdpFlow> udp_ = Maps.newHashMap();
     private final Map<Integer, Integer> flowsPerClient_ = Maps.newHashMap();
+    // When each client at its flow limit was last logged, and how many it had refused since:
+    // a client at the limit can send thousands of refused packets a second.
+    private final Map<Integer, FlowLimitLog> flowLimitLogged_ = Maps.newHashMap();
     private final Hostnames hostnames_ = new Hostnames();
 
     /**
@@ -518,6 +523,7 @@ public final class NetStack {
                 .filter(flow -> flow.getKey().clientIp() == clientIp)
                 .forEach(UdpFlow::close);
         hostnames_.forget(clientIp);
+        flowLimitLogged_.remove(clientIp);
     }
 
     /**
@@ -720,8 +726,8 @@ public final class NetStack {
                 return settings_.dnsUpstream();
             }
             // The admin API, which listens on this host's loopback: reachable through the tunnel
-            // only by this one mapping, never as a destination of its own.
-            if (port == HTTP_PORT) {
+            // only by this one mapping, over TCP, never as a destination of its own.
+            if (tcp && port == HTTP_PORT) {
                 return settings_.admin() != null ? settings_.admin().get() : null;
             }
             // A forward: a fixed destination from the configuration, for the devices it allows.
@@ -748,7 +754,7 @@ public final class NetStack {
             final boolean tcp) {
         if (address == gateway_) {
             if (port == HTTP_PORT) {
-                return "the admin API isn't reachable over the tunnel";
+                return tcp ? "the admin API isn't reachable over the tunnel" : "the admin API is TCP only";
             }
             if (tcp && forwards_.containsKey(port)) {
                 return "the gateway's port " + port + " isn't forwarded for this device";
@@ -838,11 +844,33 @@ public final class NetStack {
             final int clientIp) {
         final int count = flowsPerClient_.getOrDefault(clientIp, 0);
         if (count >= settings_.maxFlowsPerClient()) {
-            LOG.warn("{} has {} open flows; refusing more", Ipv4.format(clientIp), count);
+            logFlowLimit(clientIp, count);
             return false;
         }
         flowsPerClient_.put(clientIp, count + 1);
         return true;
+    }
+
+    /**
+     * Logs that a client is at its flow limit at most once a minute, with how many flows it had
+     * refused since: each refusal is also counted with its reason (see {@link #refuse}).
+     */
+    private void logFlowLimit(
+            final int clientIp,
+            final int count) {
+        final long now = now();
+        final FlowLimitLog last = flowLimitLogged_.get(clientIp);
+        if (last != null && now - last.loggedAt() < FLOW_LIMIT_LOG_INTERVAL_MILLIS) {
+            flowLimitLogged_.put(clientIp, new FlowLimitLog(last.loggedAt(), last.refusedSince() + 1));
+            return;
+        }
+        if (last == null) {
+            LOG.warn("{} has {} open flows; refusing more", Ipv4.format(clientIp), count);
+        } else {
+            LOG.warn("{} has {} open flows; refusing more ({} refused in the last {}s)", Ipv4.format(clientIp),
+                    count, last.refusedSince(), (now - last.loggedAt()) / MILLIS_PER_SECOND);
+        }
+        flowLimitLogged_.put(clientIp, new FlowLimitLog(now, 0));
     }
 
     private void releaseFlow(
@@ -981,6 +1009,15 @@ public final class NetStack {
     /**
      * A destination range never relayed, and why, as the device page says it.
      */
+    /**
+     * When a client at its flow limit was last logged, and how many flows it refused since.
+     */
+    private record FlowLimitLog(
+            long loggedAt,
+            int refusedSince) {
+
+    }
+
     private record Blocked(
             Cidr range,
             String reason) {

@@ -55,6 +55,8 @@ public interface IkeConfig {
     String IDLE_TIMEOUT_PROP = "idle-timeout";
     String COOKIE_THRESHOLD_PROP = "cookie-threshold";
     String HALF_OPEN_PER_ADDRESS_PROP = "half-open-per-address";
+    String KEY_EXCHANGE_RATE_PROP = "key-exchange-rate";
+    String KEY_EXCHANGE_RATE_PER_ADDRESS_PROP = "key-exchange-rate-per-address";
 
     InetSocketAddress getBindAddress();
 
@@ -86,5 +88,17 @@ public interface IkeConfig {
      * that answered a COOKIE and ones that did not; past it, the address must answer a COOKIE.
      */
     int getHalfOpenPerAddress();
+
+    /**
+     * The most IKE_SA_INIT Diffie-Hellman key exchanges per second before every new client must
+     * answer a COOKIE first.
+     */
+    int getKeyExchangeRate();
+
+    /**
+     * The most IKE_SA_INIT key exchanges per second for one source address that answered a
+     * COOKIE.
+     */
+    int getKeyExchangeRatePerAddress();
 
 }

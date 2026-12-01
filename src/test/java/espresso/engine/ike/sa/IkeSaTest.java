@@ -26,7 +26,9 @@
 
 package espresso.engine.ike.sa;
 
+import com.google.common.collect.ImmutableList;
 import espresso.engine.crypto.Bytes;
+import espresso.engine.ike.payload.TsPayload;
 import espresso.engine.loop.Scheduler.Cancellable;
 import org.junit.jupiter.api.Test;
 
@@ -60,6 +62,21 @@ public final class IkeSaTest {
     }
 
     @Test
+    public void retransmissionIsAnsweredAtMostTenTimesPerRequest() {
+        final IkeSa sa = newSa();
+        sa.recordResponse(1L, Bytes.random(80), Bytes.random(400));
+        for (int i = 0; i < IkeSa.MAX_RETRANSMISSIONS_ANSWERED; i++) {
+            assertTrue(sa.answerRetransmission(), "retransmission " + (i + 1));
+        }
+        assertFalse(sa.answerRetransmission());
+        assertFalse(sa.answerRetransmission());
+
+        // The next request gets its own allowance.
+        sa.recordResponse(2L, Bytes.random(80), Bytes.random(400));
+        assertTrue(sa.answerRetransmission());
+    }
+
+    @Test
     public void cancelTimersCancelsEveryTimerHoldingTheSa() {
         final IkeSa sa = newSa();
         final AtomicInteger cancelled = new AtomicInteger();
@@ -67,11 +84,16 @@ public final class IkeSaTest {
         sa.setHalfOpenTimer(timer);
         sa.setIdleTimer(timer);
         sa.setLingerTimer(timer);
+        // A Child SA retired by a rekey, lingering for a minute.
+        final ChildSa retired = new ChildSa(sa, 1_000, 2_000, null, null, null, null,
+                new TsPayload(ImmutableList.of()), 0L);
+        retired.setLingerTimer(timer);
+        sa.getChildren().add(retired);
 
         sa.cancelTimers();
-        assertEquals(3, cancelled.get());
+        assertEquals(4, cancelled.get());
         sa.cancelTimers();
-        assertEquals(3, cancelled.get(), "each is cancelled once");
+        assertEquals(4, cancelled.get(), "each is cancelled once");
     }
 
     @Test

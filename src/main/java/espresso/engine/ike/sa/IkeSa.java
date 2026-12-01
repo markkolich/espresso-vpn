@@ -41,6 +41,11 @@ import java.util.Optional;
  */
 public final class IkeSa {
 
+    /**
+     * The most times one request's retransmission is answered with the cached response.
+     */
+    public static final int MAX_RETRANSMISSIONS_ANSWERED = 10;
+
     public enum State {
         /**
          * IKE_SA_INIT answered; waiting for IKE_AUTH ("half-open").
@@ -83,8 +88,9 @@ public final class IkeSa {
     private long lastResponseMessageId_ = -1L;
     private byte[] lastResponse_;
     // SHA-256 of the request lastResponse_ answers: only an exact copy of it gets that response
-    // again.
+    // again, and only MAX_RETRANSMISSIONS_ANSWERED times.
     private byte[] lastRequestDigest_;
+    private int retransmissionsAnswered_;
 
     private String identity_;
     private int virtualIp_;
@@ -281,7 +287,22 @@ public final class IkeSa {
         lastResponseMessageId_ = messageId;
         lastRequestDigest_ = digest(request);
         lastResponse_ = response;
+        retransmissionsAnswered_ = 0;
         expectedMessageId_ = messageId + 1;
+    }
+
+    /**
+     * Counts one more retransmission of the last request as answered, if it may be: at most
+     * {@link #MAX_RETRANSMISSIONS_ANSWERED} per request. A client gives up long before that (iOS
+     * and strongSwan retransmit about five times); past it, a copy is most likely replayed from a
+     * forged address, and answering it without end would reflect the response at that address.
+     */
+    public boolean answerRetransmission() {
+        if (retransmissionsAnswered_ >= MAX_RETRANSMISSIONS_ANSWERED) {
+            return false;
+        }
+        retransmissionsAnswered_++;
+        return true;
     }
 
     /**
@@ -392,6 +413,7 @@ public final class IkeSa {
             lingerTimer_.cancel();
             lingerTimer_ = null;
         }
+        children_.forEach(ChildSa::cancelLingerTimer);
     }
 
     @Override

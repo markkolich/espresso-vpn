@@ -106,6 +106,13 @@ final class TcpFlow {
      */
     private static final int MAX_SEND_BUFFER = 1024 * 1024;
 
+    /**
+     * The largest congestion window: twice the send buffer, which bounds what can be in flight
+     * anyway. Uncapped, slow start grew it by a segment per ACK for as long as nothing was lost, and
+     * after a couple of GB it wrapped negative and the flow stopped sending for good.
+     */
+    /* package */ static final int MAX_CWND = 2 * MAX_SEND_BUFFER;
+
     private enum State {
         CONNECTING,
         SYN_RECEIVED,
@@ -359,7 +366,8 @@ final class TcpFlow {
                 inRecovery_ = false;
                 cwnd_ = ssthresh_;
             } else {
-                cwnd_ += cwnd_ < ssthresh_ ? Math.min(acked, mss_) : Math.max(1, mss_ * mss_ / cwnd_);
+                final int increase = cwnd_ < ssthresh_ ? Math.min(acked, mss_) : Math.max(1, mss_ * mss_ / cwnd_);
+                cwnd_ = grownWindow(cwnd_, increase);
             }
             dupAcks_ = 0;
             if (retransmits_ > 0) {
@@ -380,13 +388,13 @@ final class TcpFlow {
             if (dupAcks_ == DUP_ACK_THRESHOLD && !inRecovery_) {
                 // Fast retransmit (RFC 5681 3.2), and into fast recovery.
                 ssthresh_ = Math.max((sndNxt_ - sndUna_) / 2, 2 * mss_);
-                cwnd_ = ssthresh_ + DUP_ACK_THRESHOLD * mss_;
+                cwnd_ = grownWindow(ssthresh_, DUP_ACK_THRESHOLD * mss_);
                 inRecovery_ = true;
                 recover_ = highestSent();
                 retransmitFirst();
             } else if (inRecovery_) {
                 // Each further duplicate means a segment left the network (RFC 5681 3.2 step 4).
-                cwnd_ += mss_;
+                cwnd_ = grownWindow(cwnd_, mss_);
             }
         }
         clientWindow_ = clientWindow(segment);
@@ -631,6 +639,15 @@ final class TcpFlow {
             highest = finSeq_ + 1;
         }
         return highest;
+    }
+
+    /**
+     * {@code cwnd} grown by {@code increase}, at most {@link #MAX_CWND}.
+     */
+    /* package */ static int grownWindow(
+            final int cwnd,
+            final int increase) {
+        return (int) Math.min(MAX_CWND, (long) cwnd + increase);
     }
 
     /**

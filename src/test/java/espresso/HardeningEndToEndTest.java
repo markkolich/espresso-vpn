@@ -40,6 +40,7 @@ import espresso.engine.ike.payload.AuthPayload;
 import espresso.engine.ike.payload.KePayload;
 import espresso.engine.ike.payload.NotifyPayload;
 import espresso.engine.ike.payload.SaPayload;
+import espresso.engine.ike.sa.IkeSa;
 import espresso.engine.net.Ipv4;
 import org.junit.jupiter.api.Test;
 
@@ -339,6 +340,83 @@ public final class HardeningEndToEndTest extends AbstractEndToEndTest {
 
             phone.setTimeout(5_000);
             phone.informational(ImmutableList.of());
+            phone.disconnect();
+        }
+    }
+
+    /**
+     * A KE payload that could never work (here all zeros) is refused before the responder does any
+     * Diffie-Hellman work for it, with no answer. Once, a flood of them cost a key pair each yet,
+     * never becoming half-open SAs, never brought on COOKIEs.
+     */
+    @Test
+    public void ikeSaInitWithAnInvalidPublicValueIsDropped() throws Exception {
+        try (TestIkeInitiator scanner = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            final long dropped = stats().path("ikeDropped").asLong();
+            final int halfOpen = stats().path("halfOpen").asInt();
+            scanner.setTimeout(SILENCE_MILLIS);
+            assertThrows(IOException.class, scanner::initWithInvalidPublicValue, "no answer");
+            awaitStat("ikeDropped", dropped + 1);
+            assertEquals(halfOpen, stats().path("halfOpen").asInt(), "no half-open SA");
+        }
+    }
+
+    /**
+     * A retransmitted IKE_SA_INIT gets the same response again, but at most ten times: past that,
+     * copies are most likely sent from a forged address, to reflect the larger response at it.
+     */
+    @Test
+    public void retransmittedIkeSaInitIsAnsweredAtMostTenTimes() throws Exception {
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            phone.initOnly();
+            for (int i = 0; i < IkeSa.MAX_RETRANSMISSIONS_ANSWERED; i++) {
+                assertArrayEquals(phone.getInitResponse(), phone.exchange(phone.getInitRequest(), ikeAddress_, false),
+                        "retransmission " + (i + 1));
+            }
+            phone.setTimeout(SILENCE_MILLIS);
+            assertThrows(IOException.class, () -> phone.exchange(phone.getInitRequest(), ikeAddress_, false));
+        }
+    }
+
+    /**
+     * The same for an encrypted request: ten exact copies are answered, then nothing, and the next
+     * request is answered as usual.
+     */
+    @Test
+    public void retransmittedRequestIsAnsweredAtMostTenTimes() throws Exception {
+        try (TestIkeInitiator phone = connected(ALICE, ALICE_KEY)) {
+            final byte[] request = phone.encryptRequest(ExchangeType.INFORMATIONAL, ImmutableList.of());
+            final byte[] response = phone.exchange(request, natTraversalAddress_, true);
+            for (int i = 0; i < IkeSa.MAX_RETRANSMISSIONS_ANSWERED; i++) {
+                assertArrayEquals(response, phone.exchange(request, natTraversalAddress_, true),
+                        "retransmission " + (i + 1));
+            }
+            phone.setTimeout(SILENCE_MILLIS);
+            assertThrows(IOException.class, () -> phone.exchange(request, natTraversalAddress_, true));
+
+            phone.setTimeout(5_000);
+            phone.informational(ImmutableList.of());
+            phone.disconnect();
+        }
+    }
+
+    /**
+     * ESP far larger than any client sends (here 8 KB, for a real SPI, which anyone who saw one of
+     * the client's packets knows) is dropped before it is decrypted or queued for a crypto thread,
+     * and the tunnel carries on.
+     */
+    @Test
+    public void oversizedEspIsDroppedBeforeDecrypting() throws Exception {
+        try (TestIkeInitiator phone = connected(ALICE, ALICE_KEY)) {
+            final long malformed = stats().path("malformed").asLong();
+            final long authFailures = stats().path("espAuthFailures").asLong();
+            phone.sendEsp(phone.forgedEsp(8_192));
+            awaitStat("malformed", malformed + 1);
+            assertEquals(authFailures, stats().path("espAuthFailures").asLong(), "never decrypted");
+
+            phone.sendEsp(phone.forgedEsp(2_048));
+            awaitStat("espAuthFailures", authFailures + 1);
+            assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 1)).source(), "the tunnel still works");
             phone.disconnect();
         }
     }

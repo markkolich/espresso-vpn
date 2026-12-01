@@ -122,8 +122,8 @@ public final class Metrics {
                 .counter("espresso_esp_outside_selectors_total",
                         "ESP packets to a destination outside the tunnel's routes.", s.espOutsideSelectors())
                 .counter("espresso_nat_keepalives_total", "NAT-keepalives received.", s.natKeepalives())
-                .counter("espresso_malformed_datagrams_total", "Datagrams too short or of no known kind.",
-                        s.malformed())
+                .counter("espresso_malformed_datagrams_total",
+                        "Datagrams too short, ESP too large, or of no known kind.", s.malformed())
                 .counter("espresso_send_dropped_total", "Packets not sent: no SA, or the socket was backed up.",
                         s.sendDropped())
                 .counter("espresso_crypto_dropped_total", "Packets dropped because a crypto thread was behind.",

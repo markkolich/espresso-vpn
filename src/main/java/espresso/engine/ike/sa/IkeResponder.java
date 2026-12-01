@@ -165,6 +165,8 @@ public final class IkeResponder {
     private final Scheduler scheduler_;
     private final IntConsumer clientGone_;
     private final Listener listener_;
+    // Diffie-Hellman key exchanges for IKE_SA_INIT, the one costly thing open to anyone.
+    private final KeyExchangeLimiter keyExchanges_;
     private final Stats stats_ = new Stats();
     private final NotifyLimiter unknownSpiLimiter_ = new NotifyLimiter(1_000L, 20);
 
@@ -284,7 +286,9 @@ public final class IkeResponder {
             int halfOpenPerAddress,
             List<Cidr> routes,
             Function<String, Optional<Ppk>> ppks,
-            boolean ppkConfigured) {
+            boolean ppkConfigured,
+            int keyExchangeRate,
+            int keyExchangeRatePerAddress) {
 
     }
 
@@ -382,6 +386,7 @@ public final class IkeResponder {
         scheduler_ = scheduler;
         clientGone_ = clientGone;
         listener_ = listener;
+        keyExchanges_ = new KeyExchangeLimiter(settings.keyExchangeRate(), settings.keyExchangeRatePerAddress());
     }
 
     public Stats getStats() {
@@ -436,8 +441,12 @@ public final class IkeResponder {
         final Optional<IkeSa> existing = registry_.findHalfOpen(header.initiatorSpi(), peer);
         if (existing.isPresent()) {
             if (Arrays.equals(existing.get().getInitRequest(), received.bytes())) {
-                // A retransmission: answer exactly as before.
-                transport_.sendIke(existing.get().getLastResponse(), peer, natTraversal);
+                // A retransmission: answer exactly as before, a bounded number of times.
+                if (existing.get().answerRetransmission()) {
+                    transport_.sendIke(existing.get().getLastResponse(), peer, natTraversal);
+                } else {
+                    drop("IKE_SA_INIT retransmitted too often", peer);
+                }
             } else {
                 drop("a different IKE_SA_INIT for a known initiator SPI", peer);
             }
@@ -468,7 +477,8 @@ public final class IkeResponder {
         // Diffie-Hellman. A real client retries with the cookie; a spoofed source never sees it.
         final InetAddress address = peer.getAddress();
         final boolean busy = registry_.halfOpenCount() >= settings_.cookieThreshold()
-                || registry_.halfOpenCount(address, false) >= settings_.halfOpenPerAddress();
+                || registry_.halfOpenCount(address, false) >= settings_.halfOpenPerAddress()
+                || keyExchanges_.isBusy(scheduler_.now());
         final boolean cookieVerified = busy && hasValidCookie(request, nonceI, peer);
         if (busy && !cookieVerified) {
             stats_.cookiesSent_.increment();
@@ -503,6 +513,18 @@ public final class IkeResponder {
         }
 
         final IkeSuite suite = selection.suite();
+        // Before any Diffie-Hellman work: a value that could never work costs nothing, and the
+        // work itself is rationed (see KeyExchangeLimiter). Refused the other way round, a flood
+        // of invalid values cost a key pair each yet never counted as half-open, so it never
+        // brought on COOKIEs.
+        if (!KeyExchange.isValidPublicValue(suite.dhGroup(), kei.data())) {
+            drop("invalid KE public value for DH group " + suite.dhGroup(), peer);
+            return;
+        }
+        if (!keyExchanges_.tryAcquire(address, cookieVerified, scheduler_.now())) {
+            drop("too many key exchanges from " + address, peer);
+            return;
+        }
         final KeyExchange keyExchange = KeyExchange.generate(suite.dhGroup());
         final byte[] sharedSecret = keyExchange.computeSharedSecret(kei.data());
         final byte[] nonceR = Bytes.random(NONCE_LENGTH);
@@ -669,8 +691,12 @@ public final class IkeResponder {
             // which authenticated then. Anything else with that message ID falls through and is
             // dropped, so nobody holding the keys can bounce the cached response (the bigger
             // IKE_SA_INIT one, say) at a forged address with a small message. Message 0's request
-            // was IKE_SA_INIT, which never comes this way.
-            transport_.sendIke(sa.getLastResponse(), peer, natTraversal);
+            // was IKE_SA_INIT, which never comes this way. And only a bounded number of times.
+            if (sa.answerRetransmission()) {
+                transport_.sendIke(sa.getLastResponse(), peer, natTraversal);
+            } else {
+                drop("message ID " + header.messageId() + " retransmitted too often", peer);
+            }
             return;
         }
         if (header.messageId() != sa.getExpectedMessageId()) {
@@ -708,14 +734,16 @@ public final class IkeResponder {
             final IkeHeader header,
             final IkeMessage request,
             final InetSocketAddress previousPeer) {
+        // An exchange type we don't know is dropped first: answering its critical payloads
+        // would need a response header for an exchange type that has none.
+        final Optional<ExchangeType> exchange = header.getExchangeType();
+        if (exchange.isEmpty()) {
+            return null;
+        }
         final OptionalInt critical = unsupportedCritical(request);
         if (critical.isPresent()) {
             return Response.of(ImmutableList.of(notifyPayload(NotifyPayload.of(NotifyType.UNSUPPORTED_CRITICAL_PAYLOAD,
                     new byte[] {(byte) critical.getAsInt()}))));
-        }
-        final Optional<ExchangeType> exchange = header.getExchangeType();
-        if (exchange.isEmpty()) {
-            return null;
         }
         return switch (exchange.get()) {
             case IKE_AUTH -> sa.getState() == IkeSa.State.INIT_DONE ? onIkeAuth(sa, request) : null;
@@ -1214,7 +1242,8 @@ public final class IkeResponder {
                 sharedSecret, nonceI, nonceR, old.get().getTsi(), old.get().getTsr());
         old.get().retire();
         stats_.rekeys_.increment();
-        scheduler_.schedule(REKEYED_LINGER_MILLIS, () -> removeChild(sa, old.get()));
+        // Cancelled if the IKE SA is deleted first (IkeSa.cancelTimers), so it holds nothing.
+        old.get().setLingerTimer(scheduler_.schedule(REKEYED_LINGER_MILLIS, () -> removeChild(sa, old.get())));
 
         final List<Payload> payloads = Lists.newArrayList();
         payloads.add(Payload.of(PayloadType.SA, childSaPayload(selection.proposal().number(), replacement)));

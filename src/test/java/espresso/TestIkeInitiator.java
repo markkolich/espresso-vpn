@@ -220,8 +220,17 @@ final class TestIkeInitiator implements AutoCloseable {
      * the SPI (it is sent in the clear) but not the keys could send.
      */
     /* package */ byte[] forgedEsp() {
+        return forgedEsp(64);
+    }
+
+    /**
+     * As {@link #forgedEsp()}, with {@code length} bytes of garbage after the SPI and sequence
+     * number.
+     */
+    /* package */ byte[] forgedEsp(
+            final int length) {
         return Bytes.concat(Bytes.intToBytes(child_.getOutboundSpi()), Bytes.intToBytes(1_000_000),
-                Bytes.random(64));
+                Bytes.random(length));
     }
 
     /**
@@ -273,6 +282,32 @@ final class TestIkeInitiator implements AutoCloseable {
         if (response.first(PayloadType.KE).isEmpty()) {
             throw new IOException("IKE_SA_INIT failed: " + response.notifies());
         }
+    }
+
+    /**
+     * Sends one IKE_SA_INIT whose KE payload is all zeros (degenerate in every group: 0 for MODP,
+     * a small-order point for Curve25519, off the curve for ECP), and waits for any answer.
+     *
+     * @throws IOException if none comes within the timeout
+     */
+    /* package */ byte[] initWithInvalidPublicValue() throws IOException {
+        final KeyExchange keyExchange = KeyExchange.generate(suite_.dhGroup());
+        final List<Payload> payloads = ImmutableList.of(
+                Payload.of(PayloadType.SA, ikeProposal(suite_).encode()),
+                Payload.of(PayloadType.KE, new KePayload(suite_.dhGroup(),
+                        new byte[keyExchange.getPublicValue().length]).encode()),
+                Payload.of(PayloadType.NONCE, Bytes.random(32)));
+        spiI_ = Bytes.randomLong();
+        return exchange(IkeMessage.encode(requestHeader(ExchangeType.IKE_SA_INIT, 0L, 0L), payloads), ikeAddress_,
+                false);
+    }
+
+    /* package */ byte[] getInitRequest() {
+        return initRequest_;
+    }
+
+    /* package */ byte[] getInitResponse() {
+        return initResponse_;
     }
 
     /**

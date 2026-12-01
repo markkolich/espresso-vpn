@@ -83,7 +83,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -118,6 +117,21 @@ public final class VpnServer implements CuracaoComponent {
      * buffer would (TCP inside retransmits), rather than queued without bound.
      */
     private static final int MAX_CRYPTO_BACKLOG = 8_192;
+
+    /**
+     * The most bytes waiting on one crypto thread, whatever the packet count: 16 MB, a few
+     * seconds of the Pi's crypto at full speed (see {@link CryptoBacklog}).
+     */
+    private static final long MAX_CRYPTO_BACKLOG_BYTES = 16L * 1024 * 1024;
+
+    /**
+     * The largest ESP datagram accepted. A client sends one inner packet, at most its tunnel MTU
+     * (iOS: about 1400 bytes), per ESP packet, plus about 60 bytes of ESP; anything far larger is
+     * no client's, and decrypting it (or queueing it for a crypto thread) would only cost memory
+     * and time. IKE messages on the same socket, which may be bigger, aren't ESP and aren't held
+     * to this.
+     */
+    private static final int MAX_ESP_DATAGRAM = 4_096;
 
     /**
      * Socket buffers for the IKE/ESP sockets, so a burst of packets is queued rather than dropped
@@ -211,7 +225,9 @@ public final class VpnServer implements CuracaoComponent {
                 tunnelRoutes(networkConfig),
                 id -> clientsConfig.find(id).flatMap(c -> c.ppkBytes()
                         .map(key -> new IkeResponder.Ppk(key, c.ppkRequired()))),
-                clientsConfig.getClients().stream().anyMatch(c -> c.ppk() != null)),
+                clientsConfig.getClients().stream().anyMatch(c -> c.ppk() != null),
+                ikeConfig.getKeyExchangeRate(),
+                ikeConfig.getKeyExchangeRatePerAddress()),
                 registry_, pool_, this::sendIke, loop_, netStack_::clientGone,
                 activity_);
 
@@ -378,6 +394,10 @@ public final class VpnServer implements CuracaoComponent {
             final byte[] packet,
             final InetSocketAddress source) {
         counters_.espPackets_.increment();
+        if (packet.length > MAX_ESP_DATAGRAM) {
+            counters_.malformed_.increment();
+            return;
+        }
         final int spi = ByteBuffer.wrap(packet).getInt();
         final ChildSa child = registry_.findChild(spi).orElse(null);
         if (child == null) {
@@ -747,7 +767,7 @@ public final class VpnServer implements CuracaoComponent {
      * @param ikeMessages IKE messages handed to the responder
      * @param espPackets UDP encapsulated ESP packets
      * @param natKeepalives NAT-keepalives (RFC 3948)
-     * @param malformed datagrams too short or of no known kind
+     * @param malformed datagrams too short, ESP too large, or of no known kind
      * @param espAuthFailures ESP packets that failed authentication
      * @param espReplays ESP packets rejected by the replay window
      * @param espDropped ESP packets for an unknown SPI
@@ -755,7 +775,7 @@ public final class VpnServer implements CuracaoComponent {
      *     routes (TSr), e.g. past a split tunnel
      * @param sendDropped packets not sent, because there was no SA or the socket was backed up
      * @param cryptoDropped packets dropped because a crypto thread had {@link #MAX_CRYPTO_BACKLOG}
-     *     waiting already
+     *     packets or {@link #MAX_CRYPTO_BACKLOG_BYTES} bytes waiting already
      * @param ikeSasEstablished IKE SAs authenticated
      * @param ikeAuthFailures IKE_AUTH requests that failed authentication
      * @param ikeDropped IKE messages dropped by the responder
@@ -875,7 +895,7 @@ public final class VpnServer implements CuracaoComponent {
     private final class CryptoThread {
 
         private final ExecutorService executor_;
-        private final AtomicInteger backlog_ = new AtomicInteger();
+        private final CryptoBacklog backlog_ = new CryptoBacklog(MAX_CRYPTO_BACKLOG, MAX_CRYPTO_BACKLOG_BYTES);
 
         // Event loop only.
         private List<Inbound> inbound_ = Lists.newArrayList();
@@ -894,7 +914,7 @@ public final class VpnServer implements CuracaoComponent {
                 final ChildSa child,
                 final byte[] packet,
                 final InetSocketAddress source) {
-            if (reserve()) {
+            if (reserve(packet.length)) {
                 inbound_.add(new Inbound(child, packet, source));
                 scheduleFlush();
             }
@@ -904,18 +924,18 @@ public final class VpnServer implements CuracaoComponent {
                 final IkeSa sa,
                 final ChildSa child,
                 final byte[] packet) {
-            if (reserve()) {
+            if (reserve(packet.length)) {
                 outbound_.add(new Outbound(sa, child, packet));
                 scheduleFlush();
             }
         }
 
-        private boolean reserve() {
-            if (backlog_.get() >= MAX_CRYPTO_BACKLOG) {
+        private boolean reserve(
+                final int length) {
+            if (!backlog_.reserve(length)) {
                 counters_.cryptoDropped_.increment();
                 return false;
             }
-            backlog_.incrementAndGet();
             return true;
         }
 
@@ -936,11 +956,13 @@ public final class VpnServer implements CuracaoComponent {
             final List<Outbound> outbound = outbound_;
             inbound_ = Lists.newArrayList();
             outbound_ = Lists.newArrayList();
+            final long bytes = inbound.stream().mapToLong(job -> job.packet().length).sum()
+                    + outbound.stream().mapToLong(job -> job.packet().length).sum();
             try {
-                executor_.execute(() -> process(inbound, outbound));
+                executor_.execute(() -> process(inbound, outbound, bytes));
             } catch (final RejectedExecutionException e) {
                 // Shutting down.
-                backlog_.addAndGet(-(inbound.size() + outbound.size()));
+                backlog_.release(inbound.size() + outbound.size(), bytes);
             }
         }
 
@@ -949,7 +971,8 @@ public final class VpnServer implements CuracaoComponent {
          */
         private void process(
                 final List<Inbound> inbound,
-                final List<Outbound> outbound) {
+                final List<Outbound> outbound,
+                final long bytes) {
             final List<OpenedPacket> opened = Lists.newArrayListWithCapacity(inbound.size());
             for (final Inbound job : inbound) {
                 try {
@@ -975,7 +998,7 @@ public final class VpnServer implements CuracaoComponent {
                     LOG.warn("Failed to seal ESP for {}", job.sa(), e);
                 }
             }
-            backlog_.addAndGet(-(inbound.size() + outbound.size()));
+            backlog_.release(inbound.size() + outbound.size(), bytes);
             if (opened.isEmpty() && sealed.isEmpty()) {
                 return;
             }

@@ -96,6 +96,28 @@ public final class NetStackTest {
         assertTrue(forEveryone.allows(null));
     }
 
+    /**
+     * The admin API mapping (gateway port 80 to the API on this host's loopback) is TCP only: UDP
+     * to the gateway's port 80 used to get a UDP flow to the API's loopback address.
+     */
+    @Test
+    public void theAdminMappingIsTcpOnly() {
+        final NetStack stack = new NetStack(null, new NetStack.Settings(Cidr.parse("10.99.0.0/24"),
+                new InetSocketAddress("127.0.0.1", 53), 1360, 64, 10_000, 60_000L, 60_000L, 10_000L, 1L << 20,
+                () -> new InetSocketAddress("127.0.0.1", 8083), ImmutableList.of()), (clientIp, packet) -> { },
+                clientIp -> new NetStack.Meter() {
+                    @Override
+                    public void refused(
+                            final NetStack.Refusal refusal) {
+                        refused_.add(refusal);
+                    }
+                }, clientIp -> "alice");
+        stack.onPacket(CLIENT, udp("10.99.0.1", 80));
+
+        assertEquals(1, refused_.size());
+        assertRefusal(refused_.get(0), "UDP", "10.99.0.1", 80, "the admin API is TCP only");
+    }
+
     @Test
     public void onlyConnectsBeyondLocalNetworksTimeTheInternet() {
         assertTrue(stack_.isInternet(Ipv4.parse("17.253.144.10")));

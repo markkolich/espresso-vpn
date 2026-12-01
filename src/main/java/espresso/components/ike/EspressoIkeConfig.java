@@ -59,6 +59,8 @@ public final class EspressoIkeConfig implements IkeConfig {
     private final Duration idleTimeout_;
     private final int cookieThreshold_;
     private final int halfOpenPerAddress_;
+    private final int keyExchangeRate_;
+    private final int keyExchangeRatePerAddress_;
 
     @Injectable
     public EspressoIkeConfig(
@@ -80,6 +82,12 @@ public final class EspressoIkeConfig implements IkeConfig {
         halfOpenPerAddress_ = config.getInt(HALF_OPEN_PER_ADDRESS_PROP);
         if (halfOpenPerAddress_ < 1) {
             throw new EspressoException("'espresso.ike.half-open-per-address' must be at least 1");
+        }
+        keyExchangeRate_ = config.getInt(KEY_EXCHANGE_RATE_PROP);
+        keyExchangeRatePerAddress_ = config.getInt(KEY_EXCHANGE_RATE_PER_ADDRESS_PROP);
+        if (keyExchangeRate_ < 1 || keyExchangeRatePerAddress_ < 1) {
+            throw new EspressoException("'espresso.ike.key-exchange-rate' and 'key-exchange-rate-per-address' must be"
+                    + " at least 1");
         }
     }
 
@@ -145,6 +153,16 @@ public final class EspressoIkeConfig implements IkeConfig {
     @Override
     public int getHalfOpenPerAddress() {
         return halfOpenPerAddress_;
+    }
+
+    @Override
+    public int getKeyExchangeRate() {
+        return keyExchangeRate_;
+    }
+
+    @Override
+    public int getKeyExchangeRatePerAddress() {
+        return keyExchangeRatePerAddress_;
     }
 
 }

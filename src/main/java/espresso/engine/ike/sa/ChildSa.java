@@ -32,6 +32,7 @@ import espresso.engine.crypto.CryptoException;
 import espresso.engine.crypto.PacketCipher;
 import espresso.engine.crypto.PrfAlgorithm;
 import espresso.engine.ike.payload.TsPayload;
+import espresso.engine.loop.Scheduler.Cancellable;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -85,6 +86,8 @@ public final class ChildSa {
     private long outboundSequence_;
     private byte[] scratch_ = new byte[SCRATCH_LENGTH];
     private boolean retired_;
+    // Removes this SA a while after a rekey retired it; cancelled if its IKE SA goes first.
+    private Cancellable lingerTimer_;
 
     // Written only by the thread that seals and opens this SA's packets; volatile so the status
     // API, on the event loop, reads whole values (a long is not atomic on a 32-bit JVM).
@@ -329,6 +332,21 @@ public final class ChildSa {
      */
     public boolean isRetired() {
         return retired_;
+    }
+
+    /**
+     * The timer that removes this SA once a rekey has retired it (event loop only).
+     */
+    public void setLingerTimer(
+            final Cancellable lingerTimer) {
+        lingerTimer_ = lingerTimer;
+    }
+
+    public void cancelLingerTimer() {
+        if (lingerTimer_ != null) {
+            lingerTimer_.cancel();
+            lingerTimer_ = null;
+        }
     }
 
     public void retire() {
