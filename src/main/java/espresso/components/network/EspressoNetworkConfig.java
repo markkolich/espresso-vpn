@@ -79,6 +79,11 @@ public final class EspressoNetworkConfig implements NetworkConfig {
     private static final int MAX_ROUTES = 32;
     private static final int MAX_THREADS = 64;
 
+    /**
+     * The smallest buffer budget: under one round of reads and a few segments, TCP would crawl.
+     */
+    private static final long MIN_BUFFERED_BYTES = 64L * 1024L;
+
     private static final int MAX_PORT = 0xFFFF;
     private static final int HTTP_PORT = 80;
     private static final String FORWARD_PORT = "port";
@@ -102,6 +107,7 @@ public final class EspressoNetworkConfig implements NetworkConfig {
     private final Duration udpIdleTimeout_;
     private final Duration dnsIdleTimeout_;
     private final long maxBufferedBytes_;
+    private final long maxBufferedBytesPerDevice_;
     private final List<Cidr> routes_;
     private final boolean adminEnabled_;
     private final List<NetStack.Forward> forwards_;
@@ -132,6 +138,8 @@ public final class EspressoNetworkConfig implements NetworkConfig {
         udpIdleTimeout_ = config.getDuration(UDP_IDLE_TIMEOUT_PROP);
         dnsIdleTimeout_ = config.getDuration(DNS_IDLE_TIMEOUT_PROP);
         maxBufferedBytes_ = config.getBytes(MAX_BUFFERED_BYTES_PROP);
+        maxBufferedBytesPerDevice_ = config.getBytes(MAX_BUFFERED_BYTES_PER_DEVICE_PROP);
+        checkBufferedBytes(maxBufferedBytes_, maxBufferedBytesPerDevice_);
         routes_ = parseRoutes(config.getStringList(ROUTES_PROP));
         adminEnabled_ = config.getBoolean(ADMIN_ENABLED_PROP);
         forwards_ = parseForwards(config.getConfigList(FORWARDS_PROP), pool_);
@@ -344,9 +352,26 @@ public final class EspressoNetworkConfig implements NetworkConfig {
         return dnsIdleTimeout_;
     }
 
+    /**
+     * Refuses buffer budgets too small for TCP to work with.
+     */
+    /* package */ static void checkBufferedBytes(
+            final long total,
+            final long perDevice) {
+        if (total < MIN_BUFFERED_BYTES || perDevice < MIN_BUFFERED_BYTES) {
+            throw new EspressoException("'espresso.network.max-buffered-bytes' and "
+                    + "'espresso.network.max-buffered-bytes-per-device' must each be at least 64k");
+        }
+    }
+
     @Override
     public long getMaxBufferedBytes() {
         return maxBufferedBytes_;
+    }
+
+    @Override
+    public long getMaxBufferedBytesPerDevice() {
+        return maxBufferedBytesPerDevice_;
     }
 
 }

@@ -195,6 +195,7 @@ public final class VpnServer implements CuracaoComponent {
                 networkConfig.getUdpIdleTimeout().toMillis(),
                 networkConfig.getDnsIdleTimeout().toMillis(),
                 networkConfig.getMaxBufferedBytes(),
+                networkConfig.getMaxBufferedBytesPerDevice(),
                 networkConfig.isAdminEnabled() ? AdminAddress::get : null,
                 networkConfig.getForwards()), this::toClient, this::meterFor, this::identityOf);
         for (final NetStack.Forward forward : networkConfig.getForwards()) {

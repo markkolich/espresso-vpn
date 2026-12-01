@@ -54,6 +54,7 @@ final class UdpFlow {
 
     private final NetStack stack_;
     private final FlowKey key_;
+    private final BufferBudget.Device device_;
     private final InetSocketAddress upstream_;
     private final long idleTimeoutMillis_;
     private final List<byte[]> pending_ = Lists.newArrayList();
@@ -68,10 +69,12 @@ final class UdpFlow {
     /* package */ UdpFlow(
             final NetStack stack,
             final FlowKey key,
+            final BufferBudget.Device device,
             final InetSocketAddress upstream,
             final long idleTimeoutMillis) {
         stack_ = stack;
         key_ = key;
+        device_ = device;
         upstream_ = upstream;
         idleTimeoutMillis_ = idleTimeoutMillis;
         lastActivity_ = stack.now();
@@ -80,6 +83,13 @@ final class UdpFlow {
 
     /* package */ FlowKey getKey() {
         return key_;
+    }
+
+    /**
+     * The device whose flow limit this flow counts against.
+     */
+    /* package */ BufferBudget.Device getDevice() {
+        return device_;
     }
 
     /* package */ long getLastActivity() {

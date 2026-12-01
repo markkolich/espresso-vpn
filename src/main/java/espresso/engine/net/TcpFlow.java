@@ -71,7 +71,7 @@ import java.util.Arrays;
  *
  * <p>Confined to the event loop.
  */
-final class TcpFlow {
+final class TcpFlow implements BufferBudget.Waiter {
 
     private static final Logger LOG = LoggerFactory.getLogger(TcpFlow.class);
 
@@ -107,6 +107,15 @@ final class TcpFlow {
     private static final int MAX_SEND_BUFFER = 1024 * 1024;
 
     /**
+     * What each write of client data to the upstream socket costs beyond its bytes, counted
+     * against the buffer budget until the write completes: the segment's array header, Netty's
+     * buffer, outbound-buffer entry, promise and listener. A generous estimate: Netty itself
+     * counts 96 bytes per entry. Uncounted, a device sending one-byte segments to a server that
+     * doesn't read held about 250 bytes of heap for every byte the budget saw.
+     */
+    /* package */ static final int WRITE_OVERHEAD = 256;
+
+    /**
      * The largest congestion window: twice the send buffer, which bounds what can be in flight
      * anyway. Uncapped, slow start grew it by a segment per ACK for as long as nothing was lost, and
      * after a couple of GB it wrapped negative and the flow stopped sending for good.
@@ -122,6 +131,7 @@ final class TcpFlow {
 
     private final NetStack stack_;
     private final FlowKey key_;
+    private final BufferBudget.Device device_;
     private final InetSocketAddress upstream_;
     private final NetStack.Meter meter_;
     // Whether the upstream connect's time is a round trip to the internet.
@@ -208,12 +218,14 @@ final class TcpFlow {
     /* package */ TcpFlow(
             final NetStack stack,
             final FlowKey key,
+            final BufferBudget.Device device,
             final InetSocketAddress upstream,
             final TcpSegment syn,
             final NetStack.Meter meter,
             final boolean timeConnect) {
         stack_ = stack;
         key_ = key;
+        device_ = device;
         upstream_ = upstream;
         meter_ = meter;
         timeConnect_ = timeConnect;
@@ -240,6 +252,13 @@ final class TcpFlow {
         return meter_;
     }
 
+    /**
+     * The device whose limits this flow counts against.
+     */
+    /* package */ BufferBudget.Device getDevice() {
+        return device_;
+    }
+
     /* package */ long getLastActivity() {
         return lastActivity_;
     }
@@ -250,7 +269,8 @@ final class TcpFlow {
 
     /* package */ void connect() {
         final long started = stack_.nanoTime();
-        final ChannelFuture future = stack_.tcpBootstrap(new UpstreamHandler()).connect(upstream_);
+        final ChannelFuture future = stack_.tcpBootstrap(new UpstreamHandler(), this::readAllowance)
+                .connect(upstream_);
         channel_ = future.channel();
         writer_ = new BatchedFlush(channel_);
         future.addListener(f -> {
@@ -343,7 +363,7 @@ final class TcpFlow {
             }
             final int released = Math.min(acked, sendBuffer_.readableBytes());
             sendBuffer_.skipBytes(released);
-            stack_.releaseBuffered(released);
+            stack_.releaseBuffered(device_, released);
             sendBuffer_.discardSomeReadBytes();
             sndUna_ = ack;
             if (seqGt(sndUna_, sndNxt_)) {
@@ -428,10 +448,12 @@ final class TcpFlow {
         final int fresh = (int) (payload.length - skip);
         final int accepted = Math.min(fresh, window());
         if (accepted > 0) {
-            // Counted against the stack's buffer budget until the socket has written it.
-            stack_.reserveBuffered(accepted);
+            // Counted against the buffer budget, with what the write itself costs, until the
+            // socket has written it.
+            final long charged = accepted + WRITE_OVERHEAD;
+            stack_.reserveBuffered(device_, charged);
             writer_.write(Unpooled.wrappedBuffer(payload, (int) skip, accepted))
-                    .addListener(f -> stack_.releaseBuffered(accepted));
+                    .addListener(f -> stack_.releaseBuffered(device_, charged));
             rcvNxt_ += accepted;
             bytesFromClient_ += accepted;
             if (!helloDone_) {
@@ -818,13 +840,13 @@ final class TcpFlow {
 
     /**
      * Our receive window in bytes: the smaller of what the upstream socket can still queue
-     * before it is unwritable, and what is left of the stack-wide buffer budget.
+     * before it is unwritable, and what is left of the buffer budget for this device.
      */
     private long receiveRoom() {
         if (channel_ == null || !channel_.isActive() || clientFin_) {
             return clientFin_ ? 0L : MAX_WINDOW;
         }
-        return Math.max(0L, Math.min(channel_.bytesBeforeUnwritable(), stack_.remainingBufferBudget()));
+        return Math.max(0L, Math.min(channel_.bytesBeforeUnwritable(), stack_.remainingBufferBudget(device_)));
     }
 
     /**
@@ -846,8 +868,9 @@ final class TcpFlow {
                 || sendBuffer_.readableBytes() >= MAX_SEND_BUFFER) {
             return;
         }
-        if (stack_.remainingBufferBudget() <= 0L) {
-            // Every flow together is holding as much as the stack allows: wait to be woken.
+        if (stack_.remainingBufferBudget(device_) <= 0L) {
+            // This device, or every device together, holds as much as the stack allows: wait to
+            // be woken.
             stack_.waitForBufferBudget(this);
             return;
         }
@@ -856,10 +879,23 @@ final class TcpFlow {
     }
 
     /**
+     * How much more the upstream socket may read now: what is left of the buffer budget for this
+     * device, and of this flow's send buffer. Each read is sized to it ({@link
+     * BudgetedRecvAllocator}), so a flow can't take in more than either allows.
+     */
+    /* package */ long readAllowance() {
+        if (state_ == State.CLOSED) {
+            return 0L;
+        }
+        return Math.min(stack_.remainingBufferBudget(device_), MAX_SEND_BUFFER - sendBuffer_.readableBytes());
+    }
+
+    /**
      * Called by the stack once buffer budget is free again: resume reading, and tell the client
      * the window may have reopened.
      */
-    /* package */ void onBufferBudgetAvailable() {
+    @Override
+    public void onBudgetAvailable() {
         if (state_ == State.ESTABLISHED) {
             sendAck();
             requestRead();
@@ -903,7 +939,7 @@ final class TcpFlow {
             channel_.close();
         }
         if (sendBuffer_.refCnt() > 0) {
-            stack_.releaseBuffered(sendBuffer_.readableBytes());
+            stack_.releaseBuffered(device_, sendBuffer_.readableBytes());
             sendBuffer_.release();
         }
         stack_.removeTcp(this);
@@ -939,7 +975,7 @@ final class TcpFlow {
             try {
                 if (state_ != State.CLOSED) {
                     bytesToClient_ += data.readableBytes();
-                    stack_.reserveBuffered(data.readableBytes());
+                    stack_.reserveBuffered(device_, data.readableBytes());
                     sendBuffer_.writeBytes(data);
                     lastActivity_ = stack_.now();
                 }

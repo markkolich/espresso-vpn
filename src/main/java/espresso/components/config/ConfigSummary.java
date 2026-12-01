@@ -155,6 +155,8 @@ public final class ConfigSummary {
                                 String.valueOf(network.getMaxFlowsPerClient())),
                         setting("network.max-buffered-bytes", "TCP data buffered, at most",
                                 raw("network.max-buffered-bytes")),
+                        setting("network.max-buffered-bytes-per-device", "TCP data buffered per device, at most",
+                                raw("network.max-buffered-bytes-per-device")),
                         setting("network.connect-timeout", "Connect timeout", raw("network.connect-timeout")),
                         setting("network.tcp-idle-timeout", "Idle TCP flows closed after",
                                 raw("network.tcp-idle-timeout")),

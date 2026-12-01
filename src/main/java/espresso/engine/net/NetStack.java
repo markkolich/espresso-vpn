@@ -28,10 +28,10 @@ package espresso.engine.net;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.Sets;
 import com.google.common.collect.Maps;
 import espresso.engine.loop.NettyLoop;
 import espresso.engine.loop.Scheduler.Cancellable;
+import espresso.util.Logs;
 import io.netty.bootstrap.Bootstrap;
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelOption;
@@ -47,6 +47,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.IntFunction;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -139,18 +140,17 @@ public final class NetStack {
 
     private final Map<FlowKey, TcpFlow> tcp_ = Maps.newHashMap();
     private final Map<FlowKey, UdpFlow> udp_ = Maps.newHashMap();
-    private final Map<Integer, Integer> flowsPerClient_ = Maps.newHashMap();
-    // When each client at its flow limit was last logged, and how many it had refused since:
-    // a client at the limit can send thousands of refused packets a second.
-    private final Map<Integer, FlowLimitLog> flowLimitLogged_ = Maps.newHashMap();
+    // When each device at its flow limit was last logged, and how many it had refused since: a
+    // device at the limit can send thousands of refused packets a second.
+    private final Map<String, FlowLimitLog> flowLimitLogged_ = Maps.newHashMap();
     private final Hostnames hostnames_ = new Hostnames();
 
     /**
-     * TCP data held right now across every flow: unacknowledged data for clients plus data
-     * accepted from clients that the upstream sockets have not written yet.
+     * Each device's open flows, and the TCP data held right now across every flow: unacknowledged
+     * data for clients plus data accepted from clients that the upstream sockets have not written
+     * yet.
      */
-    private long bufferedBytes_;
-    private final Set<TcpFlow> waitingForBudget_ = Sets.newLinkedHashSet();
+    private final BufferBudget budget_;
 
     private int ipId_;
     private Cancellable reaper_;
@@ -316,12 +316,14 @@ public final class NetStack {
      * @param pool the client address pool, whose first host address is the gateway
      * @param dnsUpstream where DNS sent to the gateway is forwarded
      * @param mss the TCP MSS advertised to clients; sized so segments fit the tunnel MTU
-     * @param maxFlowsPerClient the most TCP plus UDP flows one client may have open
+     * @param maxFlowsPerClient the most TCP plus UDP flows one device may have open, across all
+     *     of its virtual IPs
      * @param connectTimeoutMillis how long an upstream TCP connect may take
      * @param tcpIdleTimeoutMillis how long an established TCP flow may be idle
      * @param udpIdleTimeoutMillis how long a UDP flow may be idle
      * @param dnsIdleTimeoutMillis how long a UDP flow to port 53 may be idle
      * @param maxBufferedBytes the most TCP data held for all clients together, both directions
+     * @param maxBufferedBytesPerDevice the most TCP data held for one device, both directions
      * @param admin where the admin API listens, to relay the gateway's port 80 to; null (or
      *     returning null, before it has started) to refuse those connections
      * @param forwards the gateway's other TCP ports, each relayed to a fixed destination
@@ -336,6 +338,7 @@ public final class NetStack {
             long udpIdleTimeoutMillis,
             long dnsIdleTimeoutMillis,
             long maxBufferedBytes,
+            long maxBufferedBytesPerDevice,
             Supplier<InetSocketAddress> admin,
             List<Forward> forwards) {
 
@@ -439,6 +442,8 @@ public final class NetStack {
         meters_ = meters;
         identities_ = identities;
         gateway_ = settings.pool().network() + 1;
+        budget_ = new BufferBudget(settings.maxBufferedBytes(), settings.maxBufferedBytesPerDevice(),
+                settings.maxFlowsPerClient());
         final ImmutableMap.Builder<Integer, Forward> forwards = ImmutableMap.builder();
         settings.forwards().forEach(forward -> forwards.put(forward.port(), forward));
         forwards_ = forwards.buildOrThrow();
@@ -523,7 +528,6 @@ public final class NetStack {
                 .filter(flow -> flow.getKey().clientIp() == clientIp)
                 .forEach(UdpFlow::close);
         hostnames_.forget(clientIp);
-        flowLimitLogged_.remove(clientIp);
     }
 
     /**
@@ -608,7 +612,8 @@ public final class NetStack {
             return;
         }
         final InetSocketAddress upstream = upstreamFor(key.clientIp(), key.remoteIp(), key.remotePort(), true);
-        if (upstream == null || !reserveFlow(key.clientIp())) {
+        final BufferBudget.Device device = deviceOf(key.clientIp());
+        if (upstream == null || !reserveFlow(device, key.clientIp())) {
             if (upstream == null) {
                 countForwardRefused(key.remoteIp(), key.remotePort());
             }
@@ -617,7 +622,7 @@ public final class NetStack {
             sendReset(key, segment);
             return;
         }
-        final TcpFlow flow = new TcpFlow(this, key, upstream, segment, meters_.forClient(key.clientIp()),
+        final TcpFlow flow = new TcpFlow(this, key, device, upstream, segment, meters_.forClient(key.clientIp()),
                 isInternet(key.remoteIp()));
         tcp_.put(key, flow);
         countForwardOpened(key.remoteIp(), key.remotePort());
@@ -667,14 +672,15 @@ public final class NetStack {
         UdpFlow flow = udp_.get(key);
         if (flow == null) {
             final InetSocketAddress upstream = upstreamFor(key.clientIp(), key.remoteIp(), key.remotePort(), false);
-            if (upstream == null || !reserveFlow(key.clientIp())) {
+            final BufferBudget.Device device = deviceOf(key.clientIp());
+            if (upstream == null || !reserveFlow(device, key.clientIp())) {
                 refuse(key.clientIp(), "UDP", key.remoteIp(), key.remotePort(), upstream == null
                         ? refusalReason(key.remoteIp(), key.remotePort(), false) : TOO_MANY_FLOWS);
                 return;
             }
             final long idle = destinationPort == DNS_PORT
                     ? settings_.dnsIdleTimeoutMillis() : settings_.udpIdleTimeoutMillis();
-            flow = new UdpFlow(this, key, upstream, idle);
+            flow = new UdpFlow(this, key, device, upstream, idle);
             udp_.put(key, flow);
             stats_.udpFlowsOpened_.increment();
             stats_.udpFlows_ = udp_.size();
@@ -840,42 +846,52 @@ public final class NetStack {
         }
     }
 
-    private boolean reserveFlow(
+    /**
+     * The device a virtual IP belongs to, whose limits its flows count against: its identity, so
+     * a device's IKE SAs (up to 4, each with its own virtual IP) share one set of limits. An
+     * address with no identity counts as a device of its own.
+     */
+    private BufferBudget.Device deviceOf(
             final int clientIp) {
-        final int count = flowsPerClient_.getOrDefault(clientIp, 0);
-        if (count >= settings_.maxFlowsPerClient()) {
-            logFlowLimit(clientIp, count);
+        final String identity = identities_.apply(clientIp);
+        return budget_.device(identity != null ? identity : "[" + Ipv4.format(clientIp) + "]");
+    }
+
+    private boolean reserveFlow(
+            final BufferBudget.Device device,
+            final int clientIp) {
+        if (!budget_.openFlow(device)) {
+            logFlowLimit(device, clientIp);
             return false;
         }
-        flowsPerClient_.put(clientIp, count + 1);
         return true;
     }
 
     /**
-     * Logs that a client is at its flow limit at most once a minute, with how many flows it had
+     * Logs that a device is at its flow limit at most once a minute, with how many flows it had
      * refused since: each refusal is also counted with its reason (see {@link #refuse}).
      */
     private void logFlowLimit(
-            final int clientIp,
-            final int count) {
+            final BufferBudget.Device device,
+            final int clientIp) {
         final long now = now();
-        final FlowLimitLog last = flowLimitLogged_.get(clientIp);
+        final FlowLimitLog last = flowLimitLogged_.get(device.getName());
         if (last != null && now - last.loggedAt() < FLOW_LIMIT_LOG_INTERVAL_MILLIS) {
-            flowLimitLogged_.put(clientIp, new FlowLimitLog(last.loggedAt(), last.refusedSince() + 1));
+            flowLimitLogged_.put(device.getName(), new FlowLimitLog(last.loggedAt(), last.refusedSince() + 1));
             return;
         }
         if (last == null) {
-            LOG.warn("{} has {} open flows; refusing more", Ipv4.format(clientIp), count);
+            LOG.warn("{} ({}) has {} open flows; refusing more", Logs.safe(device.getName()),
+                    Ipv4.format(clientIp), device.getFlows());
         } else {
-            LOG.warn("{} has {} open flows; refusing more ({} refused in the last {}s)", Ipv4.format(clientIp),
-                    count, last.refusedSince(), (now - last.loggedAt()) / MILLIS_PER_SECOND);
+            LOG.warn("{} ({}) has {} open flows; refusing more ({} refused in the last {}s)",
+                    Logs.safe(device.getName()), Ipv4.format(clientIp), device.getFlows(), last.refusedSince(),
+                    (now - last.loggedAt()) / MILLIS_PER_SECOND);
         }
-        flowLimitLogged_.put(clientIp, new FlowLimitLog(now, 0));
-    }
-
-    private void releaseFlow(
-            final int clientIp) {
-        flowsPerClient_.computeIfPresent(clientIp, (ip, count) -> count > 1 ? count - 1 : null);
+        // Entries past the interval would log anew anyway: drop them, so the map holds only
+        // devices at their limit this minute.
+        flowLimitLogged_.values().removeIf(log -> now - log.loggedAt() >= FLOW_LIMIT_LOG_INTERVAL_MILLIS);
+        flowLimitLogged_.put(device.getName(), new FlowLimitLog(now, 0));
     }
 
     private void reapIdleFlows() {
@@ -896,35 +912,33 @@ public final class NetStack {
     }
 
     // Buffer budget: without it one client opening many flows to fast servers, and never
-    // acknowledging, could make the stack hold more than the heap.
+    // acknowledging, could make the stack hold more than the heap; without each device's share,
+    // one device could stall every other device's TCP.
 
-    /* package */ long remainingBufferBudget() {
-        return settings_.maxBufferedBytes() - bufferedBytes_;
+    /* package */ long remainingBufferBudget(
+            final BufferBudget.Device device) {
+        return budget_.remaining(device);
     }
 
     public long getBufferedBytes() {
-        return bufferedBytes_;
+        return budget_.getBuffered();
     }
 
     /* package */ void reserveBuffered(
+            final BufferBudget.Device device,
             final long bytes) {
-        bufferedBytes_ += bytes;
+        budget_.reserve(device, bytes);
     }
 
     /* package */ void releaseBuffered(
+            final BufferBudget.Device device,
             final long bytes) {
-        bufferedBytes_ = Math.max(0L, bufferedBytes_ - bytes);
-        // Wake waiting flows once a quarter of the budget is free, not on every byte.
-        if (!waitingForBudget_.isEmpty() && remainingBufferBudget() >= settings_.maxBufferedBytes() / 4) {
-            final List<TcpFlow> waiting = ImmutableList.copyOf(waitingForBudget_);
-            waitingForBudget_.clear();
-            waiting.forEach(TcpFlow::onBufferBudgetAvailable);
-        }
+        budget_.release(device, bytes);
     }
 
     /* package */ void waitForBufferBudget(
             final TcpFlow flow) {
-        waitingForBudget_.add(flow);
+        budget_.await(flow.getDevice(), flow);
     }
 
     // Plumbing for flows
@@ -963,8 +977,15 @@ public final class NetStack {
         sink_.toClient(clientIp, packet);
     }
 
+    /**
+     * A bootstrap for an upstream TCP socket.
+     *
+     * @param handler the socket's handler
+     * @param readAllowance how much more the flow may read now: each read is sized to it
+     */
     /* package */ Bootstrap tcpBootstrap(
-            final ChannelHandler handler) {
+            final ChannelHandler handler,
+            final LongSupplier readAllowance) {
         return new Bootstrap()
                 .group(loop_.getGroup())
                 .channel(loop_.getSocketChannel())
@@ -975,6 +996,7 @@ public final class NetStack {
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, settings_.connectTimeoutMillis())
                 .option(ChannelOption.WRITE_BUFFER_WATER_MARK,
                         new WriteBufferWaterMark(UPSTREAM_LOW_WATER_MARK, UPSTREAM_HIGH_WATER_MARK))
+                .option(ChannelOption.RECVBUF_ALLOCATOR, new BudgetedRecvAllocator(readAllowance))
                 .handler(handler);
     }
 
@@ -990,10 +1012,10 @@ public final class NetStack {
 
     /* package */ void removeTcp(
             final TcpFlow flow) {
-        waitingForBudget_.remove(flow);
+        budget_.forget(flow.getDevice(), flow);
         if (tcp_.remove(flow.getKey(), flow)) {
             flow.getMeter().closed();
-            releaseFlow(flow.getKey().clientIp());
+            budget_.closeFlow(flow.getDevice());
             stats_.tcpFlows_ = tcp_.size();
         }
     }
@@ -1001,7 +1023,7 @@ public final class NetStack {
     /* package */ void removeUdp(
             final UdpFlow flow) {
         if (udp_.remove(flow.getKey(), flow)) {
-            releaseFlow(flow.getKey().clientIp());
+            budget_.closeFlow(flow.getDevice());
             stats_.udpFlows_ = udp_.size();
         }
     }

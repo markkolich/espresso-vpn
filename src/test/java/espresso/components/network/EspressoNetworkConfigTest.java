@@ -77,6 +77,16 @@ public final class EspressoNetworkConfigTest {
     }
 
     @Test
+    public void refusesBufferBudgetsUnder64k() {
+        EspressoNetworkConfig.checkBufferedBytes(64L * 1024L, 64L * 1024L);
+        EspressoNetworkConfig.checkBufferedBytes(32L << 20, 16L << 20);
+        assertThrows(EspressoException.class, () -> EspressoNetworkConfig.checkBufferedBytes(64L * 1024L - 1L,
+                16L << 20));
+        assertThrows(EspressoException.class, () -> EspressoNetworkConfig.checkBufferedBytes(32L << 20,
+                64L * 1024L - 1L));
+    }
+
+    @Test
     public void parsesForwardsToLoopbackAndPrivateNetworks() {
         final List<NetStack.Forward> forwards = forwards("[{ port = 8084, to = \"127.0.0.1:8084\", name = \"Kona\","
                 + " path = \"/kona/\" }, { port = 8443, to = \" 192.168.1.1:443 \", clients = [\"foobar\"] }]");

@@ -50,6 +50,7 @@ public interface NetworkConfig {
     String UDP_IDLE_TIMEOUT_PROP = "udp-idle-timeout";
     String DNS_IDLE_TIMEOUT_PROP = "dns-idle-timeout";
     String MAX_BUFFERED_BYTES_PROP = "max-buffered-bytes";
+    String MAX_BUFFERED_BYTES_PER_DEVICE_PROP = "max-buffered-bytes-per-device";
     String ROUTES_PROP = "routes";
     String ADMIN_ENABLED_PROP = "admin.enabled";
     String FORWARDS_PROP = "forwards";
@@ -99,6 +100,9 @@ public interface NetworkConfig {
 
     int getTcpMss();
 
+    /**
+     * The most TCP plus UDP flows one device may have open, across all of its IKE SAs.
+     */
     int getMaxFlowsPerClient();
 
     Duration getConnectTimeout();
@@ -113,5 +117,10 @@ public interface NetworkConfig {
      * The most TCP data the network stack holds for all clients together, in both directions.
      */
     long getMaxBufferedBytes();
+
+    /**
+     * The most TCP data the network stack holds for one device, in both directions.
+     */
+    long getMaxBufferedBytesPerDevice();
 
 }

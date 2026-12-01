@@ -51,11 +51,11 @@ public final class BufferBudgetEndToEndTest extends AbstractEndToEndTest {
     private static final int FLOWS = 8;
 
     /**
-     * Past the budget each paused connection may still finish one socket read already under way
-     * (at most 64 KiB in Netty): the bound the stack can guarantee. Without the budget, the same
-     * test buffers 8 x 256 KiB.
+     * Each socket read is sized to what is left of the budget, so a connection overshoots it by at
+     * most a byte (a read buffer can't be empty). Reads used to be sized from past reads alone, so
+     * every connection with one under way could bring in up to 64 KiB past the budget.
      */
-    private static final long CEILING = BUDGET + FLOWS * 64L * 1024L;
+    private static final long CEILING = BUDGET + FLOWS;
 
     private EchoServers servers_;
 

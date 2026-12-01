@@ -132,13 +132,18 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
 - Handlers parse *every* payload before changing any state (`IkeResponder.AuthRequest`): a parse error
   half way through IKE_AUTH used to leave an SA established and a virtual IP leaked.
 - DoS defences, each with a test in `HardeningEndToEndTest`, `CookieEndToEndTest`,
-  `HalfOpenPerAddressEndToEndTest`, `TunnelEndToEndTest` or `BufferBudgetEndToEndTest`: COOKIE
-  challenges past `ike.cookie-threshold` half-open SAs (before any DH); `ike.half-open-per-address`
+  `HalfOpenPerAddressEndToEndTest`, `TunnelEndToEndTest`, `BufferBudgetEndToEndTest` or
+  `DeviceLimitsEndToEndTest`: COOKIE challenges past `ike.cookie-threshold` half-open SAs (before any
+  DH); `ike.half-open-per-address`
   half-open SAs per source IP, counted separately for requests that did and didn't answer a COOKIE (so
   spoofing a victim's address can't lock it out); at most 4 IKE SAs per client, enforced at IKE_AUTH
   *and* at IKE rekey (rekeyed SAs linger); 4 Child SAs per IKE SA; reserved/zero SPIs refused; retired
   Child SAs not rekeyable; client TCP MSS floored at 536; `network.max-buffered-bytes` capping TCP data
-  held across all flows.
+  held across all flows, and `max-buffered-bytes-per-device` each device's share (`engine/net/BufferBudget`).
+  A device is its identity: its limits, `max-flows-per-client` too, cover all of its IKE SAs' virtual IPs.
+  Upstream reads are sized to what the flow may still buffer (`BudgetedRecvAllocator`; with `autoRead`
+  off Netty reads one buffer per pull, which used to be up to 64 KiB past the budget), and each upstream
+  write is charged `TcpFlow.WRITE_OVERHEAD` on top of its bytes.
 - Only the *newest* authentic ESP packet (highest sequence number, `ChildSa.Opened.newest`) moves the
   client's address; a late one inside the replay window must not move the tunnel back.
 - TCP sequence arithmetic is modulo 2^32: compare with `seqGt`, and widen offsets to `long` before
