@@ -435,8 +435,8 @@ public final class View {
      * @param name what it's called, or where it goes when it has no name
      * @param gateway where devices on the VPN connect, e.g. "192.168.3.1:8084"
      * @param to where it goes, e.g. "127.0.0.1:8084"
-     * @param link a link to open it, e.g. "http://192.168.3.1:8084/kona/", when it has a path; null
-     *     otherwise
+     * @param link a link to open it, e.g. "http://192.168.3.1:8084/kona/" (https:// for a forward
+     *     to TLS), when it has a path; null otherwise
      * @param devices the devices it's for, e.g. "Every device"
      * @param open its connections open now
      * @param opened its connections since startup

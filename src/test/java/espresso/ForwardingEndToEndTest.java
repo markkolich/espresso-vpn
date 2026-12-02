@@ -48,6 +48,7 @@ public final class ForwardingEndToEndTest extends AbstractEndToEndTest {
 
     private static final int FOR_EVERYONE = 8081;
     private static final int FOR_BOB = 8082;
+    private static final int OVER_HTTPS = 8083;
 
     private EchoServers echo_;
 
@@ -68,6 +69,10 @@ public final class ForwardingEndToEndTest extends AbstractEndToEndTest {
                 .put("espresso.network.forwards.1.port", String.valueOf(FOR_BOB))
                 .put("espresso.network.forwards.1.to", echo)
                 .put("espresso.network.forwards.1.clients.0", "bob@example.com")
+                .put("espresso.network.forwards.2.port", String.valueOf(OVER_HTTPS))
+                .put("espresso.network.forwards.2.to", echo)
+                .put("espresso.network.forwards.2.path", "/")
+                .put("espresso.network.forwards.2.https", "true")
                 .build();
     }
 
@@ -96,7 +101,7 @@ public final class ForwardingEndToEndTest extends AbstractEndToEndTest {
         }
 
         final JsonNode forwards = getJson("/forwarding").path("forwards");
-        assertEquals(2, forwards.size());
+        assertEquals(3, forwards.size());
         final JsonNode foobar = forwards.get(0);
         assertEquals("foobar", foobar.path("name").asText());
         assertEquals("10.77.0.1:" + FOR_EVERYONE, foobar.path("gateway").asText());
@@ -107,6 +112,7 @@ public final class ForwardingEndToEndTest extends AbstractEndToEndTest {
         assertEquals("bob@example.com", bob.path("devices").asText());
         assertEquals("1", bob.path("refused").asText());
         assertTrue(bob.path("link").isMissingNode() || bob.path("link").isNull(), "no path, no link");
+        assertEquals("https://10.77.0.1:" + OVER_HTTPS + "/", forwards.get(2).path("link").asText());
     }
 
 }

@@ -91,6 +91,7 @@ public final class EspressoNetworkConfig implements NetworkConfig {
     private static final String FORWARD_CLIENTS = "clients";
     private static final String FORWARD_NAME = "name";
     private static final String FORWARD_PATH = "path";
+    private static final String FORWARD_HTTPS = "https";
 
     /**
      * Where a forward may go: this host's loopback, or a private network (RFC 1918).
@@ -162,7 +163,8 @@ public final class EspressoNetworkConfig implements NetworkConfig {
      * Parses {@code espresso.network.forwards}: each a gateway port (not 53 or 80, each once) and
      * a destination, an IPv4 {@code address:port} on loopback or a private network outside the
      * client pool (never the internet, link-local, multicast or another device on the VPN), with
-     * optionally the devices it's for, a name and a path for the pages.
+     * optionally the devices it's for, a name and a path for the pages, and whether the pages link
+     * to it over HTTPS.
      */
     /* package */ static List<NetStack.Forward> parseForwards(
             final List<? extends Config> forwards,
@@ -186,7 +188,7 @@ public final class EspressoNetworkConfig implements NetworkConfig {
                     ? ImmutableSet.copyOf(forward.getStringList(FORWARD_CLIENTS)) : ImmutableSet.of();
             parsed.add(new NetStack.Forward(port, forwardTarget(where, forward.getString(FORWARD_TO), pool), clients,
                     forward.hasPath(FORWARD_NAME) ? forward.getString(FORWARD_NAME) : null,
-                    forwardPath(where, forward)));
+                    forwardPath(where, forward), forward.hasPath(FORWARD_HTTPS) && forward.getBoolean(FORWARD_HTTPS)));
         }
         return parsed.build();
     }

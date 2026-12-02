@@ -170,10 +170,11 @@ public final class Views {
         final NetStack.Forward forward = stats.forward();
         final String to = forward.target().getAddress().getHostAddress() + ":" + forward.target().getPort();
         final String at = gateway + ":" + forward.port();
+        final String scheme = forward.https() ? "https://" : "http://";
+        final String link = forward.path() != null ? scheme + at + forward.path() : null;
         final String devices = forward.clients().isEmpty() ? "Every device"
                 : forward.clients().stream().sorted().collect(Collectors.joining(", "));
-        return new View.Forward(forward.name() != null ? forward.name() : to, at, to,
-                forward.path() != null ? "http://" + at + forward.path() : null, devices,
+        return new View.Forward(forward.name() != null ? forward.name() : to, at, to, link, devices,
                 String.format(Locale.US, "%,d", stats.open()), String.format(Locale.US, "%,d", stats.opened()),
                 String.format(Locale.US, "%,d", stats.refused()));
     }

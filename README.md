@@ -119,7 +119,7 @@ so a device on the VPN reaches, say, a web page that listens on `127.0.0.1:8084`
 ```hocon
 espresso.network.forwards = [
   { port = 8084, to = "127.0.0.1:8084", name = "Kona", path = "/kona/" }
-  { port = 8443, to = "192.168.1.1:443", clients = ["iphone"] }
+  { port = 8443, to = "192.168.1.1:443", path = "/", https = true, clients = ["iphone"] }
 ]
 ```
 
@@ -128,7 +128,8 @@ gateway). A destination must be on loopback or a private network outside the poo
 link-local, and can only come from the configuration. `clients` limits a forward to some devices; without
 it every device on the VPN can use it, so forward only what they may all see. A connection to a port with
 no forward, or one not for its device, is refused, and the device's page says why. The Forwarding page
-lists the forwards and how much each is used.
+lists the forwards and how much each is used, with a link to each that has a `path`: `http://` unless
+`https = true`, for a destination that speaks TLS.
 
 ### Configuration
 

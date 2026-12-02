@@ -359,13 +359,15 @@ public final class NetStack {
      * @param clients the devices that may use it, by identity; empty for every device
      * @param name what the pages call it, e.g. "Kona"; null for none
      * @param path a path to link to on the pages, e.g. "/kona/"; null for none
+     * @param https whether the pages link to it as https:// (its target speaks TLS), not http://
      */
     public record Forward(
             int port,
             InetSocketAddress target,
             Set<String> clients,
             String name,
-            String path) {
+            String path,
+            boolean https) {
 
         public boolean allows(
                 final String identity) {

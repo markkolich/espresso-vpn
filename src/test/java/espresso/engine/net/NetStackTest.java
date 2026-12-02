@@ -66,9 +66,9 @@ public final class NetStackTest {
     @Test
     public void forwardsOnlyTheConfiguredPortsAndOnlyForTheirDevices() {
         final NetStack.Forward forBob = new NetStack.Forward(8081, new InetSocketAddress("127.0.0.1", 8081),
-                ImmutableSet.of("bob"), "foobar", "/foobar/");
+                ImmutableSet.of("bob"), "foobar", "/foobar/", false);
         final NetStack.Forward forEveryone = new NetStack.Forward(8084, new InetSocketAddress("127.0.0.1", 8084),
-                ImmutableSet.of(), null, null);
+                ImmutableSet.of(), null, null, false);
         final NetStack stack = stack(ImmutableList.of(forBob, forEveryone));
         final int gateway = Ipv4.parse("10.99.0.1");
         // Alice, to bob's forward, to a port with none, and UDP to a forwarded port.

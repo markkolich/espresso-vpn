@@ -89,12 +89,15 @@ public final class EspressoNetworkConfigTest {
     @Test
     public void parsesForwardsToLoopbackAndPrivateNetworks() {
         final List<NetStack.Forward> forwards = forwards("[{ port = 8084, to = \"127.0.0.1:8084\", name = \"Kona\","
-                + " path = \"/kona/\" }, { port = 8443, to = \" 192.168.1.1:443 \", clients = [\"foobar\"] }]");
-        assertEquals(2, forwards.size());
+                + " path = \"/kona/\" }, { port = 8443, to = \" 192.168.1.1:443 \", clients = [\"foobar\"] },"
+                + " { port = 8085, to = \"192.168.100.1:443\", path = \"/\", https = true }]");
+        assertEquals(3, forwards.size());
         assertEquals(new NetStack.Forward(8084, new InetSocketAddress("127.0.0.1", 8084), ImmutableSet.of(), "Kona",
-                "/kona/"), forwards.get(0));
+                "/kona/", false), forwards.get(0));
         assertEquals(new NetStack.Forward(8443, new InetSocketAddress("192.168.1.1", 443), ImmutableSet.of("foobar"),
-                null, null), forwards.get(1));
+                null, null, false), forwards.get(1));
+        assertEquals(new NetStack.Forward(8085, new InetSocketAddress("192.168.100.1", 443), ImmutableSet.of(), null,
+                "/", true), forwards.get(2));
         assertEquals(ImmutableList.of(), forwards("[]"));
     }
 

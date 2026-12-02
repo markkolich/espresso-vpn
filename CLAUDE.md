@@ -176,7 +176,8 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   configured loopback or private `address:port`, optionally per device by identity from the IKE SA)
   are the only ways through the tunnel to loopback. A forward's target never comes from the client;
   `EspressoNetworkConfig.parseForwards` refuses public, link-local and pool destinations and ports
-  53 and 80 (`ForwardingEndToEndTest`, the Forwarding page from `/api/v1/forwarding`).
+  53 and 80 (`ForwardingEndToEndTest`, the Forwarding page from `/api/v1/forwarding`). A forward's
+  `https` only changes the page's link to `https://`: Espresso never terminates TLS.
 - Post-quantum PPKs (RFC 8784): per-client `ppk`/`ppk-required`. USE_PPK is echoed only if any client
   has one; `IkeResponder.decidePpk` follows RFC 8784 Table 1 (a known PPK ID with the wrong key fails,
   NO_PPK_AUTH is only for a PPK the server lacks). `IkeKeys.withPpk` mixes SK_d/SK_pi/SK_pr; SK_e/SK_a
