@@ -128,6 +128,8 @@ public final class ConfigSummary {
                                 network.getPool() + " (gateway " + Ipv4.format(gateway) + ")"),
                         setting("network.dns", "DNS forwarded to", dns(config_.getString("network.dns"),
                                 network.getDnsUpstream())),
+                        setting("network.dns-client-subnet", "Devices named in their DNS (EDNS Client Subnet)",
+                                onOff(network.isDnsClientSubnet())),
                         setting("network.admin.enabled", "Admin API over the VPN", network.isAdminEnabled()
                                 ? "on: http://" + Ipv4.format(gateway) + "/espresso/" : OFF),
                         setting("network.forwards", "Forwarded ports", forwards(network.getForwards())),

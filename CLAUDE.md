@@ -151,6 +151,12 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   client's address; a late one inside the replay window must not move the tunnel back.
 - TCP sequence arithmetic is modulo 2^32: compare with `seqGt`, and widen offsets to `long` before
   negating (`-Integer.MIN_VALUE` overflows).
+- `network.dns-client-subnet`: DNS a device sends the gateway (UDP only, never to a resolver of its own)
+  gets an EDNS Client Subnet option with its VPN address (`engine/net/ClientSubnet`, in `UdpFlow`), so
+  Kona (`kona.dns.client-subnet-from`) can tell VPN devices apart. A query without an OPT record gets one
+  offering 512 bytes, and the OPT record in its answer is taken out again (RFC 6891 7: none to a device
+  that sent none). Unusual queries (TSIG, opcodes, more records) are left alone. `ClientSubnetTest`,
+  `ClientSubnetEndToEndTest`.
 - Split tunnels are server side: `network.routes` narrows TSr (`IkeResponder.narrowResponder`), which
   iOS installs as routes, plus the pool so the gateway's DNS stays reachable. `ChildSa.allowsDestination`
   drops client packets outside TSr (`espOutsideSelectors`). The profile's `IPv4.OverridePrimary` only

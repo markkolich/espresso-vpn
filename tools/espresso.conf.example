@@ -23,6 +23,10 @@ espresso {
     # The home network's resolver (Libreswan's modecfgdns): Kona on this Pi, forwarding to
     # NextDNS, so VPN clients get the same filtering as at home.
     dns = "192.168.1.10:53"
+    # Name each device in its DNS (EDNS Client Subnet, its VPN address), so Kona can show each VPN
+    # device's queries apart instead of all of them as this Pi's; Kona lists this Pi in
+    # kona.dns.client-subnet-from.
+    dns-client-subnet = true
     # The status page from a device on the VPN: http://192.168.3.1/espresso/ (on by default).
     # At most 2 of the Pi's 4 cores for the tunnel: the main thread plus one encrypting, leaving
     # the rest for Onyx and the other services.

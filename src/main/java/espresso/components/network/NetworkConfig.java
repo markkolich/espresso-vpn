@@ -51,6 +51,7 @@ public interface NetworkConfig {
     String DNS_IDLE_TIMEOUT_PROP = "dns-idle-timeout";
     String MAX_BUFFERED_BYTES_PROP = "max-buffered-bytes";
     String MAX_BUFFERED_BYTES_PER_DEVICE_PROP = "max-buffered-bytes-per-device";
+    String DNS_CLIENT_SUBNET_PROP = "dns-client-subnet";
     String ROUTES_PROP = "routes";
     String ADMIN_ENABLED_PROP = "admin.enabled";
     String FORWARDS_PROP = "forwards";
@@ -122,5 +123,11 @@ public interface NetworkConfig {
      * The most TCP data the network stack holds for one device, in both directions.
      */
     long getMaxBufferedBytesPerDevice();
+
+    /**
+     * Whether DNS sent to the gateway names its device, by VPN address, in an EDNS Client Subnet
+     * option, for a resolver such as Kona to tell the devices apart.
+     */
+    boolean isDnsClientSubnet();
 
 }

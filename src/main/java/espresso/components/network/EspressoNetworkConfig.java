@@ -108,6 +108,7 @@ public final class EspressoNetworkConfig implements NetworkConfig {
     private final Duration dnsIdleTimeout_;
     private final long maxBufferedBytes_;
     private final long maxBufferedBytesPerDevice_;
+    private final boolean dnsClientSubnet_;
     private final List<Cidr> routes_;
     private final boolean adminEnabled_;
     private final List<NetStack.Forward> forwards_;
@@ -140,6 +141,7 @@ public final class EspressoNetworkConfig implements NetworkConfig {
         maxBufferedBytes_ = config.getBytes(MAX_BUFFERED_BYTES_PROP);
         maxBufferedBytesPerDevice_ = config.getBytes(MAX_BUFFERED_BYTES_PER_DEVICE_PROP);
         checkBufferedBytes(maxBufferedBytes_, maxBufferedBytesPerDevice_);
+        dnsClientSubnet_ = config.getBoolean(DNS_CLIENT_SUBNET_PROP);
         routes_ = parseRoutes(config.getStringList(ROUTES_PROP));
         adminEnabled_ = config.getBoolean(ADMIN_ENABLED_PROP);
         forwards_ = parseForwards(config.getConfigList(FORWARDS_PROP), pool_);
@@ -372,6 +374,11 @@ public final class EspressoNetworkConfig implements NetworkConfig {
     @Override
     public long getMaxBufferedBytesPerDevice() {
         return maxBufferedBytesPerDevice_;
+    }
+
+    @Override
+    public boolean isDnsClientSubnet() {
+        return dnsClientSubnet_;
     }
 
 }

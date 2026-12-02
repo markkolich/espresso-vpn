@@ -27,6 +27,7 @@
 package espresso.engine.net;
 
 import com.google.common.collect.Lists;
+import com.google.common.collect.Sets;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
@@ -38,6 +39,7 @@ import io.netty.channel.socket.DatagramPacket;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Set;
 
 /**
  * One UDP flow from a VPN client, relayed through its own upstream socket so replies can be
@@ -51,12 +53,23 @@ final class UdpFlow {
     private static final int MAX_PENDING = 16;
     private static final int DNS_PORT = 53;
     private static final int QUIC_PORT = 443;
+    private static final int ID_LENGTH = 2;
+
+    /**
+     * The most query IDs remembered for answers to take an added OPT record out of: a device
+     * reuses its DNS socket for a few queries at a time.
+     */
+    private static final int MAX_TAGGED = 64;
 
     private final NetStack stack_;
     private final FlowKey key_;
     private final BufferBudget.Device device_;
     private final InetSocketAddress upstream_;
     private final long idleTimeoutMillis_;
+    // Whether to name the device in its DNS queries (ClientSubnet), and the IDs of those that got
+    // an OPT record they didn't have, whose answers lose it again.
+    private final boolean clientSubnet_;
+    private final Set<Integer> optAdded_ = Sets.newLinkedHashSet();
     private final List<byte[]> pending_ = Lists.newArrayList();
 
     private Channel channel_;
@@ -71,10 +84,12 @@ final class UdpFlow {
             final FlowKey key,
             final BufferBudget.Device device,
             final InetSocketAddress upstream,
-            final long idleTimeoutMillis) {
+            final long idleTimeoutMillis,
+            final boolean clientSubnet) {
         stack_ = stack;
         key_ = key;
         device_ = device;
+        clientSubnet_ = clientSubnet;
         upstream_ = upstream;
         idleTimeoutMillis_ = idleTimeoutMillis;
         lastActivity_ = stack.now();
@@ -123,11 +138,35 @@ final class UdpFlow {
             final byte[] payload) {
         lastActivity_ = stack_.now();
         bytesFromClient_ += payload.length;
+        final byte[] outgoing = clientSubnet_ ? tag(payload) : payload;
         if (bound_) {
-            write(payload);
+            write(outgoing);
         } else if (pending_.size() < MAX_PENDING) {
-            pending_.add(payload);
+            pending_.add(outgoing);
         }
+    }
+
+    /**
+     * A DNS query with the device named in it, remembering its ID if it got an OPT record.
+     */
+    private byte[] tag(
+            final byte[] query) {
+        final ClientSubnet.Tagged tagged = ClientSubnet.tag(query, key_.clientIp());
+        if (tagged == null) {
+            return query;
+        }
+        if (tagged.optAdded()) {
+            if (optAdded_.size() >= MAX_TAGGED) {
+                optAdded_.remove(optAdded_.iterator().next());
+            }
+            optAdded_.add(id(query));
+        }
+        return tagged.query();
+    }
+
+    private static int id(
+            final byte[] message) {
+        return (message[0] & 0xFF) << 8 | message[1] & 0xFF;
     }
 
     private void write(
@@ -205,7 +244,10 @@ final class UdpFlow {
                 return;
             }
             lastActivity_ = stack_.now();
-            final byte[] payload = ByteBufUtil.getBytes(packet.content());
+            final byte[] received = ByteBufUtil.getBytes(packet.content());
+            // An answer to a query that got an OPT record from us loses it again.
+            final byte[] payload = clientSubnet_ && received.length >= ID_LENGTH && optAdded_.remove(id(received))
+                    ? ClientSubnet.withoutOpt(received) : received;
             bytesToClient_ += payload.length;
             if (isDns()) {
                 stack_.learnHostnames(key_.clientIp(), payload);

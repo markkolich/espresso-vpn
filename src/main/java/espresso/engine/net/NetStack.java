@@ -324,6 +324,8 @@ public final class NetStack {
      * @param dnsIdleTimeoutMillis how long a UDP flow to port 53 may be idle
      * @param maxBufferedBytes the most TCP data held for all clients together, both directions
      * @param maxBufferedBytesPerDevice the most TCP data held for one device, both directions
+     * @param dnsClientSubnet whether DNS to the gateway names its device, by VPN address, in an EDNS
+     *     Client Subnet option (RFC 7871), so a resolver that reads it can tell devices apart
      * @param admin where the admin API listens, to relay the gateway's port 80 to; null (or
      *     returning null, before it has started) to refuse those connections
      * @param forwards the gateway's other TCP ports, each relayed to a fixed destination
@@ -339,6 +341,7 @@ public final class NetStack {
             long dnsIdleTimeoutMillis,
             long maxBufferedBytes,
             long maxBufferedBytesPerDevice,
+            boolean dnsClientSubnet,
             Supplier<InetSocketAddress> admin,
             List<Forward> forwards) {
 
@@ -680,7 +683,10 @@ public final class NetStack {
             }
             final long idle = destinationPort == DNS_PORT
                     ? settings_.dnsIdleTimeoutMillis() : settings_.udpIdleTimeoutMillis();
-            flow = new UdpFlow(this, key, device, upstream, idle);
+            // Only DNS to the gateway is named, never DNS to a resolver of the device's own choosing.
+            final boolean clientSubnet = settings_.dnsClientSubnet() && key.remoteIp() == gateway_
+                    && destinationPort == DNS_PORT;
+            flow = new UdpFlow(this, key, device, upstream, idle, clientSubnet);
             udp_.put(key, flow);
             stats_.udpFlowsOpened_.increment();
             stats_.udpFlows_ = udp_.size();
