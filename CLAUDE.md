@@ -132,9 +132,12 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
 - Handlers parse *every* payload before changing any state (`IkeResponder.AuthRequest`): a parse error
   half way through IKE_AUTH used to leave an SA established and a virtual IP leaked.
 - DoS defences, each with a test in `HardeningEndToEndTest`, `CookieEndToEndTest`,
-  `HalfOpenPerAddressEndToEndTest`, `TunnelEndToEndTest`, `BufferBudgetEndToEndTest` or
-  `DeviceLimitsEndToEndTest`: COOKIE challenges past `ike.cookie-threshold` half-open SAs (before any
-  DH); `ike.half-open-per-address`
+  `HalfOpenPerAddressEndToEndTest`, `HalfOpenEvictionEndToEndTest`, `TunnelEndToEndTest`,
+  `BufferBudgetEndToEndTest` or `DeviceLimitsEndToEndTest`: COOKIE challenges past
+  `ike.cookie-threshold` half-open SAs (before any DH); past `ike.half-open-limit`, a new client (one
+  that passed every check, key exchange limits included) evicts the half-open SA waiting longest
+  instead of being refused, so a few hosts answering COOKIEs can't hold every slot (`SaRegistry`'s
+  half-open map is insertion ordered; evictions are counted on the diagnostics page); `ike.half-open-per-address`
   half-open SAs per source IP, counted separately for requests that did and didn't answer a COOKIE (so
   spoofing a victim's address can't lock it out); at most 4 IKE SAs per client, enforced at IKE_AUTH
   *and* at IKE rekey (rekeyed SAs linger); 4 Child SAs per IKE SA; reserved/zero SPIs refused; retired

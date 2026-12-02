@@ -152,6 +152,12 @@ public final class IkeResponder {
     private static final long REKEYED_LINGER_MILLIS = 60_000L;
 
     /**
+     * How often, at most, a full half-open table is logged: under a flood it fills continually.
+     */
+    private static final long HALF_OPEN_FULL_LOG_INTERVAL_MILLIS = 60_000L;
+    private static final long MILLIS_PER_SECOND = 1_000L;
+
+    /**
      * An unprotected INVALID_SPI hint, ESP's SPI included: header, Notify payload header, the
      * Notify's fixed fields and the 4 byte SPI, plus the non-ESP marker. Only an ESP packet at
      * least this long gets one, so a hint is never larger than what solicited it.
@@ -176,6 +182,9 @@ public final class IkeResponder {
     private byte[] previousCookieSecret_ = cookieSecret_;
     private int cookieVersion_;
     private long cookieSecretCreatedAt_ = Long.MIN_VALUE;
+    // When a full half-open table was last logged, and how many SAs were evicted since.
+    private long halfOpenFullLoggedAt_ = Long.MIN_VALUE;
+    private long evictedSinceLogged_;
 
     /**
      * Sends an IKE message to the client.
@@ -260,7 +269,8 @@ public final class IkeResponder {
      * @param serverIdentity our IDr, which must equal the profile's RemoteIdentifier
      * @param psks the pre-shared key for a client identity (IDi), if the client is known
      * @param mobike whether to agree to MOBIKE (RFC 4555)
-     * @param halfOpenLimit the most IKE SAs allowed to wait for IKE_AUTH at once
+     * @param halfOpenLimit the most IKE SAs allowed to wait for IKE_AUTH at once; past it, a new
+     *     one evicts the one that has waited longest
      * @param halfOpenTimeoutMillis how long an IKE SA may wait for IKE_AUTH
      * @param idleTimeoutMillis how long an established IKE SA may go without hearing from the
      *     client (IKE or ESP) before it is deleted
@@ -315,6 +325,7 @@ public final class IkeResponder {
         private final LongAdder rekeys_ = new LongAdder();
         private final LongAdder cookiesSent_ = new LongAdder();
         private final LongAdder unknownSpiNotifies_ = new LongAdder();
+        private final LongAdder halfOpenEvicted_ = new LongAdder();
 
         public long getEstablished() {
             return established_.sum();
@@ -334,6 +345,13 @@ public final class IkeResponder {
 
         public long getCookiesSent() {
             return cookiesSent_.sum();
+        }
+
+        /**
+         * Half-open IKE SAs evicted to make room for a new one when every slot was taken.
+         */
+        public long getHalfOpenEvicted() {
+            return halfOpenEvicted_.sum();
         }
 
         /**
@@ -502,10 +520,6 @@ public final class IkeResponder {
             }
             return;
         }
-        if (registry_.halfOpenCount() >= settings_.halfOpenLimit()) {
-            drop("too many half-open IKE SAs", peer);
-            return;
-        }
         if (cookieVerified && registry_.halfOpenCount(address, true) >= settings_.halfOpenPerAddress()) {
             // A host that answers cookies is still only one host: it may not take every slot.
             drop("too many half-open IKE SAs from " + address, peer);
@@ -524,6 +538,15 @@ public final class IkeResponder {
         if (!keyExchanges_.tryAcquire(address, cookieVerified, scheduler_.now())) {
             drop("too many key exchanges from " + address, peer);
             return;
+        }
+        if (registry_.halfOpenCount() >= settings_.halfOpenLimit()) {
+            // Every slot is taken. Refusing new clients would let a handful of hosts that answer
+            // COOKIEs (5 slots each) hold all of them, renewing each every half-open-timeout, and
+            // keep every device from connecting. A real client finishes IKE_AUTH within a round
+            // trip or two, so evicting the longest waiting makes such a holder have to replace the
+            // whole table faster than that, which the key exchange limits don't allow it. Only a
+            // request that passed every check above, past the rationed key exchange, gets here.
+            evictOldestHalfOpen(peer);
         }
         final KeyExchange keyExchange = KeyExchange.generate(suite.dhGroup());
         final byte[] sharedSecret = keyExchange.computeSharedSecret(kei.data());
@@ -563,6 +586,32 @@ public final class IkeResponder {
 
         LOG.debug("IKE_SA_INIT from {}: {}", peer, suite);
         transport_.sendIke(response, peer, natTraversal);
+    }
+
+    /**
+     * Makes room for a new half-open IKE SA by deleting the one that has waited longest for
+     * IKE_AUTH. Logged at most once a minute, with how many were evicted since.
+     */
+    private void evictOldestHalfOpen(
+            final InetSocketAddress newcomer) {
+        final Optional<IkeSa> oldest = registry_.oldestHalfOpen();
+        if (oldest.isEmpty()) {
+            return;
+        }
+        stats_.halfOpenEvicted_.increment();
+        evictedSinceLogged_++;
+        final long now = scheduler_.now();
+        final boolean first = halfOpenFullLoggedAt_ == Long.MIN_VALUE;
+        if (first || now - halfOpenFullLoggedAt_ >= HALF_OPEN_FULL_LOG_INTERVAL_MILLIS) {
+            final String since = first ? "" : " in the last " + (now - halfOpenFullLoggedAt_) / MILLIS_PER_SECOND + "s";
+            LOG.warn("All {} half-open IKE SA slots are taken: evicting the one waiting longest ({}) for {};"
+                    + " {} evicted{}. Many may mean someone is holding the slots on purpose", settings_.halfOpenLimit(),
+                    oldest.get().getInitPeer(), newcomer, evictedSinceLogged_, since);
+            halfOpenFullLoggedAt_ = now;
+            evictedSinceLogged_ = 0;
+        }
+        LOG.debug("Evicting half-open {} for {}", oldest.get(), newcomer);
+        delete(oldest.get());
     }
 
     /**

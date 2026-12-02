@@ -1,0 +1,131 @@
+/*
+ * Copyright (c) 2026 Mark S. Kolich
+ * https://mark.koli.ch
+ *
+ * Permission is hereby granted, free of charge, to any person
+ * obtaining a copy of this software and associated documentation
+ * files (the "Software"), to deal in the Software without
+ * restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following
+ * conditions:
+ *
+ * The above copyright notice and this permission notice shall be
+ * included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+ * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+ * OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+package espresso;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.Lists;
+import espresso.engine.ike.IkeMessage;
+import espresso.engine.ike.PayloadType;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * When every half-open slot is taken, a new client evicts the IKE SA that has waited longest for
+ * IKE_AUTH instead of being refused. Refused, a handful of hosts that answer COOKIEs could hold
+ * every slot, renewing each as it expired, and keep every device from connecting. Here there are
+ * 4 slots, COOKIEs from 2 half-open, and no per-address limit to speak of, so one host can fill
+ * them all.
+ */
+public final class HalfOpenEvictionEndToEndTest extends AbstractEndToEndTest {
+
+    private static final int SLOTS = 4;
+
+    public HalfOpenEvictionEndToEndTest() {
+        super("espresso-test.conf");
+    }
+
+    @Override
+    protected Map<String, String> systemProperties() {
+        return ImmutableMap.of(
+                "espresso.ike.half-open-limit", String.valueOf(SLOTS),
+                "espresso.ike.cookie-threshold", "2",
+                "espresso.ike.half-open-per-address", "100",
+                // Long enough that the holders' SAs don't expire on their own during the test.
+                "espresso.ike.half-open-timeout", "60s");
+    }
+
+    @Test
+    public void newClientEvictsTheLongestWaitingWhenEverySlotIsTaken() throws Exception {
+        final List<TestIkeInitiator> holders = Lists.newArrayList();
+        try {
+            // Hosts that start IKE_SA_INIT (answering the COOKIE challenge once it comes) and
+            // never finish, holding every slot.
+            for (int i = 0; i < SLOTS; i++) {
+                final TestIkeInitiator holder = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
+                holders.add(holder);
+                holder.initOnly();
+            }
+            assertEquals(SLOTS, stats().path("halfOpen").asInt());
+            assertEquals(0L, stats().path("halfOpenEvicted").asLong());
+
+            try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+                final IkeMessage response = phone.connect("alice", "alice-test-key-0123456789abcdef");
+                assertTrue(response.first(PayloadType.AUTH).isPresent(), "a real client still connects");
+
+                assertEquals(1L, stats().path("halfOpenEvicted").asLong());
+                assertEquals("1", diagnosticsCounter("Half-open IKE SAs evicted"), "shown on the diagnostics page");
+                final List<Integer> waiting = halfOpenPorts();
+                assertEquals(SLOTS - 1, waiting.size(), "the phone's SA is established, not half-open");
+                assertTrue(!waiting.contains(holders.get(0).getLocalPort()), "the longest waiting was evicted");
+                for (final TestIkeInitiator holder : holders.subList(1, SLOTS)) {
+                    assertTrue(waiting.contains(holder.getLocalPort()), "the others keep their slots");
+                }
+            }
+        } finally {
+            holders.forEach(TestIkeInitiator::close);
+        }
+    }
+
+    /**
+     * The source ports of the half-open IKE SAs, one per holder (each has its own socket).
+     */
+    private List<Integer> halfOpenPorts() throws Exception {
+        final ImmutableList.Builder<Integer> ports = ImmutableList.builder();
+        for (final JsonNode sa : getJson("/sas").path("sas")) {
+            if ("INIT_DONE".equals(sa.path("state").asText())) {
+                final String peer = sa.path("peer").asText();
+                ports.add(Integer.parseInt(peer.substring(peer.lastIndexOf(':') + 1)));
+            }
+        }
+        return ports.build();
+    }
+
+    /**
+     * A counter's value as the diagnostics page shows it, or null if it isn't there.
+     */
+    private String diagnosticsCounter(
+            final String label) throws Exception {
+        for (final JsonNode row : getJson("/diagnostics").path("counters")) {
+            if (label.equals(row.path("label").asText())) {
+                return row.path("value").asText();
+            }
+        }
+        return null;
+    }
+
+    private JsonNode stats() throws Exception {
+        return getJson("/status").path("ike").path("stats");
+    }
+
+}

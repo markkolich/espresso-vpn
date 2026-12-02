@@ -111,6 +111,8 @@ public final class Metrics {
                 .counter("espresso_ike_sas_established_total", "IKE SAs authenticated.", s.ikeSasEstablished())
                 .counter("espresso_ike_rekeys_total", "IKE and Child SA rekeys.", s.rekeys())
                 .counter("espresso_ike_cookies_sent_total", "COOKIE challenges sent under load.", s.cookiesSent())
+                .counter("espresso_ike_half_open_evicted_total",
+                        "Half-open IKE SAs evicted to make room when every slot was taken.", s.halfOpenEvicted())
                 .counter("espresso_ike_unknown_spi_notifies_total",
                         "INVALID_IKE_SPI and INVALID_SPI hints sent for SAs Espresso doesn't know.",
                         s.unknownSpiNotifies())

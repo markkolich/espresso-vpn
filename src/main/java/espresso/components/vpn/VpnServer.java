@@ -620,6 +620,7 @@ public final class VpnServer implements CuracaoComponent {
                 ike.getDropped(),
                 ike.getRekeys(),
                 ike.getCookiesSent(),
+                ike.getHalfOpenEvicted(),
                 ike.getUnknownSpiNotifies(),
                 net.getTcpFlows(),
                 net.getUdpFlows(),
@@ -782,6 +783,7 @@ public final class VpnServer implements CuracaoComponent {
      * @param ikeDropped IKE messages dropped by the responder
      * @param rekeys IKE and Child SA rekeys
      * @param cookiesSent COOKIE challenges sent to IKE_SA_INIT requests under load
+     * @param halfOpenEvicted half-open IKE SAs evicted to make room when every slot was taken
      * @param unknownSpiNotifies INVALID_IKE_SPI and INVALID_SPI hints sent for SAs Espresso doesn't
      *     know, e.g. to clients still connected from before a restart
      * @param tcpFlows open TCP flows
@@ -811,6 +813,7 @@ public final class VpnServer implements CuracaoComponent {
             long ikeDropped,
             long rekeys,
             long cookiesSent,
+            long halfOpenEvicted,
             long unknownSpiNotifies,
             int tcpFlows,
             int udpFlows,

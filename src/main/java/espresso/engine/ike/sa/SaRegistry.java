@@ -47,7 +47,8 @@ public final class SaRegistry {
      */
     private static final int MIN_ESP_SPI = 256;
 
-    private final Map<HalfOpenKey, IkeSa> halfOpen_ = Maps.newHashMap();
+    // In the order they arrived, so the oldest can be evicted when every slot is taken.
+    private final Map<HalfOpenKey, IkeSa> halfOpen_ = Maps.newLinkedHashMap();
     private final Map<Long, IkeSa> byResponderSpi_ = Maps.newHashMap();
     private final Map<Integer, ChildSa> childByInboundSpi_ = Maps.newHashMap();
     private final Map<Integer, IkeSa> byVirtualIp_ = Maps.newHashMap();
@@ -82,6 +83,13 @@ public final class SaRegistry {
                 .filter(sa -> sa.isCookieVerified() == cookieVerified)
                 .filter(sa -> address.equals(sa.getInitPeer().getAddress()))
                 .count();
+    }
+
+    /**
+     * The half-open IKE SA that has waited longest for IKE_AUTH, if any.
+     */
+    public Optional<IkeSa> oldestHalfOpen() {
+        return halfOpen_.values().stream().findFirst();
     }
 
     public Optional<IkeSa> findByResponderSpi(
