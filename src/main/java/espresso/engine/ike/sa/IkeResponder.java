@@ -1385,11 +1385,15 @@ public final class IkeResponder {
             // Before anything changes, as for any malformed request.
             return Response.error(NotifyType.INVALID_SYNTAX);
         }
+        // Every Delete parsed before any is acted on: a malformed one after a good one would
+        // otherwise throw with the good one's Child SAs already removed, and no response recorded.
+        final List<DeletePayload> deletes = request.all(PayloadType.DELETE).stream()
+                .map(payload -> DeletePayload.parse(payload.body()))
+                .collect(ImmutableList.toImmutableList());
         final List<Payload> payloads = Lists.newArrayList();
         Runnable afterSend = null;
 
-        for (final Payload payload : request.all(PayloadType.DELETE)) {
-            final DeletePayload delete = DeletePayload.parse(payload.body());
+        for (final DeletePayload delete : deletes) {
             if (delete.protocolId() == SaPayload.PROTOCOL_IKE) {
                 LOG.info("{} disconnected", sa);
                 afterSend = () -> close(sa, Closed.DISCONNECTED);

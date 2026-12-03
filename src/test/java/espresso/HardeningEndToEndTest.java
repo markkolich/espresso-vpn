@@ -37,6 +37,7 @@ import espresso.engine.ike.NotifyType;
 import espresso.engine.ike.Payload;
 import espresso.engine.ike.PayloadType;
 import espresso.engine.ike.payload.AuthPayload;
+import espresso.engine.ike.payload.DeletePayload;
 import espresso.engine.ike.payload.KePayload;
 import espresso.engine.ike.payload.NotifyPayload;
 import espresso.engine.ike.payload.SaPayload;
@@ -440,6 +441,30 @@ public final class HardeningEndToEndTest extends AbstractEndToEndTest {
                         length + " bytes are echoed back");
             }
             phone.disconnect();
+        }
+    }
+
+    /**
+     * Every Delete is parsed before any is acted on: a good one followed by a malformed one is
+     * dropped like any malformed request, and the Child SA the good one names stays.
+     */
+    @Test
+    public void malformedDeleteAfterAGoodOneDeletesNothing() throws Exception {
+        try (TestIkeInitiator phone = connected("erin", "erin-test-key-0123456789abcdef")) {
+            final long dropped = stats().path("ikeDropped").asLong();
+            final int spi = phone.childInboundSpi();
+            final Payload good = Payload.of(PayloadType.DELETE,
+                    new DeletePayload(SaPayload.PROTOCOL_ESP, ImmutableList.of(spi)).encode());
+            // Two SPIs promised, one given.
+            final Payload malformed = Payload.of(PayloadType.DELETE,
+                    Bytes.concat(new byte[] {(byte) SaPayload.PROTOCOL_ESP, 4, 0, 2}, Bytes.intToBytes(spi)));
+            phone.setTimeout(SILENCE_MILLIS);
+            assertThrows(IOException.class, () -> phone.informational(ImmutableList.of(good, malformed)),
+                    "a malformed INFORMATIONAL gets no answer");
+            awaitStat("ikeDropped", dropped + 1);
+
+            phone.setTimeout(5_000);
+            assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 1)).source(), "the Child SA is still there");
         }
     }
 

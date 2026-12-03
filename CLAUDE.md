@@ -136,7 +136,9 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   `IkeResponder.onMessage` is logged as a bug and dropped.
 - Handlers parse *every* payload before changing any state (`IkeResponder.AuthRequest`): a parse error
   half way through IKE_AUTH used to leave an SA established and a virtual IP leaked. IKE_SA_INIT too,
-  before rationing or DH: a malformed Notify used to spend a key exchange first. `PayloadFuzzTest` runs
+  before rationing or DH: a malformed Notify used to spend a key exchange first. INFORMATIONAL too: a
+  malformed Delete after a good one used to remove the good one's Child SAs and then be dropped
+  (`HardeningEndToEndTest.malformedDeleteAfterAGoodOneDeletesNothing`). `PayloadFuzzTest` runs
   every parser over random bodies; only `IkeParseException` may escape (else it's logged as a bug, at
   most once a minute).
 - DoS defences, each with a test in `HardeningEndToEndTest`, `CookieEndToEndTest`,
