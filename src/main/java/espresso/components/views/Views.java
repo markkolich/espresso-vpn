@@ -381,6 +381,7 @@ public final class Views {
                 new View.Row("IKE SAs established", String.valueOf(s.ikeSasEstablished())),
                 new View.Row("Authentication failures", String.valueOf(s.ikeAuthFailures())),
                 new View.Row("Rekeys", String.valueOf(s.rekeys())),
+                new View.Row("Rekeys refused (too often)", String.valueOf(s.rekeysRefused())),
                 new View.Row("IKE messages (dropped)", s.ikeMessages() + " (" + s.ikeDropped() + ")"),
                 new View.Row("ESP packets", String.valueOf(s.espPackets())),
                 new View.Row("ESP failures: auth / replay / unknown SPI",

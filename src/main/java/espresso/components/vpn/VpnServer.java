@@ -620,6 +620,7 @@ public final class VpnServer implements CuracaoComponent {
                 ike.getAuthFailures(),
                 ike.getDropped(),
                 ike.getRekeys(),
+                ike.getRekeysRefused(),
                 ike.getCookiesSent(),
                 ike.getHalfOpenEvicted(),
                 ike.getUnknownSpiNotifies(),
@@ -783,6 +784,8 @@ public final class VpnServer implements CuracaoComponent {
      * @param ikeAuthFailures IKE_AUTH requests that failed authentication
      * @param ikeDropped IKE messages dropped by the responder
      * @param rekeys IKE and Child SA rekeys
+     * @param rekeysRefused CREATE_CHILD_SA requests refused because their device was rekeying too
+     *     often
      * @param cookiesSent COOKIE challenges sent to IKE_SA_INIT requests under load
      * @param halfOpenEvicted half-open IKE SAs evicted to make room when every slot was taken
      * @param unknownSpiNotifies INVALID_IKE_SPI and INVALID_SPI hints sent for SAs Espresso doesn't
@@ -813,6 +816,7 @@ public final class VpnServer implements CuracaoComponent {
             long ikeAuthFailures,
             long ikeDropped,
             long rekeys,
+            long rekeysRefused,
             long cookiesSent,
             long halfOpenEvicted,
             long unknownSpiNotifies,

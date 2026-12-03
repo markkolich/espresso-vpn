@@ -110,6 +110,9 @@ public final class Metrics {
                 .counter("espresso_ike_dropped_total", "IKE messages the responder dropped.", s.ikeDropped())
                 .counter("espresso_ike_sas_established_total", "IKE SAs authenticated.", s.ikeSasEstablished())
                 .counter("espresso_ike_rekeys_total", "IKE and Child SA rekeys.", s.rekeys())
+                .counter("espresso_ike_rekeys_refused_total",
+                        "CREATE_CHILD_SA requests refused because their device was rekeying too often.",
+                        s.rekeysRefused())
                 .counter("espresso_ike_cookies_sent_total", "COOKIE challenges sent under load.", s.cookiesSent())
                 .counter("espresso_ike_half_open_evicted_total",
                         "Half-open IKE SAs evicted to make room when every slot was taken.", s.halfOpenEvicted())

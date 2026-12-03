@@ -149,8 +149,11 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   half-open SAs per source IP, counted separately for requests that did and didn't answer a COOKIE (so
   spoofing a victim's address can't lock it out; likewise only COOKIE-verified requests count toward
   `key-exchange-rate-per-address`); at most 4 IKE SAs per client, enforced at IKE_AUTH
-  *and* at IKE rekey (rekeyed SAs linger); 4 Child SAs per IKE SA; reserved/zero SPIs refused; retired
-  Child SAs not rekeyable; client TCP MSS floored at 536; `network.max-buffered-bytes` capping TCP data
+  *and* at IKE rekey (rekeyed SAs linger); 4 Child SAs per IKE SA; 10 CREATE_CHILD_SA requests per
+  device at once, then one a minute (`RekeyLimiter`, before any Diffie-Hellman; `TEMPORARY_FAILURE`
+  past it, counted on the diagnostics page; `RekeyLimitEndToEndTest`), since a rekey and a Delete of
+  the old SA stay under the SA limits; reserved/zero SPIs refused; retired Child SAs not rekeyable;
+  client TCP MSS floored at 536; `network.max-buffered-bytes` capping TCP data
   held across all flows, and `max-buffered-bytes-per-device` each device's share (`engine/net/BufferBudget`).
   A flow's send buffer (`SendBuffer`) is charged its capacity, not its unacknowledged bytes. It used to be
   charged only for unacknowledged bytes, so a drained buffer's array went uncounted. It's a ring: never

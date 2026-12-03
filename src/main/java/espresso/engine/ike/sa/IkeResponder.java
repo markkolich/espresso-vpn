@@ -126,6 +126,15 @@ public final class IkeResponder {
     private static final int MAX_CHILD_SAS_PER_IKE_SA = 4;
 
     /**
+     * CREATE_CHILD_SA requests a device may make at once, and then one each interval
+     * ({@link RekeyLimiter}). Devices rekey once per SA lifetime, set in their profiles in minutes
+     * to hours, so ten covers four SAs rekeying together with room to spare; a device rekeying in a
+     * loop gets one Diffie-Hellman a minute.
+     */
+    private static final int REKEY_BURST = 10;
+    private static final long REKEY_INTERVAL_MILLIS = 60_000L;
+
+    /**
      * The most selectors in a narrowed TSr. A TS payload's count is one byte, and a client
      * offering many selectors must not multiply past it with many routes.
      */
@@ -181,6 +190,8 @@ public final class IkeResponder {
     private final KeyExchangeLimiter keyExchanges_;
     private final Stats stats_ = new Stats();
     private final NotifyLimiter unknownSpiLimiter_ = new NotifyLimiter(1_000L, 20);
+    // CREATE_CHILD_SA requests per device, each of which may cost a Diffie-Hellman.
+    private final RekeyLimiter rekeys_ = new RekeyLimiter(REKEY_BURST, REKEY_INTERVAL_MILLIS);
 
     // COOKIE secrets (RFC 7296 2.6): the current one and the one before, so a cookie handed out
     // just before a rotation still verifies.
@@ -331,6 +342,7 @@ public final class IkeResponder {
         private final LongAdder authFailures_ = new LongAdder();
         private final LongAdder dropped_ = new LongAdder();
         private final LongAdder rekeys_ = new LongAdder();
+        private final LongAdder rekeysRefused_ = new LongAdder();
         private final LongAdder cookiesSent_ = new LongAdder();
         private final LongAdder unknownSpiNotifies_ = new LongAdder();
         private final LongAdder halfOpenEvicted_ = new LongAdder();
@@ -349,6 +361,13 @@ public final class IkeResponder {
 
         public long getRekeys() {
             return rekeys_.sum();
+        }
+
+        /**
+         * CREATE_CHILD_SA requests refused because their device was rekeying too often.
+         */
+        public long getRekeysRefused() {
+            return rekeysRefused_.sum();
         }
 
         public long getCookiesSent() {
@@ -1207,6 +1226,14 @@ public final class IkeResponder {
         }
         final SaPayload offered = SaPayload.parse(saPayload.get().body());
         final Optional<KePayload> ke = request.first(PayloadType.KE).map(p -> KePayload.parse(p.body()));
+        if (!rekeys_.tryAcquire(sa.getIdentity(), scheduler_.now())) {
+            // Before any key exchange. The client may try again later (RFC 7296 2.25); its SAs
+            // are untouched. One refused for minutes should close its IKE SA (2.25 again) and
+            // connect anew, which IKE_SA_INIT's limits ration and which lands in the same bucket.
+            stats_.rekeysRefused_.increment();
+            LOG.debug("{} is rekeying too often; refused", Logs.safe(sa.getIdentity()));
+            return Response.error(NotifyType.TEMPORARY_FAILURE);
+        }
 
         final boolean ikeRekey = offered.proposals().stream()
                 .anyMatch(p -> p.protocolId() == SaPayload.PROTOCOL_IKE);
