@@ -155,6 +155,12 @@ public final class IkeResponder {
      * How often, at most, a full half-open table is logged: under a flood it fills continually.
      */
     private static final long HALF_OPEN_FULL_LOG_INTERVAL_MILLIS = 60_000L;
+
+    /**
+     * How often, at most, a message that hit a bug is logged with its stack trace.
+     */
+    private static final long BUG_LOG_INTERVAL_MILLIS = 60_000L;
+
     private static final long MILLIS_PER_SECOND = 1_000L;
 
     /**
@@ -184,6 +190,8 @@ public final class IkeResponder {
     private long cookieSecretCreatedAt_ = Long.MIN_VALUE;
     // When a full half-open table was last logged, and how many SAs were evicted since.
     private long halfOpenFullLoggedAt_ = Long.MIN_VALUE;
+    private long bugLoggedAt_ = Long.MIN_VALUE;
+    private long bugsSinceLogged_;
     private long evictedSinceLogged_;
 
     /**
@@ -445,8 +453,30 @@ public final class IkeResponder {
             // A bug, not hostile input we anticipated: drop the message rather than let it reach
             // the listener, and say so loudly.
             stats_.dropped_.increment();
+            logBug(peer, e);
+        }
+    }
+
+    /**
+     * Logs a message that hit a bug, with its stack trace, at most once a minute, with how many
+     * more there were since: whoever found it could otherwise repeat it to flood the log.
+     */
+    private void logBug(
+            final InetSocketAddress peer,
+            final RuntimeException e) {
+        final long now = scheduler_.now();
+        if (bugLoggedAt_ != Long.MIN_VALUE && now - bugLoggedAt_ < BUG_LOG_INTERVAL_MILLIS) {
+            bugsSinceLogged_++;
+            return;
+        }
+        if (bugsSinceLogged_ > 0L) {
+            LOG.warn("Failed to handle IKE message from {} ({} more since the last one logged)", peer,
+                    bugsSinceLogged_, e);
+        } else {
             LOG.warn("Failed to handle IKE message from {}", peer, e);
         }
+        bugLoggedAt_ = now;
+        bugsSinceLogged_ = 0L;
     }
 
     // IKE_SA_INIT

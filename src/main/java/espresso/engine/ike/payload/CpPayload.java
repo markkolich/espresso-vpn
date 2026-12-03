@@ -74,6 +74,10 @@ public record CpPayload(
 
     public static CpPayload parse(
             final byte[] body) {
+        // Shorter, position() below threw IllegalArgumentException, which escaped as a bug.
+        if (body.length < FIXED_LENGTH) {
+            throw new IkeParseException("CP payload of " + body.length + " bytes");
+        }
         try {
             final ByteBuffer buffer = ByteBuffer.wrap(body);
             final int cfgType = Byte.toUnsignedInt(buffer.get());

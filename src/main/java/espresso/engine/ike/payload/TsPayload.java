@@ -110,6 +110,10 @@ public record TsPayload(
 
     public static TsPayload parse(
             final byte[] body) {
+        // Shorter, position() below threw IllegalArgumentException, which escaped as a bug.
+        if (body.length < FIXED_LENGTH) {
+            throw new IkeParseException("TS payload of " + body.length + " bytes");
+        }
         try {
             final ByteBuffer buffer = ByteBuffer.wrap(body);
             final int count = Byte.toUnsignedInt(buffer.get());
