@@ -41,6 +41,11 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   for the status API. A second surefire execution (`crypto-threads`) reruns the tunnel tests with 3.
 - `NettyLoop` picks the transport: epoll on 64-bit Linux (`network.transport = "auto"`), else NIO.
   Create channels with its `getDatagramChannel()`/`getSocketChannel()`, never a `Nio*Channel` class.
+  Listen to a bootstrap's `connect`/`bind` future only through `NettyLoop.onLoop` (`NetStack.onLoop`):
+  when the socket can't be created (out of file descriptors), Netty fails the future on its global
+  executor's thread and runs plain listeners there, off the loop (sealing ESP there could reuse a GCM
+  nonce). `NettyLoopTest.runsListenersOnTheLoopEvenWhenTheSocketCannotBeCreated` tests the helper
+  only: no test fails if `TcpFlow.connect` or `UdpFlow.open` goes back to `addListener`.
   Upstream TCP writes go through `engine/loop/BatchedFlush`, which flushes once after the current
   task (one `writev` under epoll); Netty fails unflushed writes on `shutdownOutput()`/`close()`, so
   call `flushNow()` first (`TcpFlow` does). The UDP 500/4500 sockets send through

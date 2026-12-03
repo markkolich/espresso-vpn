@@ -40,10 +40,12 @@ import io.netty.channel.socket.SocketChannel;
 import io.netty.channel.socket.nio.NioDatagramChannel;
 import io.netty.channel.socket.nio.NioSocketChannel;
 import io.netty.util.concurrent.DefaultThreadFactory;
+import io.netty.util.concurrent.Future;
 import io.netty.util.concurrent.ScheduledFuture;
 
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * Espresso's one event loop: a single-threaded Netty {@link EventLoopGroup}. Every channel (the
@@ -144,6 +146,25 @@ public final class NettyLoop implements Scheduler {
     public void execute(
             final Runnable task) {
         loop_.execute(task);
+    }
+
+    /**
+     * Runs {@code listener} on the loop once {@code future} completes. Listen to a bootstrap's
+     * {@code connect} or {@code bind} only through this: when the socket can't even be created
+     * (out of file descriptors), Netty fails the future on its global executor's thread, not on
+     * the loop, and runs plain listeners there, racing everything confined to the loop (sealing
+     * ESP among it: two packets could share a GCM nonce).
+     */
+    public <F extends Future<?>> void onLoop(
+            final F future,
+            final Consumer<F> listener) {
+        future.addListener(f -> {
+            if (loop_.inEventLoop()) {
+                listener.accept(future);
+            } else {
+                loop_.execute(() -> listener.accept(future));
+            }
+        });
     }
 
     /**

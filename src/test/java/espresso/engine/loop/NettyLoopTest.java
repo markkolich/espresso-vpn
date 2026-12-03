@@ -26,6 +26,10 @@
 
 package espresso.engine.loop;
 
+import io.netty.bootstrap.Bootstrap;
+import io.netty.channel.ChannelException;
+import io.netty.channel.ChannelFuture;
+import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.epoll.Epoll;
 import io.netty.channel.epoll.EpollDatagramChannel;
 import io.netty.channel.epoll.EpollSocketChannel;
@@ -33,7 +37,13 @@ import io.netty.channel.socket.nio.NioDatagramChannel;
 import io.netty.channel.socket.nio.NioSocketChannel;
 import org.junit.jupiter.api.Test;
 
+import java.net.InetSocketAddress;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public final class NettyLoopTest {
 
@@ -61,6 +71,36 @@ public final class NettyLoopTest {
                 assertEquals("nio", loop.getTransport());
                 assertEquals(NioDatagramChannel.class, loop.getDatagramChannel());
             }
+        } finally {
+            loop.shutdown();
+        }
+    }
+
+    /**
+     * A socket that can't be created (out of file descriptors) fails its connect future on Netty's
+     * global executor, whose thread runs a plain listener: a flow's callback, sealing ESP among
+     * other things, raced the loop.
+     */
+    @Test
+    public void runsListenersOnTheLoopEvenWhenTheSocketCannotBeCreated() throws Exception {
+        final NettyLoop loop = new NettyLoop("test-on-loop", false);
+        try {
+            final ChannelFuture future = new Bootstrap()
+                    .group(loop.getGroup())
+                    .channelFactory(() -> {
+                        throw new ChannelException("Too many open files");
+                    })
+                    .handler(new ChannelInboundHandlerAdapter())
+                    .connect(new InetSocketAddress("127.0.0.1", 9));
+            final CompletableFuture<Boolean> plain = new CompletableFuture<>();
+            final CompletableFuture<Boolean> onLoop = new CompletableFuture<>();
+            loop.execute(() -> {
+                future.addListener(f -> plain.complete(loop.inEventLoop()));
+                loop.onLoop(future, f -> onLoop.complete(loop.inEventLoop() && !f.isSuccess()));
+            });
+
+            assertFalse(plain.get(5L, TimeUnit.SECONDS), "Netty runs a plain listener off the loop");
+            assertTrue(onLoop.get(5L, TimeUnit.SECONDS));
         } finally {
             loop.shutdown();
         }

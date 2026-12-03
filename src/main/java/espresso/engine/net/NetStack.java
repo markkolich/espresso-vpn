@@ -33,6 +33,7 @@ import espresso.engine.loop.NettyLoop;
 import espresso.engine.loop.Scheduler.Cancellable;
 import espresso.util.Logs;
 import io.netty.bootstrap.Bootstrap;
+import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelOption;
 import io.netty.channel.FixedRecvByteBufAllocator;
@@ -46,6 +47,7 @@ import java.util.Map;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -990,6 +992,16 @@ public final class NetStack {
             final byte[] packet) {
         stats_.packetsToClients_.increment();
         sink_.toClient(clientIp, packet);
+    }
+
+    /**
+     * Runs {@code listener} on the loop once a bootstrap's {@code future} completes, even one that
+     * failed before its socket existed ({@link NettyLoop#onLoop}).
+     */
+    /* package */ void onLoop(
+            final ChannelFuture future,
+            final Consumer<ChannelFuture> listener) {
+        loop_.onLoop(future, listener);
     }
 
     /**

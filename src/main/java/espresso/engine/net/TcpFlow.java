@@ -281,9 +281,12 @@ final class TcpFlow implements BufferBudget.Waiter {
                 .connect(upstream_);
         channel_ = future.channel();
         writer_ = new BatchedFlush(channel_);
-        future.addListener(f -> {
+        stack_.onLoop(future, f -> {
             if (state_ == State.CLOSED) {
-                channel_.close();
+                // Not a socket that was never created: closing Netty's stand-in for one throws.
+                if (channel_.isOpen()) {
+                    channel_.close();
+                }
             } else if (f.isSuccess()) {
                 connectMicros_ = micros(started);
                 if (timeConnect_) {

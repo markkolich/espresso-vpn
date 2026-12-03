@@ -118,7 +118,7 @@ final class UdpFlow {
     /* package */ void open() {
         final ChannelFuture future = stack_.udpBootstrap(new UpstreamHandler()).bind(0);
         channel_ = future.channel();
-        future.addListener(f -> {
+        stack_.onLoop(future, f -> {
             if (!f.isSuccess()) {
                 close();
                 return;
