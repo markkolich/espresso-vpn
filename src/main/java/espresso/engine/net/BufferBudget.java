@@ -35,7 +35,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * What the network stack may hold: TCP data buffered in both directions, in all and per device,
+ * What the network stack may hold: TCP buffer memory in both directions, in all and per device,
  * and each device's open flows. A device is everything one identity has connected: with up to 4
  * IKE SAs it can have 4 virtual IPs, and its limits cover them together.
  *

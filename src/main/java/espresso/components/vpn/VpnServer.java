@@ -765,7 +765,7 @@ public final class VpnServer implements CuracaoComponent {
      * @param halfOpen IKE SAs past IKE_SA_INIT but not (yet) authenticated; each expires after
      *     {@code espresso.ike.half-open-timeout}
      * @param addressesInUse virtual IPs allocated from the pool
-     * @param bufferedBytes TCP data the network stack holds right now, both directions
+     * @param bufferedBytes TCP buffer memory the network stack holds right now, both directions
      * @param datagrams every datagram received, on either port
      * @param ikeMessages IKE messages handed to the responder
      * @param espPackets UDP encapsulated ESP packets

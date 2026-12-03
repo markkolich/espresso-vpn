@@ -377,7 +377,7 @@ public final class Views {
                 new View.Row("COOKIE challenges sent", String.valueOf(s.cookiesSent())),
                 new View.Row("Half-open IKE SAs evicted", String.valueOf(s.halfOpenEvicted())),
                 new View.Row("Unknown SPI notifications sent", String.valueOf(s.unknownSpiNotifies())),
-                new View.Row("TCP data buffered", Formats.bytes(s.bufferedBytes())),
+                new View.Row("TCP buffer memory", Formats.bytes(s.bufferedBytes())),
                 new View.Row("IKE SAs established", String.valueOf(s.ikeSasEstablished())),
                 new View.Row("Authentication failures", String.valueOf(s.ikeAuthFailures())),
                 new View.Row("Rekeys", String.valueOf(s.rekeys())),

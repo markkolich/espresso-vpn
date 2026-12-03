@@ -136,7 +136,7 @@ final class TcpFlow implements BufferBudget.Waiter {
     private final NetStack.Meter meter_;
     // Whether the upstream connect's time is a round trip to the internet.
     private final boolean timeConnect_;
-    private final ByteBuf sendBuffer_ = Unpooled.buffer();
+    private final SendBuffer sendBuffer_;
 
     private State state_ = State.CONNECTING;
     private Channel channel_;
@@ -226,6 +226,7 @@ final class TcpFlow implements BufferBudget.Waiter {
         stack_ = stack;
         key_ = key;
         device_ = device;
+        sendBuffer_ = new SendBuffer(stack.getBufferBudget(), device, MAX_SEND_BUFFER);
         upstream_ = upstream;
         meter_ = meter;
         timeConnect_ = timeConnect;
@@ -250,6 +251,13 @@ final class TcpFlow implements BufferBudget.Waiter {
 
     /* package */ NetStack.Meter getMeter() {
         return meter_;
+    }
+
+    /**
+     * Shrinks the send buffer to what it holds, and frees it if empty (see {@link SendBuffer#trim()}).
+     */
+    /* package */ void trimSendBuffer() {
+        sendBuffer_.trim();
     }
 
     /**
@@ -361,10 +369,7 @@ final class TcpFlow implements BufferBudget.Waiter {
                 finSent_ = true;
                 acked--;
             }
-            final int released = Math.min(acked, sendBuffer_.readableBytes());
-            sendBuffer_.skipBytes(released);
-            stack_.releaseBuffered(device_, released);
-            sendBuffer_.discardSomeReadBytes();
+            sendBuffer_.acknowledge(acked);
             sndUna_ = ack;
             if (seqGt(sndUna_, sndNxt_)) {
                 // The client already had it: carry on from there instead of resending it.
@@ -556,10 +561,9 @@ final class TcpFlow implements BufferBudget.Waiter {
             timedAtNanos_ = stack_.nanoTime();
         }
         // Straight from the send buffer into the packet: no intermediate copy.
-        final int index = sendBuffer_.readerIndex() + offsetFromUna;
         stack_.toClient(key_.clientIp(), TcpSegment.build(key_.remoteIp(), key_.remotePort(), key_.clientIp(),
                 key_.clientPort(), seq, rcvNxt_, TcpSegment.ACK | TcpSegment.PSH, windowField(), -1, -1, length,
-                (packet, offset) -> sendBuffer_.getBytes(index, packet, offset, length), stack_.nextIpId()));
+                (packet, offset) -> sendBuffer_.getBytes(offsetFromUna, packet, offset, length), stack_.nextIpId()));
         if (seqGt(seq + length, sndNxt_)) {
             sndNxt_ = seq + length;
         }
@@ -574,7 +578,7 @@ final class TcpFlow implements BufferBudget.Waiter {
         final int buffered = sendBuffer_.readableBytes();
         if (buffered > 0) {
             final byte[] payload = new byte[Math.min(mss_, buffered)];
-            sendBuffer_.getBytes(sendBuffer_.readerIndex(), payload);
+            sendBuffer_.getBytes(0, payload, 0, payload.length);
             sendSegment(sndUna_, rcvNxt_, TcpSegment.ACK | TcpSegment.PSH, payload);
             segmentsSent_++;
             segmentsRetransmitted_++;
@@ -868,9 +872,9 @@ final class TcpFlow implements BufferBudget.Waiter {
                 || sendBuffer_.readableBytes() >= MAX_SEND_BUFFER) {
             return;
         }
-        if (stack_.remainingBufferBudget(device_) <= 0L) {
-            // This device, or every device together, holds as much as the stack allows: wait to
-            // be woken.
+        if (sendBuffer_.allowance() <= 0L) {
+            // The send buffer is full, and this device, or every device together, holds as much as
+            // the stack allows: wait to be woken.
             stack_.waitForBufferBudget(this);
             return;
         }
@@ -879,15 +883,15 @@ final class TcpFlow implements BufferBudget.Waiter {
     }
 
     /**
-     * How much more the upstream socket may read now: what is left of the buffer budget for this
-     * device, and of this flow's send buffer. Each read is sized to it ({@link
+     * How much more the upstream socket may read now: what the send buffer can take in, within
+     * its limit and the device's buffer budget. Each read is sized to it ({@link
      * BudgetedRecvAllocator}), so a flow can't take in more than either allows.
      */
     /* package */ long readAllowance() {
         if (state_ == State.CLOSED) {
             return 0L;
         }
-        return Math.min(stack_.remainingBufferBudget(device_), MAX_SEND_BUFFER - sendBuffer_.readableBytes());
+        return sendBuffer_.allowance();
     }
 
     /**
@@ -938,10 +942,7 @@ final class TcpFlow implements BufferBudget.Waiter {
             }
             channel_.close();
         }
-        if (sendBuffer_.refCnt() > 0) {
-            stack_.releaseBuffered(device_, sendBuffer_.readableBytes());
-            sendBuffer_.release();
-        }
+        sendBuffer_.release();
         stack_.removeTcp(this);
     }
 
@@ -975,8 +976,7 @@ final class TcpFlow implements BufferBudget.Waiter {
             try {
                 if (state_ != State.CLOSED) {
                     bytesToClient_ += data.readableBytes();
-                    stack_.reserveBuffered(device_, data.readableBytes());
-                    sendBuffer_.writeBytes(data);
+                    sendBuffer_.write(data);
                     lastActivity_ = stack_.now();
                 }
             } finally {

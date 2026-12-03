@@ -101,7 +101,7 @@ public final class Metrics {
         out.gauge("espresso_clients_connected", "Clients connected right now.", s.connected())
                 .gauge("espresso_ike_sas_half_open", "IKE SAs waiting for IKE_AUTH.", s.halfOpen())
                 .gauge("espresso_virtual_ips_in_use", "Virtual IPs allocated from the pool.", s.addressesInUse())
-                .gauge("espresso_tcp_buffered_bytes", "TCP data the network stack holds, both directions.",
+                .gauge("espresso_tcp_buffered_bytes", "TCP buffer memory the network stack holds, both directions.",
                         s.bufferedBytes())
                 .gauge("espresso_tcp_flows", "Open TCP flows.", s.tcpFlows())
                 .gauge("espresso_udp_flows", "Open UDP flows.", s.udpFlows())

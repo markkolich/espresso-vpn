@@ -30,9 +30,12 @@ import espresso.engine.loop.NettyLoop;
 import io.netty.bootstrap.Bootstrap;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
+import io.netty.channel.ChannelConfig;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelOption;
+import io.netty.channel.RecvByteBufAllocator;
+import io.netty.channel.embedded.EmbeddedChannel;
 import org.junit.jupiter.api.Test;
 
 import java.io.OutputStream;
@@ -101,6 +104,26 @@ public final class BudgetedRecvAllocatorTest {
         } finally {
             loop.shutdown();
         }
+    }
+
+    /**
+     * Epoll, once the server's FIN has arrived, reads the socket to the end in one loop whatever the
+     * allowance. Read a byte at a time, a few megabytes in the kernel were millions of reads with
+     * nothing else run on the loop meanwhile: a loop that goes on with nothing allowed reads the
+     * usual size. A pull with nothing allowed still reads a byte.
+     */
+    @Test
+    public void readLoopGoingOnWithNothingAllowedReadsTheUsualSize() {
+        final ChannelConfig config = new EmbeddedChannel().config();
+        final RecvByteBufAllocator.ExtendedHandle handle = new BudgetedRecvAllocator(allowance_::get).newHandle();
+        handle.reset(config);
+        allowance_.set(0L);
+        assertEquals(1, handle.guess(), "a pull with nothing allowed");
+        handle.lastBytesRead(1);
+        handle.incMessagesRead(1);
+        assertTrue(handle.guess() > 1, "read on regardless: epoll draining, " + handle.guess());
+        handle.reset(config);
+        assertEquals(1, handle.guess(), "a new pull: a byte again");
     }
 
     private void pull(

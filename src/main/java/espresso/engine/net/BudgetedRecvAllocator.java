@@ -29,6 +29,7 @@ package espresso.engine.net;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufAllocator;
 import io.netty.channel.AdaptiveRecvByteBufAllocator;
+import io.netty.channel.ChannelConfig;
 import io.netty.channel.MaxMessagesRecvByteBufAllocator;
 import io.netty.util.UncheckedBooleanSupplier;
 
@@ -40,7 +41,9 @@ import java.util.function.LongSupplier;
  * in 64 KiB, and every flow with a read pulled could do so at once: 1024 flows, 64 MiB past the
  * budget. Here each buffer is cut to the allowance before the socket fills it, and reading stops
  * once it is used up. The flow counts what it reads before the next buffer is sized, so a pull
- * overshoots by at most one byte: a buffer can't be empty.
+ * overshoots by at most one byte: a buffer can't be empty. The exception is epoll after the
+ * server's FIN, which reads to the end whatever the allowance (see {@link BudgetedHandle#guess()}):
+ * what the kernel already holds, read in the usual sizes.
  */
 final class BudgetedRecvAllocator implements MaxMessagesRecvByteBufAllocator {
 
@@ -80,6 +83,8 @@ final class BudgetedRecvAllocator implements MaxMessagesRecvByteBufAllocator {
     /* package */ static final class BudgetedHandle extends DelegatingHandle implements ExtendedHandle {
 
         private final LongSupplier allowance_;
+        // Reads since this read loop began.
+        private int reads_;
 
         /* package */ BudgetedHandle(
                 final ExtendedHandle delegate,
@@ -94,9 +99,34 @@ final class BudgetedRecvAllocator implements MaxMessagesRecvByteBufAllocator {
             return alloc.ioBuffer(guess());
         }
 
+        /**
+         * The allowance, at least a byte. Except once a read loop goes on with nothing allowed: only
+         * epoll does, after the server's FIN, reading the socket to the end in this one task whatever
+         * we say ({@code EpollRecvByteAllocatorHandle.continueReading} skips ours). Then the usual
+         * size: a byte at a time, a few megabytes in the kernel were millions of reads, with nothing
+         * else run on the loop until they were done.
+         */
         @Override
         public int guess() {
-            return (int) Math.max(1L, Math.min(delegate().guess(), allowance_.getAsLong()));
+            final long allowance = allowance_.getAsLong();
+            if (allowance <= 0L && reads_ > 0) {
+                return delegate().guess();
+            }
+            return (int) Math.max(1L, Math.min(delegate().guess(), allowance));
+        }
+
+        @Override
+        public void reset(
+                final ChannelConfig config) {
+            reads_ = 0;
+            super.reset(config);
+        }
+
+        @Override
+        public void incMessagesRead(
+                final int numMessages) {
+            reads_ += numMessages;
+            super.incMessagesRead(numMessages);
         }
 
         @Override

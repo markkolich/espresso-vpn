@@ -143,6 +143,21 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   *and* at IKE rekey (rekeyed SAs linger); 4 Child SAs per IKE SA; reserved/zero SPIs refused; retired
   Child SAs not rekeyable; client TCP MSS floored at 536; `network.max-buffered-bytes` capping TCP data
   held across all flows, and `max-buffered-bytes-per-device` each device's share (`engine/net/BufferBudget`).
+  A flow's send buffer (`SendBuffer`) is charged its capacity, not its unacknowledged bytes. It used to be
+  charged only for unacknowledged bytes, so a drained buffer's array went uncounted. It's a ring: never
+  compact it (moving a full megabyte per read made a buffer held full by a slow client ~190x slower;
+  `SendBufferTest.heldFullMovesNothing`). It grows to 64 KiB,
+  then only by doubling, and only when the budget affords the whole step (never a full copy for a few
+  KB); ACKs shrink it once a quarter full but not below 64 KiB, and the 15 s reaper trims it below that
+  and frees it once empty. Once a server's FIN arrives (RDHUP), Netty's epoll reads the socket to the
+  end in one read loop, in one task, whatever the allowance (`EpollRecvByteAllocatorHandle.continueReading`
+  skips ours), with nothing else run on the loop until it is done. So `BudgetedRecvAllocator` reads the
+  usual size once a loop goes on with nothing allowed (a pull with nothing allowed still reads a byte),
+  and `SendBuffer.write` grows by exactly a byte past the allowance (a pull that lost a race) but doubles
+  for anything further: a byte at a time, each copying the whole buffer, stalled the loop for minutes
+  under fast.com (`SendBufferTest.bytesPastTheAllowanceCopyLittle`,
+  `BudgetedRecvAllocatorTest.readLoopGoingOnWithNothingAllowedReadsTheUsualSize`,
+  `ServerCloseEndToEndTest`, which only fails under epoll: run it in the Linux container too).
   A device is its identity: its limits, `max-flows-per-client` too, cover all of its IKE SAs' virtual IPs.
   Upstream reads are sized to what the flow may still buffer (`BudgetedRecvAllocator`; with `autoRead`
   off Netty reads one buffer per pull, which used to be up to 64 KiB past the budget), and each upstream

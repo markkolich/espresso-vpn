@@ -115,12 +115,12 @@ public interface NetworkConfig {
     Duration getDnsIdleTimeout();
 
     /**
-     * The most TCP data the network stack holds for all clients together, in both directions.
+     * The most TCP buffer memory the network stack holds for all clients together, in both directions.
      */
     long getMaxBufferedBytes();
 
     /**
-     * The most TCP data the network stack holds for one device, in both directions.
+     * The most TCP buffer memory the network stack holds for one device, in both directions.
      */
     long getMaxBufferedBytesPerDevice();
 

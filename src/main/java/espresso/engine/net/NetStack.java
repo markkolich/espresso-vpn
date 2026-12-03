@@ -909,6 +909,9 @@ public final class NetStack {
                     settings_.udpIdleTimeoutMillis()) : settings_.tcpIdleTimeoutMillis();
             if (now - flow.getLastActivity() > limit) {
                 flow.abort();
+            } else {
+                // Gives back send buffer a flow no longer needs, below the floor it keeps in use.
+                flow.trimSendBuffer();
             }
         }
         for (final UdpFlow flow : ImmutableList.copyOf(udp_.values())) {
@@ -926,6 +929,10 @@ public final class NetStack {
     /* package */ long remainingBufferBudget(
             final BufferBudget.Device device) {
         return budget_.remaining(device);
+    }
+
+    /* package */ BufferBudget getBufferBudget() {
+        return budget_;
     }
 
     public long getBufferedBytes() {

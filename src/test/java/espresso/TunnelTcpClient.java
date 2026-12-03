@@ -205,12 +205,25 @@ final class TunnelTcpClient {
      * {@code Connection: close}.
      */
     /* package */ byte[] readToFin() throws IOException {
+        return readToFinSlowly(0);
+    }
+
+    /**
+     * As {@link #readToFin()}, as a device slower than the server: a millisecond's pause after every
+     * {@code segmentsPerPause} data segments taken in order, or none if 0.
+     */
+    /* package */ byte[] readToFinSlowly(
+            final int segmentsPerPause) throws IOException {
         final ByteArrayOutputStream received = new ByteArrayOutputStream();
+        int segments = 0;
         while (!finReceived_) {
             final TcpSegment segment = next();
             if (segment.payload().length > 0 && segment.sequence() == rcvNxt_) {
                 received.writeBytes(segment.payload());
                 rcvNxt_ += segment.payload().length;
+                if (segmentsPerPause > 0 && ++segments % segmentsPerPause == 0) {
+                    pause();
+                }
             }
             if (segment.has(TcpSegment.FIN) && segment.sequence() + segment.payload().length == rcvNxt_) {
                 rcvNxt_++;
@@ -221,6 +234,15 @@ final class TunnelTcpClient {
             }
         }
         return received.toByteArray();
+    }
+
+    private static void pause() throws IOException {
+        try {
+            Thread.sleep(1L);
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted", e);
+        }
     }
 
     /* package */ boolean awaitFin() throws IOException {
