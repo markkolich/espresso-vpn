@@ -302,6 +302,21 @@ final class TestIkeInitiator implements AutoCloseable {
                 false);
     }
 
+    /**
+     * Sends one IKE_SA_INIT, valid but for an empty Notify payload, without waiting for an answer,
+     * as a spoofed source would.
+     */
+    /* package */ void sendInitWithMalformedNotify() throws IOException {
+        spiI_ = Bytes.randomLong();
+        final KeyExchange keyExchange = KeyExchange.generate(suite_.dhGroup());
+        final List<Payload> payloads = ImmutableList.of(
+                Payload.of(PayloadType.SA, ikeProposal(suite_).encode()),
+                Payload.of(PayloadType.KE, new KePayload(suite_.dhGroup(), keyExchange.getPublicValue()).encode()),
+                Payload.of(PayloadType.NONCE, Bytes.random(32)),
+                Payload.of(PayloadType.NOTIFY, new byte[0]));
+        sendRaw(IkeMessage.encode(requestHeader(ExchangeType.IKE_SA_INIT, 0L, 0L), payloads));
+    }
+
     /* package */ byte[] getInitRequest() {
         return initRequest_;
     }

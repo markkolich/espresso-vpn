@@ -56,7 +56,10 @@ public final class KeyExchangeLimiterTest {
         for (int i = 0; i < 5; i++) {
             assertTrue(limiter.tryAcquire(HOST, false, 0L));
         }
-        // ...but with one it is, counting what it already had this second.
+        // ...nor do those count against it, or spoofing an address would lock its real host out...
+        assertTrue(limiter.tryAcquire(HOST, true, 0L));
+        assertTrue(limiter.tryAcquire(HOST, true, 0L));
+        // ...but with a COOKIE it is limited.
         assertFalse(limiter.tryAcquire(HOST, true, 0L));
         assertTrue(limiter.tryAcquire(HOST, true, 1_000L), "a new second");
         assertTrue(limiter.tryAcquire(HOST, true, 1_000L));

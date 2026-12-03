@@ -130,7 +130,8 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   throw `IkeParseException` or `CryptoException`, and callers count and drop; anything else that escapes
   `IkeResponder.onMessage` is logged as a bug and dropped.
 - Handlers parse *every* payload before changing any state (`IkeResponder.AuthRequest`): a parse error
-  half way through IKE_AUTH used to leave an SA established and a virtual IP leaked.
+  half way through IKE_AUTH used to leave an SA established and a virtual IP leaked. IKE_SA_INIT too,
+  before rationing or DH: a malformed Notify used to spend a key exchange first.
 - DoS defences, each with a test in `HardeningEndToEndTest`, `CookieEndToEndTest`,
   `HalfOpenPerAddressEndToEndTest`, `HalfOpenEvictionEndToEndTest`, `TunnelEndToEndTest`,
   `BufferBudgetEndToEndTest` or `DeviceLimitsEndToEndTest`: COOKIE challenges past
@@ -139,7 +140,8 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   instead of being refused, so a few hosts answering COOKIEs can't hold every slot (`SaRegistry`'s
   half-open map is insertion ordered; evictions are counted on the diagnostics page); `ike.half-open-per-address`
   half-open SAs per source IP, counted separately for requests that did and didn't answer a COOKIE (so
-  spoofing a victim's address can't lock it out); at most 4 IKE SAs per client, enforced at IKE_AUTH
+  spoofing a victim's address can't lock it out; likewise only COOKIE-verified requests count toward
+  `key-exchange-rate-per-address`); at most 4 IKE SAs per client, enforced at IKE_AUTH
   *and* at IKE rekey (rekeyed SAs linger); 4 Child SAs per IKE SA; reserved/zero SPIs refused; retired
   Child SAs not rekeyable; client TCP MSS floored at 536; `network.max-buffered-bytes` capping TCP data
   held across all flows, and `max-buffered-bytes-per-device` each device's share (`engine/net/BufferBudget`).

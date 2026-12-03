@@ -62,6 +62,8 @@ public final class KeyExchangeLimitEndToEndTest extends AbstractEndToEndTest {
 
     @Test
     public void keyExchangesPastTheRateNeedACookieAndAreHeldPerAddress() throws Exception {
+        // A new second, with the other test's half-open SAs gone (half-open-timeout is 1s).
+        Thread.sleep(1_100L);
         // Invalid public values cost no key exchange, so they don't count.
         for (int i = 0; i < 10; i++) {
             try (TestIkeInitiator scanner = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
@@ -72,16 +74,21 @@ public final class KeyExchangeLimitEndToEndTest extends AbstractEndToEndTest {
         try (TestIkeInitiator first = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
                 TestIkeInitiator second = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
                 TestIkeInitiator third = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
-                TestIkeInitiator fourth = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+                TestIkeInitiator fourth = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
+                TestIkeInitiator fifth = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             for (final TestIkeInitiator client : ImmutableList.of(first, second, third)) {
                 client.initOnly();
                 assertFalse(client.wasCookieChallenged(), "within the rate");
             }
-            // The fourth this second must echo a COOKIE, and having echoed one, this address
-            // (which had three already) gets no more this second.
-            fourth.setTimeout(SILENCE_MILLIS);
-            assertThrows(IOException.class, fourth::initOnly);
+            // The fourth this second must echo a COOKIE, and having echoed one, gets in: the three
+            // before it echoed none, so their source could have been spoofed, and they don't count
+            // against this address. Counted, spoofed requests locked the real host out.
+            fourth.initOnly();
             assertTrue(fourth.wasCookieChallenged());
+            // A fifth that echoes one is past this address's 1 a second.
+            fifth.setTimeout(SILENCE_MILLIS);
+            assertThrows(IOException.class, fifth::initOnly);
+            assertTrue(fifth.wasCookieChallenged());
         }
 
         // A new second: in without a COOKIE again.
@@ -89,6 +96,25 @@ public final class KeyExchangeLimitEndToEndTest extends AbstractEndToEndTest {
         try (TestIkeInitiator later = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             later.initOnly();
             assertFalse(later.wasCookieChallenged());
+        }
+    }
+
+    /**
+     * A request that fails to parse is dropped before it costs anything. Its Notify payloads used to
+     * be parsed only after it had taken one of this second's key exchanges (and its address's),
+     * evicted a half-open SA and cost a Diffie-Hellman: about 20 a second, spoofed, locked any
+     * address out.
+     */
+    @Test
+    public void malformedRequestsCostNoKeyExchange() throws Exception {
+        Thread.sleep(1_100L);
+        try (TestIkeInitiator spoofer = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
+                TestIkeInitiator victim = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            for (int i = 0; i < 20; i++) {
+                spoofer.sendInitWithMalformedNotify();
+            }
+            victim.initOnly();
+            assertFalse(victim.wasCookieChallenged(), "the malformed requests used none of this second's rate");
         }
     }
 

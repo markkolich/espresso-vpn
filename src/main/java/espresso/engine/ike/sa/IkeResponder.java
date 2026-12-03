@@ -479,6 +479,12 @@ public final class IkeResponder {
             drop("IKE_SA_INIT without SA, KE and Nonce payloads", peer);
             return;
         }
+        // Every payload parsed before anything is spent on the request: one that fails to parse is
+        // dropped here, not after it took a key exchange from its address's allowance, evicted a
+        // half-open SA and cost a Diffie-Hellman (as a malformed Notify did).
+        final List<NotifyPayload> notifies = request.notifies();
+        final KePayload kei = KePayload.parse(ke.get().body());
+        final SaPayload offered = SaPayload.parse(sa.get().body());
         final OptionalInt critical = unsupportedCritical(request);
         if (critical.isPresent()) {
             sendInitError(header, peer, natTraversal, NotifyPayload.of(NotifyType.UNSUPPORTED_CRITICAL_PAYLOAD,
@@ -505,9 +511,7 @@ public final class IkeResponder {
             return;
         }
 
-        final KePayload kei = KePayload.parse(ke.get().body());
-        final ProposalSelector.Selection<IkeSuite> selection =
-                ProposalSelector.selectIke(SaPayload.parse(sa.get().body()), kei.group(), false);
+        final ProposalSelector.Selection<IkeSuite> selection = ProposalSelector.selectIke(offered, kei.group(), false);
         if (!selection.isSelected()) {
             if (selection.invalidKeGroup() != 0) {
                 LOG.debug("IKE_SA_INIT from {} used DH group {}; asking for {}", peer, kei.group(),
@@ -559,11 +563,11 @@ public final class IkeResponder {
                 selection.proposal().number(), SaPayload.PROTOCOL_IKE, new byte[0], suite.transforms()))).encode()));
         payloads.add(Payload.of(PayloadType.KE, new KePayload(suite.dhGroup(), keyExchange.getPublicValue()).encode()));
         payloads.add(Payload.of(PayloadType.NONCE, nonceR));
-        if (request.findNotify(NotifyType.NAT_DETECTION_DESTINATION_IP).isPresent()) {
+        if (hasNotify(notifies, NotifyType.NAT_DETECTION_DESTINATION_IP)) {
             payloads.addAll(natDetection(spiI, spiR, peer));
         }
         // RFC 8784 3: agree to a post-quantum preshared key only if any client has one.
-        final boolean ppkOffered = settings_.ppkConfigured() && request.findNotify(NotifyType.USE_PPK).isPresent();
+        final boolean ppkOffered = settings_.ppkConfigured() && hasNotify(notifies, NotifyType.USE_PPK);
         if (ppkOffered) {
             payloads.add(notifyPayload(NotifyPayload.of(NotifyType.USE_PPK)));
         }
@@ -586,6 +590,12 @@ public final class IkeResponder {
 
         LOG.debug("IKE_SA_INIT from {}: {}", peer, suite);
         transport_.sendIke(response, peer, natTraversal);
+    }
+
+    private static boolean hasNotify(
+            final List<NotifyPayload> notifies,
+            final int type) {
+        return notifies.stream().anyMatch(n -> n.type() == type);
     }
 
     /**

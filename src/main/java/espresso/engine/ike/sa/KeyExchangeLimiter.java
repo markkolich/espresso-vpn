@@ -79,22 +79,27 @@ public final class KeyExchangeLimiter {
     }
 
     /**
-     * Counts a key exchange for {@code address}, if it may have one now: always, unless
-     * {@code cookieVerified} and the address has had {@code perAddressPerSecond} this second.
+     * Counts a key exchange, if it may have one now: always, unless {@code cookieVerified} and
+     * {@code address} has had {@code perAddressPerSecond} this second. Only requests that echoed a
+     * COOKIE count against their address: a request that didn't may have a spoofed source, and
+     * counted there, spoofed requests used up the allowance of the address they named, so the
+     * real host was refused once it answered its COOKIE.
      */
     public boolean tryAcquire(
             final InetAddress address,
             final boolean cookieVerified,
             final long now) {
         roll(now);
-        final int count = perAddress_.getOrDefault(address, 0);
-        if (cookieVerified && count >= perAddressPerSecond_) {
-            return false;
+        if (cookieVerified) {
+            final int count = perAddress_.getOrDefault(address, 0);
+            if (count >= perAddressPerSecond_) {
+                return false;
+            }
+            if (perAddress_.size() >= MAX_ADDRESSES && count == 0) {
+                perAddress_.clear();
+            }
+            perAddress_.put(address, count + 1);
         }
-        if (perAddress_.size() >= MAX_ADDRESSES && count == 0) {
-            perAddress_.clear();
-        }
-        perAddress_.put(address, count + 1);
         inWindow_++;
         return true;
     }
