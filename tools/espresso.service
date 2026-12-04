@@ -32,8 +32,8 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
-# Java 21, installed under /opt/espresso/java the way Onyx bundles its own (the system
-# /usr/bin/java is 11). Port 8083 on the Pi: Onyx, unifi-rebooter and beacon have 8080-8082.
+# Java 25 (the code targets 21), installed under /opt/espresso/java the way Onyx bundles its own
+# (the system /usr/bin/java is 11). Port 8083 on the Pi: Onyx, unifi-rebooter and beacon have 8080-8082.
 # In development Espresso runs on the default, 8080. The admin API stays on localhost.
 ExecStart=/opt/espresso/java/latest/bin/java -Xms64m -Xmx256m -Dconfig.file=/opt/espresso/espresso.conf -jar /opt/espresso/latest.jar --port 8083
 KillMode=process
@@ -53,4 +53,3 @@ Type=simple
 
 [Install]
 WantedBy=multi-user.target
-Alias=espresso.service
