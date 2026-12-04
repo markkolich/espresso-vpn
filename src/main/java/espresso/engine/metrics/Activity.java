@@ -224,7 +224,6 @@ public final class Activity implements IkeResponder.Listener {
         private long connections_;
         private long authFailures_;
         private long open_;
-        private boolean disabled_;
 
         private Client(
                 final String id,
@@ -381,10 +380,10 @@ public final class Activity implements IkeResponder.Listener {
             final InetSocketAddress peer) {
         final Client client = clients_.get(identity);
         if (client != null) {
+            // Logged even while it is disabled: a wrong key is usually someone else, not the device's
+            // own retries (those are refused before they get here), and worth seeing.
             client.authFailures_++;
-            if (!client.disabled_) {
-                log(client.events_, client.id_, Kind.AUTH_FAILED, peer, "wrong key");
-            }
+            log(client.events_, client.id_, Kind.AUTH_FAILED, peer, "wrong key");
         } else {
             unknownAuthFailures_++;
             log(unknown_, Logs.safe(identity), Kind.AUTH_FAILED, peer, "unknown identity");
@@ -411,9 +410,9 @@ public final class Activity implements IkeResponder.Listener {
     }
 
     /**
-     * A client was disabled from its page: one DISABLED event, and then nothing logged for it
-     * (its tries to connect, failed logins) until it is {@link #enabled}. Failed logins are still
-     * counted.
+     * A client was disabled from its page: one DISABLED event. Its own tries to connect while it
+     * is disabled are refused before they reach here, so they log nothing; failed logins with its
+     * identity (a wrong key) are logged as ever.
      *
      * @param disconnected how many of its IKE SAs disabling it closed
      */
@@ -423,18 +422,16 @@ public final class Activity implements IkeResponder.Listener {
         final Client client = clients_.get(identity);
         if (client != null) {
             log(client.events_, client.id_, Kind.DISABLED, null, disconnected > 0 ? "disconnected" : "");
-            client.disabled_ = true;
         }
     }
 
     /**
-     * A client was enabled again from its page: logged, and logging for it resumes.
+     * A client was enabled again from its page.
      */
     public void enabled(
             final String identity) {
         final Client client = clients_.get(identity);
         if (client != null) {
-            client.disabled_ = false;
             log(client.events_, client.id_, Kind.ENABLED, null, "");
         }
     }

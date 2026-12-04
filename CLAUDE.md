@@ -215,13 +215,14 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
 - Disabling a device (`PUT`/`DELETE /api/v1/clients/{id}/disabled`, the switch on its page):
   `VpnServer.setEnabled` changes `disabled_` and calls `IkeResponder.disconnect` in one event-loop
   task, so no IKE message lands in between. IKE_AUTH checks it only after AUTH verifies, so a wrong
-  key stays a failed login and only the device learns it's disabled. The user's rule: a disabled
+  key stays a failed login and only the device learns it's disabled. The user's rules: a disabled
   device's activity log gets one DISABLED event ("disconnected" if it was connected; its
-  `Closed.DISABLED` close logs nothing) and then nothing until ENABLED. Its refusals aren't logged
-  at all and its failed logins are counted but not logged (`Activity.disabled`/`enabled`); the
-  per-try journal line is DEBUG, since on-demand retries all along. Memory only, by design: a restart
-  enables everything again. The routes are PUT/DELETE (a CORS preflight Espresso never answers) and
-  need an IP or localhost Host header (DNS rebinding); `DisableEndToEndTest`, `ClientsTest`.
+  `Closed.DISABLED` close logs nothing), and its own (right-key) tries to connect are never logged
+  until ENABLED; but failed logins with its identity (a wrong key: usually someone else, though a
+  stale PSK or PPK on the device looks the same) are logged and counted as ever. The per-try
+  journal line is DEBUG, since on-demand retries all along. Memory only, by design: a restart
+  enables everything again. The routes are PUT/DELETE (a CORS preflight Espresso never answers)
+  and need an IP or localhost Host header (DNS rebinding); `DisableEndToEndTest`, `ClientsTest`.
   `Views.toEvent` is an exhaustive switch with no default: give every new `Activity.Kind` its words.
 - Log peer-supplied strings (identities) through `util/Logs.safe`, never raw.
 - Performance: the ESP path is one allocation per packet (`ChildSa.seal`/`open` use a scratch buffer

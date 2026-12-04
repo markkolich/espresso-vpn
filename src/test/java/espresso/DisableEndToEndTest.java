@@ -108,20 +108,19 @@ public final class DisableEndToEndTest extends AbstractEndToEndTest {
     }
 
     /**
-     * Disabled is checked only once the keys are right: a wrong key is a failed login as ever, so
-     * only the device itself can tell it's disabled. While disabled it is counted but not logged.
+     * Disabled is checked only once the keys are right: a wrong key is a failed login as ever,
+     * counted and logged even while disabled, so only the device itself can tell it's disabled.
      */
     @Test
-    public void wrongKeyWhileDisabledIsCountedNotLogged() throws Exception {
+    public void wrongKeyWhileDisabledIsAFailedLogin() throws Exception {
         assertEquals(200, send("PUT", "/clients/carol/disabled").statusCode());
         final long failuresBefore = device("carol").path("authFailures").asLong();
-        final List<String> before = whats("carol");
         try (TestIkeInitiator guesser = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             final IkeMessage response = guesser.connect("carol", "not-carols-key-0123456789abcdef");
             assertTrue(response.findNotify(NotifyType.AUTHENTICATION_FAILED).isPresent());
         }
         assertEquals(failuresBefore + 1, device("carol").path("authFailures").asLong());
-        assertEquals(before, whats("carol"));
+        assertEquals(ImmutableList.of("authentication failed", "disabled"), whats("carol").subList(0, 2));
         assertEquals(200, send("DELETE", "/clients/carol/disabled").statusCode());
     }
 
