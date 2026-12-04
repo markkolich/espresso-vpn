@@ -865,12 +865,6 @@ public final class IkeResponder {
     // IKE_AUTH
 
     /**
-     * The payloads of an IKE_AUTH request, all parsed up front. Nothing in the handler may fail
-     * once it starts changing state, or a malformed payload could leave an SA half updated with
-     * its virtual IP leaked (the Java counterpart of the parsing crashes in Libreswan's
-     * CVE-2023-23009 and CVE-2023-38710).
-     */
-    /**
      * How IKE_AUTH authenticates: with which keys, checking which AUTH data, and whether a
      * post-quantum preshared key is mixed in.
      */
@@ -881,6 +875,12 @@ public final class IkeResponder {
 
     }
 
+    /**
+     * The payloads of an IKE_AUTH request, all parsed up front. Nothing in the handler may fail
+     * once it starts changing state, or a malformed payload could leave an SA half updated with
+     * its virtual IP leaked (the Java counterpart of the parsing crashes in Libreswan's
+     * CVE-2023-23009 and CVE-2023-38710).
+     */
     private record AuthRequest(
             IdPayload idi,
             AuthPayload auth,

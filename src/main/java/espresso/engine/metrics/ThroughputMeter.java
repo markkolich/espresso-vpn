@@ -85,14 +85,6 @@ public final class ThroughputMeter {
     }
 
     /**
-     * Each of the last {@link #LIVE_SECONDS} complete seconds, oldest first, in bits per second.
-     *
-     * @param second the newest one's number, which goes up by one every second: how far the chart
-     *     has moved since the last time
-     * @param down to the devices
-     * @param up from the devices
-     */
-    /**
      * Each minute's peak rate of the last 24 hours, oldest first, the minute under way last: what
      * {@link Snapshot#peakDown()} and {@link Snapshot#peakUp()} are the highest of.
      *
@@ -105,6 +97,14 @@ public final class ThroughputMeter {
 
     }
 
+    /**
+     * Each of the last {@link #LIVE_SECONDS} complete seconds, oldest first, in bits per second.
+     *
+     * @param second the newest one's number, which goes up by one every second: how far the chart
+     *     has moved since the last time
+     * @param down to the devices
+     * @param up from the devices
+     */
     public record Live(
             long second,
             List<Long> down,

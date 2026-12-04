@@ -110,9 +110,6 @@ public final class CounterHistory {
     }
 
     /**
-     * Moves the ring forward to {@code now}'s bucket, zeroing every bucket skipped.
-     */
-    /**
      * Puts back a {@link Snapshot} taken {@code elapsedMinutes} ago, as
      * {@link TrafficHistory#restore} does, with its totals since startup. A snapshot of another
      * number of series is left out.
@@ -135,6 +132,9 @@ public final class CounterHistory {
         }
     }
 
+    /**
+     * Moves the ring forward to {@code now}'s bucket, zeroing every bucket skipped.
+     */
     private void advance(
             final long now) {
         final long bucket = Math.floorDiv(now, TrafficHistory.BUCKET_MILLIS);

@@ -632,9 +632,6 @@ public final class VpnServer implements CuracaoComponent {
     }
 
     /**
-     * Every configured client's activity since startup, copied off the event loop.
-     */
-    /**
      * Each of {@code espresso.network.forwards}, with its use since startup.
      */
     public List<NetStack.ForwardStats> getForwardStats() throws Exception {
@@ -648,6 +645,9 @@ public final class VpnServer implements CuracaoComponent {
         return Ipv4.format(pool_.getGateway());
     }
 
+    /**
+     * Every configured client's activity since startup, copied off the event loop.
+     */
     public List<Activity.ClientSnapshot> getActivity() throws Exception {
         return loop_.call(() -> activity_.snapshot(), CALL_TIMEOUT_MILLIS);
     }

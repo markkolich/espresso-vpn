@@ -1056,9 +1056,6 @@ public final class NetStack {
     }
 
     /**
-     * A destination range never relayed, and why, as the device page says it.
-     */
-    /**
      * When a client at its flow limit was last logged, and how many flows it refused since.
      */
     private record FlowLimitLog(
@@ -1067,6 +1064,9 @@ public final class NetStack {
 
     }
 
+    /**
+     * A destination range never relayed, and why, as the device page says it.
+     */
     private record Blocked(
             Cidr range,
             String reason) {

@@ -91,9 +91,6 @@ public final class TrafficHistory {
     }
 
     /**
-     * Moves the ring forward to {@code now}'s bucket, zeroing every bucket skipped.
-     */
-    /**
      * Puts back a {@link Snapshot} taken {@code elapsedMinutes} ago (by the wall clock: the
      * monotonic one starts again with the process), each minute that much further back, and
      * what's now older than 24 hours left out.
@@ -128,6 +125,9 @@ public final class TrafficHistory {
         }
     }
 
+    /**
+     * Moves the ring forward to {@code now}'s bucket, zeroing every bucket skipped.
+     */
     private void advance(
             final long now) {
         final long bucket = Math.floorDiv(now, BUCKET_MILLIS);
