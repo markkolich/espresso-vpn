@@ -49,7 +49,7 @@ const open = computed(() => live.value || (view.value && view.value.openConnecti
             <tr v-for="r in open.refused" :key="`${r.protocol}-${r.destination}-${r.reason}`">
               <td class="label">{{ r.when }}</td>
               <td>{{ r.protocol }}</td>
-              <td><code>{{ r.destination }}</code><template v-if="r.host"> <span class="muted">{{ r.host }}</span></template></td>
+              <td><template v-if="r.host"><strong class="host">{{ r.host }}</strong><br><code class="muted">{{ r.destination }}</code></template><code v-else>{{ r.destination }}</code></td>
               <td>{{ r.reason }}</td>
               <td class="num">{{ r.count }}</td>
             </tr>

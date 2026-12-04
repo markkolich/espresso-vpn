@@ -68,7 +68,8 @@ h3 { margin: 16px 0 4px; font-size: 12px; color: var(--muted); text-transform: u
 .conns th.sorted { color: var(--fg); }
 .conns th.sorted::after { content: " \2195"; }
 .conns .num, .refused .num { text-align: right; white-space: nowrap; }
-.conns td { line-height: 1.35; }
+.conns td, .refused td { line-height: 1.35; }
+.refused .host { overflow-wrap: anywhere; }
 .conns strong { word-break: break-all; }
 .tcp-pill { border-color: var(--tcp); color: var(--tcp); }
 .udp-pill { border-color: var(--udp); color: var(--udp); }
