@@ -43,7 +43,7 @@ import static curacao.annotations.Route.Method.GET;
  * API, the Prometheus metrics and the static files gets this page, so the Vue router's
  * history-mode URLs ({@code /espresso/devices/iphone}, say) work on reload. Like the rest of the
  * admin API it listens on localhost, and devices on the VPN reach it through the gateway
- * ({@code http://192.168.3.1/espresso/}).
+ * ({@code http://10.77.0.1/espresso/}).
  */
 @Controller
 public final class Index {

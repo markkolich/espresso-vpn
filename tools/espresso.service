@@ -1,6 +1,5 @@
-# systemd unit for Espresso on the Raspberry Pi, following the /opt/<app> layout of beacon, kona,
-# onyx and unifi-rebooter there, and, as Kona does, running as its own unprivileged user, espresso,
-# not root:
+# systemd unit for Espresso, installed under /opt/espresso and running as its own unprivileged
+# user, espresso, not root:
 #
 #   sudo adduser --system --group --no-create-home --home /nonexistent espresso
 #   scp dist/espresso-vpn-0.1-runnable.jar foobar:/opt/espresso/      # once: ln -s it as latest.jar
@@ -17,7 +16,9 @@
 # To deploy a new build, scp the JAR over the old one and: sudo systemctl restart espresso
 [Unit]
 Description=Espresso VPN
-After=network.target kona.service
+# If DNS from devices goes to a resolver on this host (espresso.network.dns), add its unit here too,
+# so Espresso starts after it.
+After=network.target
 
 [Service]
 User=espresso
@@ -32,10 +33,9 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
-# Java 25 (the code targets 21), installed under /opt/espresso/java the way Onyx bundles its own
-# (the system /usr/bin/java is 11). Port 8083 on the Pi: Onyx, unifi-rebooter and beacon have 8080-8082.
-# In development Espresso runs on the default, 8080. The admin API stays on localhost.
-ExecStart=/opt/espresso/java/latest/bin/java -Xms64m -Xmx256m -Dconfig.file=/opt/espresso/espresso.conf -jar /opt/espresso/latest.jar --port 8083
+# Java 21 or later, installed under /opt/espresso/java so it doesn't depend on the system's. The
+# admin API listens on 8080 (--port changes it) and stays on localhost.
+ExecStart=/opt/espresso/java/latest/bin/java -Xms64m -Xmx256m -Dconfig.file=/opt/espresso/espresso.conf -jar /opt/espresso/latest.jar
 KillMode=process
 Restart=on-failure
 RestartPreventExitStatus=255

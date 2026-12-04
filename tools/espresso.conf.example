@@ -1,6 +1,6 @@
-# Espresso config for the Raspberry Pi, installed as /opt/espresso/espresso.conf (owner root,
-# group espresso, mode 0640: Espresso, running as espresso, reads it but can't change it, and no
-# one else can read it). It holds every device's pre-shared key.
+# An example Espresso config, installed as /opt/espresso/espresso.conf (owner root, group
+# espresso, mode 0640: Espresso, running as espresso, reads it but can't change it, and no one
+# else can read it). It holds every device's pre-shared key.
 include "application"
 
 espresso {
@@ -10,54 +10,48 @@ espresso {
     bind = "0.0.0.0:500"
     nat-t-bind = "0.0.0.0:4500"
 
-    # What phones connect to and expect us to identify as. Prefer the DNS name beacon keeps
-    # pointed at the WAN IP: Libreswan's leftid is the bare IP, which breaks profiles whenever
-    # the IP changes.
+    # What phones connect to and expect us to identify as. Prefer a DNS name kept pointed at the
+    # public IP over the bare IP, which breaks profiles whenever the IP changes.
     server-id = "<public IP or DNS name>"
   }
 
   network {
-    # Libreswan's xauth-psk rightaddresspool, which Espresso replaces: 192.168.3.1 is the
-    # gateway, phones get 192.168.3.2 and up.
-    pool = "192.168.3.0/24"
-    # The home network's resolver (Libreswan's modecfgdns): Kona on this Pi, forwarding to
-    # NextDNS, so VPN clients get the same filtering as at home.
-    dns = "192.168.1.10:53"
-    # Name each device in its DNS (EDNS Client Subnet, its VPN address), so Kona can show each VPN
-    # device's queries apart instead of all of them as this Pi's; Kona lists this Pi in
-    # kona.dns.client-subnet-from.
+    # The VPN's own addresses: 10.77.0.1 is the gateway, phones get 10.77.0.2 and up.
+    pool = "10.77.0.0/24"
+    # The home network's resolver, so VPN clients get the same DNS (and any filtering) as at home.
+    dns = "192.168.0.53:53"
+    # Name each device in its DNS (EDNS Client Subnet, its VPN address), so a resolver that
+    # reads it can show each VPN device's queries apart instead of all of them as the server's.
     dns-client-subnet = true
-    # The status page from a device on the VPN: http://192.168.3.1/espresso/ (on by default).
-    # At most 2 of the Pi's 4 cores for the tunnel: the main thread plus one encrypting, leaving
-    # the rest for Onyx and the other services.
+    # The status page from a device on the VPN: http://10.77.0.1/espresso/ (on by default).
+    # The main thread plus one encrypting, leaving the server's other cores for other work.
     threads = 2
 
-    # The Pi's own pages, for every device on the VPN, at http://192.168.3.1:<port>/<path>.
+    # Pages served on the server itself, for every device on the VPN, at
+    # http://10.77.0.1:<port>/<path>.
     forwards = [
-      { port = 8081, to = "127.0.0.1:8081", name = "unifi-rebooter", path = "/unifi-rebooter/" }
-      { port = 8082, to = "127.0.0.1:8082", name = "Beacon", path = "/beacon/" }
-      { port = 8084, to = "127.0.0.1:8084", name = "Kona", path = "/kona/" }
+      { port = 8081, to = "127.0.0.1:8081", name = "Dashboard", path = "/" }
     ]
   }
 
   profile {
-    # What device profiles ask for. ChaCha20-Poly1305 measured 4.5x faster than AES-256-GCM on
-    # the Pi (CryptoBench: 200 vs 45 Mbit/s). After changing it, download and reinstall each
-    # device's profile; profiles already installed keep working either way.
+    # What device profiles ask for. On a server without AES instructions ChaCha20-Poly1305 is
+    # several times faster than AES-256-GCM (measure with tools/CryptoBench.java). After changing
+    # it, download and reinstall each device's profile; profiles already installed keep working
+    # either way.
     encryption = "ChaCha20-Poly1305"
 
-    # Bring the VPN back by itself after it drops, e.g. when the Pi or Espresso restarts, and
+    # Bring the VPN back by itself after it drops, e.g. when the server or Espresso restarts, and
     # notice a restart within a minute or so of the tunnel going quiet.
     on-demand = true
     dead-peer-detection = "High"
   }
 
-  # One entry per device: each replaces one of Libreswan's xauth or L2TP logins. With Espresso
-  # running, on the Pi (the admin API is on port 8083 there):
-  #   curl http://localhost:8083/espresso/api/v1/psk
-  #   curl -o iphone.mobileconfig http://localhost:8083/espresso/api/v1/clients/iphone/mobileconfig
+  # One entry per device. With Espresso running, on the server (the admin API stays on localhost):
+  #   curl http://localhost:8080/espresso/api/v1/psk
+  #   curl -o iphone.mobileconfig http://localhost:8080/espresso/api/v1/clients/iphone/mobileconfig
   clients = [
-    { id = "iphone", psk = "<curl http://localhost:8083/espresso/api/v1/psk>" }
+    { id = "iphone", psk = "<curl http://localhost:8080/espresso/api/v1/psk>" }
   ]
 
   state {

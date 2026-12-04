@@ -51,7 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
  * With network.dns-client-subnet, DNS a device sends the gateway names the device, by VPN
- * address, in an EDNS Client Subnet option, so the resolver (Kona, on the Pi) can tell devices
+ * address, in an EDNS Client Subnet option, so the resolver can tell devices
  * apart; and an OPT record Espresso added for it is taken out of the answer again. The resolver
  * here records each query and answers by echoing it back as a response, as one that supports the
  * option may.
@@ -110,7 +110,7 @@ public final class ClientSubnetEndToEndTest extends AbstractEndToEndTest {
             phone.connect("bob@example.com", "bob-test-key-0123456789abcdef");
             final int device = phone.getVirtualIp();
             // Naming another device: it mustn't pass for one.
-            final byte[] query = query(0x4343, 4096, ecs(Ipv4.parse("192.168.2.99")));
+            final byte[] query = query(0x4343, 4096, ecs(Ipv4.parse("10.77.0.99")));
             phone.sendPacket(udp(device, 40001, GATEWAY, DNS_PORT, query));
 
             final byte[] seen = received_.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS);

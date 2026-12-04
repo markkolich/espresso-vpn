@@ -57,7 +57,7 @@ public final class TrafficSelectorNarrowingTest {
     @Test
     public void narrowsToTheOverlapAndKeepsProtocolAndPorts() {
         final TrafficSelector offered = new TrafficSelector(TsPayload.TS_IPV4_ADDR_RANGE, 6, 443, 443,
-                Ipv4.toBytes(Ipv4.parse("192.168.1.128")), Ipv4.toBytes(Ipv4.parse("192.168.2.10")));
+                Ipv4.toBytes(Ipv4.parse("192.168.1.128")), Ipv4.toBytes(Ipv4.parse("192.168.4.10")));
         final TsPayload tsr = IkeResponder.narrowResponder(new TsPayload(ImmutableList.of(offered)),
                 ImmutableList.of(Cidr.parse("192.168.1.0/24"), Cidr.parse("10.0.0.0/8"))).orElseThrow();
         assertEquals(1, tsr.selectors().size());

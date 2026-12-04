@@ -63,7 +63,6 @@ async function setEnabled(event) {
           <span>{{ device.enabled ? 'Enabled' : 'Disabled' }}</span>
         </label>
         <span v-if="!device.enabled" class="warn">Refused, even with the right keys, until you enable it again or Espresso restarts.</span>
-        <span v-else class="muted">Disabling it disconnects it now and refuses it until it's enabled again or Espresso restarts.</span>
       </p>
       <p v-if="saveError" class="warnings">{{ saveError }}</p>
       <p class="sub"><template v-if="device.connected">Connected for {{ device.connectedFor }} from <code>{{ device.peer }}</code> as <code>{{ device.virtualIp }}</code></template><template v-else-if="!device.enabled">Disabled, not connected</template><template v-else>Not connected</template> &middot; <a :href="links.mobileconfig(id)">{{ id }}.mobileconfig</a></p>

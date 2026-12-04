@@ -73,7 +73,7 @@ public final class EspressoNetworkConfigTest {
     private static List<NetStack.Forward> forwards(
             final String hocon) {
         return EspressoNetworkConfig.parseForwards(ConfigFactory.parseString("forwards = " + hocon)
-                .getConfigList("forwards"), Cidr.parse("192.168.3.0/24"));
+                .getConfigList("forwards"), Cidr.parse("10.77.0.0/24"));
     }
 
     @Test
@@ -88,13 +88,13 @@ public final class EspressoNetworkConfigTest {
 
     @Test
     public void parsesForwardsToLoopbackAndPrivateNetworks() {
-        final List<NetStack.Forward> forwards = forwards("[{ port = 8084, to = \"127.0.0.1:8084\", name = \"Kona\","
-                + " path = \"/kona/\" }, { port = 8443, to = \" 192.168.1.1:443 \", clients = [\"foobar\"] },"
+        final List<NetStack.Forward> forwards = forwards("[{ port = 8084, to = \"127.0.0.1:8084\", name = \"Wiki\","
+                + " path = \"/wiki/\" }, { port = 8443, to = \" 192.168.0.1:443 \", clients = [\"foobar\"] },"
                 + " { port = 8085, to = \"192.168.100.1:443\", path = \"/\", https = true }]");
         assertEquals(3, forwards.size());
-        assertEquals(new NetStack.Forward(8084, new InetSocketAddress("127.0.0.1", 8084), ImmutableSet.of(), "Kona",
-                "/kona/", false), forwards.get(0));
-        assertEquals(new NetStack.Forward(8443, new InetSocketAddress("192.168.1.1", 443), ImmutableSet.of("foobar"),
+        assertEquals(new NetStack.Forward(8084, new InetSocketAddress("127.0.0.1", 8084), ImmutableSet.of(), "Wiki",
+                "/wiki/", false), forwards.get(0));
+        assertEquals(new NetStack.Forward(8443, new InetSocketAddress("192.168.0.1", 443), ImmutableSet.of("foobar"),
                 null, null, false), forwards.get(1));
         assertEquals(new NetStack.Forward(8085, new InetSocketAddress("192.168.100.1", 443), ImmutableSet.of(), null,
                 "/", true), forwards.get(2));
@@ -106,7 +106,7 @@ public final class EspressoNetworkConfigTest {
         for (final String bad : ImmutableList.of(
                 "[{ port = 8084, to = \"8.8.8.8:53\" }]",
                 "[{ port = 8084, to = \"169.254.169.254:80\" }]",
-                "[{ port = 8084, to = \"192.168.3.5:80\" }]",
+                "[{ port = 8084, to = \"10.77.0.5:80\" }]",
                 "[{ port = 8084, to = \"224.0.0.1:80\" }]",
                 "[{ port = 53, to = \"127.0.0.1:5353\" }]",
                 "[{ port = 80, to = \"127.0.0.1:8080\" }]",

@@ -47,7 +47,7 @@ public final class FormatsTest {
 
     @Test
     public void formatsAddresses() {
-        assertEquals("192.168.1.10:53", Formats.address(new InetSocketAddress("192.168.1.10", 53)));
+        assertEquals("192.168.0.53:53", Formats.address(new InetSocketAddress("192.168.0.53", 53)));
         assertEquals("[::]:500", Formats.address(new InetSocketAddress("::", 500)));
     }
 

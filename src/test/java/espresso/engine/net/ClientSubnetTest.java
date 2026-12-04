@@ -43,7 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public final class ClientSubnetTest {
 
-    private static final int DEVICE = Ipv4.parse("192.168.2.2");
+    private static final int DEVICE = Ipv4.parse("10.77.0.2");
     private static final int OPT = 41;
     private static final byte[] COOKIE = {0, 10, 0, 8, 1, 2, 3, 4, 5, 6, 7, 8};
 
@@ -67,7 +67,7 @@ public final class ClientSubnetTest {
         assertEquals(OPT, u16(sent, opt + 1));
         assertEquals(512, u16(sent, opt + 3), "no more than a query without EDNS accepts");
         assertEquals(0, u16(sent, opt + 5) | u16(sent, opt + 7), "no DO bit, version 0");
-        assertArrayEquals(ecs(192, 168, 2, 2), Arrays.copyOfRange(sent, opt + 11, sent.length));
+        assertArrayEquals(ecs(10, 77, 0, 2), Arrays.copyOfRange(sent, opt + 11, sent.length));
         assertEquals(12, u16(sent, opt + 9));
     }
 
@@ -85,7 +85,7 @@ public final class ClientSubnetTest {
         final int opt = OPT_OFFSET;
         assertEquals(4096, u16(sent, opt + 3));
         assertEquals(0x8000, u16(sent, opt + 7), "the DO bit kept");
-        assertArrayEquals(Bytes.concat(COOKIE, ecs(192, 168, 2, 2)), Arrays.copyOfRange(sent, opt + 11, sent.length));
+        assertArrayEquals(Bytes.concat(COOKIE, ecs(10, 77, 0, 2)), Arrays.copyOfRange(sent, opt + 11, sent.length));
         assertEquals(COOKIE.length + 12, u16(sent, opt + 9));
     }
 

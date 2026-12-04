@@ -33,8 +33,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 public final class HostnamesTest {
 
-    private static final int CLIENT = Ipv4.parse("192.168.3.2");
-    private static final int OTHER_CLIENT = Ipv4.parse("192.168.3.3");
+    private static final int CLIENT = Ipv4.parse("10.77.0.2");
+    private static final int OTHER_CLIENT = Ipv4.parse("10.77.0.3");
 
     @Test
     public void remembersNamesPerClientUntilItIsGone() {

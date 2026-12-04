@@ -124,7 +124,7 @@ public final class NetStackTest {
         assertTrue(stack_.isInternet(Ipv4.parse("172.32.0.1")));
         // The gateway's DNS and admin API are on this host.
         assertFalse(stack_.isInternet(Ipv4.parse("10.99.0.1")));
-        assertFalse(stack_.isInternet(Ipv4.parse("192.168.1.10")));
+        assertFalse(stack_.isInternet(Ipv4.parse("192.168.0.53")));
         assertFalse(stack_.isInternet(Ipv4.parse("10.1.2.3")));
         assertFalse(stack_.isInternet(Ipv4.parse("172.16.5.5")));
         assertFalse(stack_.isInternet(Ipv4.parse("100.64.0.1")));

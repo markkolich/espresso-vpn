@@ -22,7 +22,7 @@ h3 { margin: 16px 0 4px; font-size: 12px; color: var(--muted); text-transform: u
 .src { border-color: var(--accent); color: var(--accent); }
 .pill.disabled { border-color: var(--warn); color: var(--warn); }
 .device.disabled .device-head strong { color: var(--muted); }
-.enable { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 16px; font-size: 13px; }
+.enable { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 14px 0 16px; font-size: 13px; }
 .switch { position: relative; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; font-weight: 600; font-size: 14px; }
 .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
 .switch .track { position: relative; width: 36px; height: 20px; border-radius: 10px; background: var(--line); transition: background .15s; }

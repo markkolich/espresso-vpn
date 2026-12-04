@@ -72,13 +72,13 @@ public interface NetworkConfig {
 
     /**
      * Whether devices on the VPN reach the admin API and status page at the gateway's port 80,
-     * e.g. {@code http://192.168.3.1/espresso/}.
+     * e.g. {@code http://10.77.0.1/espresso/}.
      */
     boolean isAdminEnabled();
 
     /**
      * The gateway's TCP ports relayed to fixed destinations ({@code espresso.network.forwards}),
-     * e.g. {@code 192.168.3.1:8084} to Kona's {@code 127.0.0.1:8084}; empty for none.
+     * e.g. {@code 10.77.0.1:8081} to a page on the server's {@code 127.0.0.1:8081}; empty for none.
      */
     List<NetStack.Forward> getForwards();
 

@@ -49,7 +49,7 @@ public enum EncryptionAlgorithm {
      * ChaCha20-Poly1305 (RFC 7634, for IKE and ESP); an AEAD with a 16 byte tag, the same layout
      * as AES-GCM: a 256-bit key followed by a 4 byte salt, and an 8 byte IV. It has no Key Length
      * attribute. It uses only 32-bit integer arithmetic, so on CPUs without AES instructions
-     * (a Raspberry Pi) it is much faster than AES-GCM.
+     * (many ARM boards) it is much faster than AES-GCM.
      */
     CHACHA20_POLY1305(28, true, 8, 4, 4);
 

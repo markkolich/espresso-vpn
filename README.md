@@ -93,8 +93,9 @@ The HTTP admin API listens on http://localhost:8080/espresso (`--host` and `--po
 Activity, traffic history and metrics are kept in memory, bounded per client (24 hours of traffic and
 latency, the last 100 events). With `espresso.state.dir` set, they're also saved there every minute and
 when Espresso stops, as `espresso.state.json` (`jq` reads it), and read back when it starts, moved on by
-the time it was down: a restart or a deploy picks up where it left off. On the Pi that's `/run/espresso`,
-a RAM disk systemd keeps for Espresso across restarts and clears on reboot; in development, `~/.espresso`.
+the time it was down: a restart or a deploy picks up where it left off. Under `tools/espresso.service`
+that's `/run/espresso`, a RAM disk systemd keeps for Espresso across restarts and clears on reboot; in
+development, `~/.espresso`.
 Without it, everything starts again from zero when Espresso restarts, which Prometheus treats as a counter
 reset. Failed logins with identities that aren't configured clients share one log, so strangers can't make
 it grow.
@@ -113,13 +114,13 @@ turn this off: `espresso.network.admin.enabled = false`.
 ### Forwarding
 
 The gateway can relay more of its TCP ports to services on the server's loopback or the local network,
-so a device on the VPN reaches, say, a web page that listens on `127.0.0.1:8084` at
-`http://<gateway>:8084/`, without opening a port anywhere:
+so a device on the VPN reaches, say, a web page that listens on `127.0.0.1:8081` at
+`http://<gateway>:8081/`, without opening a port anywhere:
 
 ```hocon
 espresso.network.forwards = [
-  { port = 8084, to = "127.0.0.1:8084", name = "Kona", path = "/kona/" }
-  { port = 8443, to = "192.168.1.1:443", path = "/", https = true, clients = ["iphone"] }
+  { port = 8081, to = "127.0.0.1:8081", name = "Dashboard", path = "/" }
+  { port = 8443, to = "192.168.0.1:443", path = "/", https = true, clients = ["iphone"] }
 ]
 ```
 
@@ -147,8 +148,8 @@ espresso {
   }
 
   network {
-    pool = "192.168.3.0/24"         # phones get .2 and up; .1 is the gateway
-    dns = "192.168.1.10:53"         # where DNS from phones is forwarded
+    pool = "10.77.0.0/24"           # phones get .2 and up; .1 is the gateway
+    dns = "192.168.0.53:53"         # where DNS from phones is forwarded
   }
 
   clients = [
@@ -159,8 +160,8 @@ espresso {
 
 ### Choosing the encryption
 
-Profiles ask for ChaCha20-Poly1305 by default. On a server without AES instructions, such as a
-Raspberry Pi, it is several times faster than AES-256-GCM; on a server with them, AES-256-GCM may win.
+Profiles ask for ChaCha20-Poly1305 by default. On a server without AES instructions, such as many ARM
+boards, it is several times faster than AES-256-GCM; on a server with them, AES-256-GCM may win.
 Measure on the server itself:
 
     java tools/CryptoBench.java
@@ -173,7 +174,7 @@ Espresso runs the whole tunnel on one thread by default. `espresso.network.threa
 onto a second thread, so a device can use two cores; more threads let several devices spread further.
 Each device's tunnel stays on one encryption thread, so its packets stay in order.
 
-On 64-bit Linux (x86-64, or ARM such as a Raspberry Pi with a 64-bit JVM) Espresso uses Netty's
+On 64-bit Linux (x86-64, or ARM with a 64-bit JVM) Espresso uses Netty's
 native epoll transport: it receives up to 16 ESP datagrams per system call (`recvmmsg`), sends a
 burst in one (`sendmmsg`), and hands the kernel runs of full-size ESP to split itself (UDP GSO,
 Linux 4.18+); elsewhere it uses NIO. The log says which (`Sockets use the epoll (recvmmsg, UDP GSO)
@@ -186,7 +187,7 @@ By default everything from a device goes through the VPN. To send only some netw
 for example just your home network, list them:
 
 ```hocon
-espresso.network.routes = ["192.168.1.0/24"]
+espresso.network.routes = ["192.168.0.0/24"]
 ```
 
 Everything else then goes straight out of the device. Espresso hands these to the device as IKEv2
@@ -255,7 +256,8 @@ curl -X DELETE http://localhost:8080/espresso/api/v1/clients/iphone/disabled   #
 Espresso doesn't tell the device: it notices within its dead peer detection interval, or sooner on
 its next packet. With the kill switch and Connect On Demand both on, a disabled device has no internet
 at all until it's enabled again or Connect On Demand is turned off on it. Disabling the device you're
-reading the page through ends your session, so enable it again from another device or from the Pi.
+reading the page through ends your session, so enable it again from another device or from a shell
+on the server (above).
 The switch only works from a page opened at an IP address or `localhost`.
 
 ### Ports and privileges

@@ -34,7 +34,7 @@ import java.security.SecureRandom;
 /**
  * Measures, on this machine's JVM, how fast each cipher Espresso supports encrypts and decrypts
  * full-size VPN packets, the way Espresso uses them (re-initialized per packet). Use it to choose
- * {@code espresso.profile.encryption} on a server without AES instructions, such as a Raspberry Pi:
+ * {@code espresso.profile.encryption} on a server without AES instructions, such as many ARM boards:
  *
  * <pre>
  *   /opt/espresso/java/latest/bin/java tools/CryptoBench.java

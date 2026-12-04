@@ -436,9 +436,9 @@ public final class View {
      * One of the gateway's forwards on the Forwarding page.
      *
      * @param name what it's called, or where it goes when it has no name
-     * @param gateway where devices on the VPN connect, e.g. "192.168.3.1:8084"
-     * @param to where it goes, e.g. "127.0.0.1:8084"
-     * @param link a link to open it, e.g. "http://192.168.3.1:8084/kona/" (https:// for a forward
+     * @param gateway where devices on the VPN connect, e.g. "10.77.0.1:8081"
+     * @param to where it goes, e.g. "127.0.0.1:8081"
+     * @param link a link to open it, e.g. "http://10.77.0.1:8081/" (https:// for a forward
      *     to TLS), when it has a path; null otherwise
      * @param devices the devices it's for, e.g. "Every device"
      * @param open its connections open now
@@ -461,7 +461,7 @@ public final class View {
      * The Forwarding page: the gateway's ports relayed to services on this host or the local
      * network, in the order configured.
      *
-     * @param gateway the gateway's address inside the tunnel, e.g. "192.168.3.1"
+     * @param gateway the gateway's address inside the tunnel, e.g. "10.77.0.1"
      * @param forwards the forwards; empty for none
      */
     public record Forwarding(

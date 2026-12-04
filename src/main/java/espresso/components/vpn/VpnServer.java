@@ -688,7 +688,7 @@ public final class VpnServer implements CuracaoComponent {
     }
 
     /**
-     * The gateway's address inside the tunnel, e.g. 192.168.3.1.
+     * The gateway's address inside the tunnel, e.g. 10.77.0.1.
      */
     public String getGatewayAddress() {
         return Ipv4.format(pool_.getGateway());
