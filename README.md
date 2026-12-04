@@ -239,6 +239,23 @@ profile. The status page shows which connections are post-quantum.
 
 To revoke a device, delete its entry and restart.
 
+### Disabling a device
+
+Each device's page has an Enabled/Disabled switch. Disabling disconnects the device at once and refuses it, even with
+the right keys, until you enable it again or Espresso restarts; nothing is saved. A disabled device is
+marked Disabled on its page, on the Devices page and on the overview. Its activity log shows that it
+was disabled and then nothing more (not its tries to reconnect) until it's enabled again. From a shell:
+
+```
+curl -X PUT http://localhost:8080/espresso/api/v1/clients/iphone/disabled      # disable
+curl -X DELETE http://localhost:8080/espresso/api/v1/clients/iphone/disabled   # enable again
+```
+
+Espresso doesn't tell the device: it notices within its dead peer detection interval, or sooner on
+its next packet. Disabling the device you're reading the page through ends your session, so enable
+it again from another device or from the Pi. The switch only works from a page opened at an IP
+address or `localhost`.
+
 ### Ports and privileges
 
 iOS sends IKE to UDP 500, then moves to UDP 4500. On Linux, binding ports below 1024 needs root or

@@ -96,7 +96,9 @@ public final class Activity implements IkeResponder.Listener {
         TIMED_OUT,
         REPLACED,
         MOVED,
-        AUTH_FAILED
+        AUTH_FAILED,
+        DISABLED,
+        ENABLED
     }
 
     /**
@@ -222,6 +224,7 @@ public final class Activity implements IkeResponder.Listener {
         private long connections_;
         private long authFailures_;
         private long open_;
+        private boolean disabled_;
 
         private Client(
                 final String id,
@@ -379,7 +382,9 @@ public final class Activity implements IkeResponder.Listener {
         final Client client = clients_.get(identity);
         if (client != null) {
             client.authFailures_++;
-            log(client.events_, client.id_, Kind.AUTH_FAILED, peer, "wrong key");
+            if (!client.disabled_) {
+                log(client.events_, client.id_, Kind.AUTH_FAILED, peer, "wrong key");
+            }
         } else {
             unknownAuthFailures_++;
             log(unknown_, Logs.safe(identity), Kind.AUTH_FAILED, peer, "unknown identity");
@@ -396,8 +401,41 @@ public final class Activity implements IkeResponder.Listener {
                 case DISCONNECTED -> Kind.DISCONNECTED;
                 case TIMED_OUT -> Kind.TIMED_OUT;
                 case REPLACED -> Kind.REPLACED;
+                // Its DISABLED event says so (see disabled).
+                case DISABLED -> null;
             };
-            log(client.events_, client.id_, kind, sa.getPeer(), "");
+            if (kind != null) {
+                log(client.events_, client.id_, kind, sa.getPeer(), "");
+            }
+        }
+    }
+
+    /**
+     * A client was disabled from its page: one DISABLED event, and then nothing logged for it
+     * (its tries to connect, failed logins) until it is {@link #enabled}. Failed logins are still
+     * counted.
+     *
+     * @param disconnected how many of its IKE SAs disabling it closed
+     */
+    public void disabled(
+            final String identity,
+            final int disconnected) {
+        final Client client = clients_.get(identity);
+        if (client != null) {
+            log(client.events_, client.id_, Kind.DISABLED, null, disconnected > 0 ? "disconnected" : "");
+            client.disabled_ = true;
+        }
+    }
+
+    /**
+     * A client was enabled again from its page: logged, and logging for it resumes.
+     */
+    public void enabled(
+            final String identity) {
+        final Client client = clients_.get(identity);
+        if (client != null) {
+            client.disabled_ = false;
+            log(client.events_, client.id_, Kind.ENABLED, null, "");
         }
     }
 

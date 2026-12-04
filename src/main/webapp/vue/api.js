@@ -16,8 +16,8 @@ export class ApiError extends Error {
   }
 }
 
-async function get(path) {
-  const response = await fetch(base + path, { cache: 'no-store' });
+async function request(method, path) {
+  const response = await fetch(base + path, { method, cache: 'no-store' });
   const text = await response.text();
   let json = null;
   try {
@@ -31,6 +31,8 @@ async function get(path) {
   return json;
 }
 
+const get = (path) => request('GET', path);
+
 const id = (deviceId) => encodeURIComponent(deviceId);
 
 export const api = {
@@ -43,6 +45,8 @@ export const api = {
   forwarding: () => get('/forwarding'),
   config: () => get('/config'),
   diagnostics: () => get('/diagnostics'),
+  // Disabled, a device is disconnected and refused until it's enabled again or Espresso restarts.
+  setEnabled: (deviceId, enabled) => request(enabled ? 'DELETE' : 'PUT', `/clients/${id(deviceId)}/disabled`),
 };
 
 // Links that leave the app: the JSON itself, profiles to download, and the Prometheus metrics.

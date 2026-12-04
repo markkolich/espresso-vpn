@@ -45,6 +45,18 @@ public record ClientsResponse(
 
     }
 
+    /**
+     * A client disabled or enabled.
+     *
+     * @param id the client identity
+     * @param enabled whether it may connect now
+     */
+    public record Enabled(
+            String id,
+            boolean enabled) {
+
+    }
+
     public record Error(
             String error) {
 

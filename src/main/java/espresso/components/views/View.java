@@ -129,6 +129,8 @@ public final class View {
      * A configured device, with what it is doing now and has done since startup.
      *
      * @param id the device's identity
+     * @param enabled whether it may connect: false once disabled on its page, until enabled again
+     *     or Espresso restarts
      * @param connected whether it has an established SA right now
      * @param postQuantum whether that SA has a post-quantum preshared key mixed in
      * @param virtualIp its tunnel address while connected, else "-"
@@ -155,6 +157,7 @@ public final class View {
      */
     public record Device(
             String id,
+            boolean enabled,
             boolean connected,
             boolean postQuantum,
             String virtualIp,

@@ -200,7 +200,7 @@ public final class Views {
                     final long[] day = Charts.dayTotals(client.traffic());
                     final LatencyHistory.Snapshot latency = client.latency();
                     final LatencyHistory.Snapshot internet = client.internetLatency();
-                    return new View.Device(client.id(), sa.isPresent(),
+                    return new View.Device(client.id(), vpnServer_.isEnabled(client.id()), sa.isPresent(),
                             sa.map(VpnServer.SaView::postQuantum).orElse(false),
                             sa.map(VpnServer.SaView::virtualIp).orElse("-"),
                             sa.map(s -> Formats.peer(s.peer())).orElse("-"),
@@ -420,36 +420,28 @@ public final class Views {
 
     private static View.Event toEvent(
             final Activity.Event event) {
-        final String what;
-        final String style;
-        switch (event.kind()) {
-            case CONNECTED -> {
-                what = "connected";
-                style = "ok";
-            }
-            case DISCONNECTED -> {
-                what = "disconnected";
-                style = "muted";
-            }
-            case TIMED_OUT -> {
-                what = "timed out";
-                style = "warn";
-            }
-            case REPLACED -> {
-                what = "replaced by a new connection";
-                style = "muted";
-            }
-            case MOVED -> {
-                what = "moved";
-                style = "muted";
-            }
-            default -> {
-                what = "authentication failed";
-                style = "warn";
-            }
-        }
-        return new View.Event(EVENT_TIME.format(event.time()), event.client(), what, style, event.peer(),
-                event.detail());
+        // Exhaustive, with no default: a new Kind must be given its words here.
+        final EventLabel label = switch (event.kind()) {
+            case CONNECTED -> new EventLabel("connected", "ok");
+            case DISCONNECTED -> new EventLabel("disconnected", "muted");
+            case TIMED_OUT -> new EventLabel("timed out", "warn");
+            case REPLACED -> new EventLabel("replaced by a new connection", "muted");
+            case MOVED -> new EventLabel("moved", "muted");
+            case AUTH_FAILED -> new EventLabel("authentication failed", "warn");
+            case DISABLED -> new EventLabel("disabled", "warn");
+            case ENABLED -> new EventLabel("enabled", "ok");
+        };
+        return new View.Event(EVENT_TIME.format(event.time()), event.client(), label.what(), label.style(),
+                event.peer(), event.detail());
+    }
+
+    /**
+     * How an event reads in a log: what happened, and its CSS class.
+     */
+    private record EventLabel(
+            String what,
+            String style) {
+
     }
 
 }

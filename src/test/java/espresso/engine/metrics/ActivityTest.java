@@ -134,6 +134,42 @@ public final class ActivityTest {
         assertEquals("from 198.51.100.1:4500", foo.events().get(1).detail());
     }
 
+    /**
+     * Disabling is one event, saying whether it cut a connection; nothing else is logged for the
+     * device until it is enabled again (failed logins are still counted), then logging resumes.
+     */
+    @Test
+    public void logsNothingWhileDisabled() {
+        final IkeSa sa = sa("foo");
+        activity_.connected(sa);
+        activity_.closed(sa, IkeResponder.Closed.DISABLED);
+        activity_.disabled("foo", 1);
+        for (int i = 0; i < 3 * Activity.MAX_EVENTS; i++) {
+            activity_.authenticationFailed("foo", PEER);
+        }
+        activity_.enabled("foo");
+        activity_.authenticationFailed("foo", PEER);
+        activity_.disabled("nobody", 0);
+        activity_.enabled("nobody");
+
+        final Activity.ClientSnapshot foo = activity_.snapshot("foo").orElseThrow();
+        final List<Activity.Kind> expected = ImmutableList.of(Activity.Kind.AUTH_FAILED, Activity.Kind.ENABLED,
+                Activity.Kind.DISABLED, Activity.Kind.CONNECTED);
+        assertEquals(expected,
+                foo.events().stream().map(Activity.Event::kind).collect(ImmutableList.toImmutableList()));
+        assertEquals("disconnected", foo.events().get(2).detail());
+        assertEquals("-", foo.events().get(2).peer());
+        assertEquals(3L * Activity.MAX_EVENTS + 1, foo.authFailures());
+        assertEquals(0L, activity_.getUnknownAuthFailures());
+        assertEquals(4, activity_.recentEvents(Integer.MAX_VALUE).size());
+    }
+
+    @Test
+    public void disablingADeviceNotConnectedSaysNothingMore() {
+        activity_.disabled("foo", 0);
+        assertEquals("", activity_.snapshot("foo").orElseThrow().events().get(0).detail());
+    }
+
     @Test
     public void unknownIdentitiesShareOneBoundedLog() {
         activity_.authenticationFailed("foo", PEER);

@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { api, links } from '../api.js';
 import { LIVE_REFRESH_MILLIS, PAGE_REFRESH_MILLIS, usePoll } from '../poll.js';
@@ -12,13 +12,40 @@ import TrafficChart from '../components/TrafficChart.vue';
 // The router remounts this view for each device (App.vue keys it by path), so the id is fixed.
 const id = useRoute().params.id;
 
-const { data: view, error } = usePoll(() => api.device(id), PAGE_REFRESH_MILLIS);
+const { data: view, error, reload } = usePoll(() => api.device(id), PAGE_REFRESH_MILLIS);
 // The open connections refresh on their own, faster; until their first load, the page's copy.
 const { data: live } = usePoll(() => api.connections(id), LIVE_REFRESH_MILLIS, { report: false });
 
 const missing = computed(() => error.value && error.value.status === 404);
 const device = computed(() => view.value && view.value.device);
 const open = computed(() => live.value || (view.value && view.value.openConnections));
+
+// Disabling and enabling the device: the switch shows the server's state, so a refusal (or a
+// cancel) leaves it where it was, and the page reloads to show what changed.
+const saving = ref(false);
+const saveError = ref(null);
+
+async function setEnabled(event) {
+  const enabled = event.target.checked;
+  event.target.checked = !enabled;
+  if (!enabled && !window.confirm(`Disable ${id}? It's disconnected now and refused until you enable it again or Espresso restarts. With the kill switch on, ${id} has no internet at all until you enable it again (or turn off Connect On Demand on it). If you're reading this over ${id}'s VPN connection, you'll lose this page.`)) {
+    return;
+  }
+  saving.value = true;
+  saveError.value = null;
+  try {
+    // Shown at once: a refresh already under way may have loaded the state from before.
+    const result = await api.setEnabled(id, enabled);
+    if (view.value) {
+      view.value.device.enabled = result.enabled;
+    }
+  } catch (e) {
+    saveError.value = e.message;
+  } finally {
+    saving.value = false;
+  }
+  await reload();
+}
 </script>
 
 <template>
@@ -27,9 +54,19 @@ const open = computed(() => live.value || (view.value && view.value.openConnecti
     <p class="sub">No device <code>{{ id }}</code> in <code>espresso.clients</code>. <router-link :to="{ name: 'devices' }">All devices</router-link></p>
   </template>
   <template v-else>
-    <h1><span :class="['dot', { on: device && device.connected }]"></span>{{ id }} <span v-if="device && device.postQuantum" class="pill pq" title="Post-quantum preshared key">PQ</span></h1>
+    <h1><span :class="['dot', { on: device && device.connected }]"></span>{{ id }} <span v-if="device && device.postQuantum" class="pill pq" title="Post-quantum preshared key">PQ</span> <span v-if="device && !device.enabled" class="pill disabled" title="Refused until enabled again or Espresso restarts">Disabled</span></h1>
     <PageState :data="view" :error="error">
-      <p class="sub"><template v-if="device.connected">Connected for {{ device.connectedFor }} from <code>{{ device.peer }}</code> as <code>{{ device.virtualIp }}</code></template><template v-else>Not connected</template> &middot; <a :href="links.mobileconfig(id)">{{ id }}.mobileconfig</a></p>
+      <p class="enable">
+        <label class="switch">
+          <input type="checkbox" role="switch" :checked="device.enabled" :disabled="saving" @change="setEnabled">
+          <span class="track"></span>
+          <span>{{ device.enabled ? 'Enabled' : 'Disabled' }}</span>
+        </label>
+        <span v-if="!device.enabled" class="warn">Refused, even with the right keys, until you enable it again or Espresso restarts.</span>
+        <span v-else class="muted">Disabling it disconnects it now and refuses it until it's enabled again or Espresso restarts.</span>
+      </p>
+      <p v-if="saveError" class="warnings">{{ saveError }}</p>
+      <p class="sub"><template v-if="device.connected">Connected for {{ device.connectedFor }} from <code>{{ device.peer }}</code> as <code>{{ device.virtualIp }}</code></template><template v-else-if="!device.enabled">Disabled, not connected</template><template v-else>Not connected</template> &middot; <a :href="links.mobileconfig(id)">{{ id }}.mobileconfig</a></p>
 
       <h2>Last 24 hours <span class="muted">&middot; <span class="down-key">{{ device.downDay }} down</span>, <span class="up-key">{{ device.upDay }} up</span><template v-if="device.latencyTypical">, latency <span class="rtt-key">to the device</span></template><template v-if="device.internetTypical">{{ device.latencyTypical ? ' and' : ', latency' }} <span class="net-key">to the internet</span></template></span></h2>
       <TrafficChart :line="device.traffic" :chart="view.chart" size="big" />

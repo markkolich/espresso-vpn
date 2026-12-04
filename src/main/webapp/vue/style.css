@@ -20,6 +20,17 @@ h3 { margin: 16px 0 4px; font-size: 12px; color: var(--muted); text-transform: u
 .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); font-size: 12px; font-weight: 400; }
 .pq { border-color: var(--ok); color: var(--ok); }
 .src { border-color: var(--accent); color: var(--accent); }
+.pill.disabled { border-color: var(--warn); color: var(--warn); }
+.device.disabled .device-head strong { color: var(--muted); }
+.enable { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 16px; font-size: 13px; }
+.switch { position: relative; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; font-weight: 600; font-size: 14px; }
+.switch input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.switch .track { position: relative; width: 36px; height: 20px; border-radius: 10px; background: var(--line); transition: background .15s; }
+.switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--bg); transition: transform .15s; }
+.switch input:checked + .track { background: var(--ok); }
+.switch input:checked + .track::after { transform: translateX(16px); }
+.switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
+.switch input:disabled + .track { opacity: .5; }
 .ok { color: var(--ok); }
 .warn { color: var(--warn); }
 .muted { color: var(--muted); }

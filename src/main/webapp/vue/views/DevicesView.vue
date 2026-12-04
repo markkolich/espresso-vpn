@@ -14,13 +14,14 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   <p class="sub">Each device's profile holds its keys: install it on that device only.</p>
   <PageState :data="view" :error="error">
     <div v-if="view.devices.length" class="devices">
-      <div v-for="d in view.devices" :key="d.id" class="device">
+      <div v-for="d in view.devices" :key="d.id" :class="['device', { disabled: d.enabled === false }]">
         <div class="device-head">
           <DeviceName :device="d" />
           <span class="totals"><a :href="links.mobileconfig(d.id)">{{ d.id }}.mobileconfig</a></span>
         </div>
         <div class="details">
           <span v-if="d.connected"><span class="ok">connected</span> {{ d.connectedFor }} as <code>{{ d.virtualIp }}</code> from <code>{{ d.peer }}</code></span>
+          <span v-else-if="d.enabled === false" class="warn">disabled, refused until enabled again or Espresso restarts</span>
           <span v-else class="muted">not connected</span>
           <span>since startup <span class="down-key">{{ d.downTotal }} down</span>, <span class="up-key">{{ d.upTotal }} up</span></span>
           <span v-if="d.latency">latency <span class="rtt-key">{{ d.latency }}</span><template v-if="d.latencyTypical">, typically {{ d.latencyTypical }}</template></span>

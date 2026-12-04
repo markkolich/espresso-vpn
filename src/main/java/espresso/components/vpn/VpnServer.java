@@ -56,6 +56,7 @@ import espresso.engine.net.NetStack;
 import espresso.engine.state.StateFile;
 import espresso.exceptions.EspressoException;
 import espresso.util.AdminAddress;
+import espresso.util.Logs;
 import io.netty.bootstrap.Bootstrap;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.channel.Channel;
@@ -78,6 +79,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -161,6 +164,13 @@ public final class VpnServer implements CuracaoComponent {
 
     private final Counters counters_ = new Counters();
 
+    /**
+     * The clients disabled from their pages: refused, however right their keys, until enabled
+     * again. Kept in memory only, so a restart enables every client again. Changed only on the
+     * event loop (with the disconnect it goes with), read from any thread.
+     */
+    private final Set<String> disabled_ = ConcurrentHashMap.newKeySet();
+
     @Injectable
     public VpnServer(
             final IkeConfig ikeConfig,
@@ -229,7 +239,8 @@ public final class VpnServer implements CuracaoComponent {
                         .map(key -> new IkeResponder.Ppk(key, c.ppkRequired()))),
                 clientsConfig.getClients().stream().anyMatch(c -> c.ppk() != null),
                 ikeConfig.getKeyExchangeRate(),
-                ikeConfig.getKeyExchangeRatePerAddress()),
+                ikeConfig.getKeyExchangeRatePerAddress(),
+                disabled_::contains),
                 registry_, pool_, this::sendIke, loop_, netStack_::clientGone,
                 activity_);
 
@@ -564,6 +575,44 @@ public final class VpnServer implements CuracaoComponent {
             return;
         }
         writer.send(datagram, to);
+    }
+
+    // Disabling and enabling a client
+
+    /**
+     * Disables or enables a configured client. Disabled, it is disconnected at once (every IKE
+     * SA, Child SA, virtual IP and open connection of it gone) and refused from then on, until
+     * enabled again or Espresso restarts. Enabled, it may connect again; it isn't connected by
+     * this. Doing either twice changes nothing more.
+     *
+     * @param id a configured client's identity
+     * @return whether it is enabled now
+     */
+    public boolean setEnabled(
+            final String id,
+            final boolean enabled) throws Exception {
+        return loop_.call(() -> {
+            if (enabled) {
+                if (disabled_.remove(id)) {
+                    activity_.enabled(id);
+                    LOG.info("{} enabled: it may connect again", Logs.safe(id));
+                }
+            } else if (disabled_.add(id)) {
+                final int sas = responder_.disconnect(id);
+                activity_.disabled(id, sas);
+                LOG.info("{} disabled: disconnected {} IKE SA(s), refusing it until enabled or restarted",
+                        Logs.safe(id), sas);
+            }
+            return enabled;
+        }, CALL_TIMEOUT_MILLIS);
+    }
+
+    /**
+     * Whether a client may connect: false once {@link #setEnabled disabled}, until enabled again.
+     */
+    public boolean isEnabled(
+            final String id) {
+        return !disabled_.contains(id);
     }
 
     // Status

@@ -69,6 +69,7 @@ import java.util.OptionalInt;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
+import java.util.function.Predicate;
 
 /**
  * The IKEv2 responder (RFC 7296): IKE_SA_INIT, IKE_AUTH with pre-shared keys, CREATE_CHILD_SA
@@ -278,7 +279,11 @@ public final class IkeResponder {
         /**
          * The client connected again (INITIAL_CONTACT), or held too many IKE SAs.
          */
-        REPLACED
+        REPLACED,
+        /**
+         * The client was disabled ({@link #disconnect}).
+         */
+        DISABLED
 
     }
 
@@ -302,6 +307,8 @@ public final class IkeResponder {
      *     tunnel's networks plus the pool
      * @param ppks the post-quantum preshared key (RFC 8784) for a client identity, if it has one
      * @param ppkConfigured whether any client has one, and so whether to agree to USE_PPK
+     * @param disabled whether a client identity is disabled: it is refused even with the right
+     *     keys; read on the event loop
      */
     public record Settings(
             String serverIdentity,
@@ -317,7 +324,8 @@ public final class IkeResponder {
             Function<String, Optional<Ppk>> ppks,
             boolean ppkConfigured,
             int keyExchangeRate,
-            int keyExchangeRatePerAddress) {
+            int keyExchangeRatePerAddress,
+            Predicate<String> disabled) {
 
     }
 
@@ -949,6 +957,14 @@ public final class IkeResponder {
         if (ppk.isEmpty() || psk.isEmpty() || parsed.auth().method() != AuthPayload.SHARED_KEY || !verified) {
             return authenticationFailed(sa, identity);
         }
+        if (settings_.disabled().test(identity)) {
+            // Checked only once the keys are right, so only the device itself learns it is disabled.
+            // DEBUG, and nothing in its activity: on-demand retries for as long as it's disabled,
+            // and disabling it was logged.
+            LOG.debug("{} is disabled: refused from {}", Logs.safe(identity), sa.getPeer());
+            return new Response(ImmutableList.of(notifyPayload(NotifyPayload.of(NotifyType.AUTHENTICATION_FAILED))),
+                    () -> delete(sa));
+        }
 
         final IdPayload idr = IdPayload.forIdentity(settings_.serverIdentity());
         if (parsed.requestedServerId() != null && !parsed.requestedServerId().equals(settings_.serverIdentity())) {
@@ -1512,6 +1528,23 @@ public final class IkeResponder {
             pool_.release(sa.getVirtualIp());
             clientGone_.accept(sa.getVirtualIp());
         }
+    }
+
+    /**
+     * Deletes every IKE SA of {@code identity}, with their Child SAs, virtual IPs and flows, as
+     * {@link Closed#DISABLED}. Espresso never initiates exchanges, so the client isn't told: it
+     * finds out from its liveness checks, or sooner from the unprotected INVALID_IKE_SPI and
+     * INVALID_SPI hints its next packets get. On the event loop.
+     *
+     * @return how many IKE SAs were deleted
+     */
+    public int disconnect(
+            final String identity) {
+        final List<IkeSa> sas = registry_.findActive(identity);
+        for (final IkeSa sa : sas) {
+            close(sa, Closed.DISABLED);
+        }
+        return sas.size();
     }
 
     /**

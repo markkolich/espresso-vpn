@@ -212,6 +212,17 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   NO_PPK_AUTH is only for a PPK the server lacks). `IkeKeys.withPpk` mixes SK_d/SK_pi/SK_pr; SK_e/SK_a
   stay; Child SAs and IKE rekeys inherit the mixed SK_d. Beware the RFC's naming: SK_d' is the unmixed
   key. Interop-tested against strongSwan (`ppk_id`, `ppk_required`).
+- Disabling a device (`PUT`/`DELETE /api/v1/clients/{id}/disabled`, the switch on its page):
+  `VpnServer.setEnabled` changes `disabled_` and calls `IkeResponder.disconnect` in one event-loop
+  task, so no IKE message lands in between. IKE_AUTH checks it only after AUTH verifies, so a wrong
+  key stays a failed login and only the device learns it's disabled. The user's rule: a disabled
+  device's activity log gets one DISABLED event ("disconnected" if it was connected; its
+  `Closed.DISABLED` close logs nothing) and then nothing until ENABLED. Its refusals aren't logged
+  at all and its failed logins are counted but not logged (`Activity.disabled`/`enabled`); the
+  per-try journal line is DEBUG, since on-demand retries all along. Memory only, by design: a restart
+  enables everything again. The routes are PUT/DELETE (a CORS preflight Espresso never answers) and
+  need an IP or localhost Host header (DNS rebinding); `DisableEndToEndTest`, `ClientsTest`.
+  `Views.toEvent` is an exhaustive switch with no default: give every new `Activity.Kind` its words.
 - Log peer-supplied strings (identities) through `util/Logs.safe`, never raw.
 - Performance: the ESP path is one allocation per packet (`ChildSa.seal`/`open` use a scratch buffer
   and `PacketCipher.sealInto`/`openInto`; `TcpSegment.build` writes the whole IPv4 packet in one array).
