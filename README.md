@@ -253,9 +253,10 @@ curl -X DELETE http://localhost:8080/espresso/api/v1/clients/iphone/disabled   #
 ```
 
 Espresso doesn't tell the device: it notices within its dead peer detection interval, or sooner on
-its next packet. Disabling the device you're reading the page through ends your session, so enable
-it again from another device or from the Pi. The switch only works from a page opened at an IP
-address or `localhost`.
+its next packet. With the kill switch and Connect On Demand both on, a disabled device has no internet
+at all until it's enabled again or Connect On Demand is turned off on it. Disabling the device you're
+reading the page through ends your session, so enable it again from another device or from the Pi.
+The switch only works from a page opened at an IP address or `localhost`.
 
 ### Ports and privileges
 

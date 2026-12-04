@@ -28,7 +28,7 @@ const saveError = ref(null);
 async function setEnabled(event) {
   const enabled = event.target.checked;
   event.target.checked = !enabled;
-  if (!enabled && !window.confirm(`Disable ${id}? It's disconnected now and refused until you enable it again or Espresso restarts. With the kill switch on, ${id} has no internet at all until you enable it again (or turn off Connect On Demand on it). If you're reading this over ${id}'s VPN connection, you'll lose this page.`)) {
+  if (!enabled && !window.confirm('Are you sure you want to disable this device?')) {
     return;
   }
   saving.value = true;
