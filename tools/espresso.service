@@ -33,7 +33,7 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
-# Java 21 or later, installed under /opt/espresso/java so it doesn't depend on the system's. The
+# Java 25 or later, installed under /opt/espresso/java so it doesn't depend on the system's. The
 # admin API listens on 8080 (--port changes it) and stays on localhost.
 ExecStart=/opt/espresso/java/latest/bin/java -Xms64m -Xmx256m -Dconfig.file=/opt/espresso/espresso.conf -jar /opt/espresso/latest.jar
 KillMode=process

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code when working with this repository.
 
 ## Project Overview
 
-Espresso: a userspace IKEv2 VPN server for the iOS/macOS built-in VPN client. Java 21, Curacao 8.1.0 on
+Espresso: a userspace IKEv2 VPN server for the iOS/macOS built-in VPN client. Java 25, Curacao 8.1.0 on
 Jetty 12 (EE11), Netty 4.2 for all VPN I/O, single fat JAR, following the same bootstrap and build pattern
 as `~/workspace/onyx`. IKEv2, ESP and egress networking all run in userspace; there is deliberately no
 kernel IPsec (XFRM), TUN device or NAT rules.
@@ -55,7 +55,7 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   `recvmmsg`, 16 slots of `max-datagram-size` each: recvmmsg truncates what doesn't fit a slot.
   `EmbeddedChannel` runs pending tasks on every write, so test batching on a real loop
   (`BatchedFlushTest`, `DatagramBatcherTest`). macOS is always NIO: run the suite in a Linux
-  container to exercise epoll (`docker run ... maven:3.9-eclipse-temurin-21 mvn -o package`).
+  container to exercise epoll (`docker run ... maven:3.9-eclipse-temurin-25 mvn -o package`).
 - `engine/` is the VPN itself, free of Curacao, Jetty and config (beyond `util/Logs` and the
   `EspressoException` base class); `components/` and `controllers/` wire it into the app.
 - `engine/ike/` is the IKE wire format, free of I/O: `IkeHeader`, `Payload` (generic chain),

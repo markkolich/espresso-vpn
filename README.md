@@ -56,7 +56,7 @@ with PFS, and disconnect.
 
 ## Building
 
-Requires JDK 21+ and Maven 3.6.3+.
+Requires JDK 25+ and Maven 3.6.3+.
 
     mvn clean package
 
