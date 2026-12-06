@@ -109,6 +109,11 @@ public final class MetricsEndToEndTest extends AbstractEndToEndTest {
         // The overview's recent activity says the same, for people.
         final JsonNode overview = getJson("/overview");
         assertEquals("authentication failed", overview.path("events").get(2).path("what").asText());
+        // Only a configured device's name links to its page: alice's wrong key does, mallory doesn't.
+        assertFalse(overview.path("events").get(2).path("device").asBoolean(true), "mallory");
+        assertEquals("alice", overview.path("events").get(3).path("client").asText());
+        assertTrue(overview.path("events").get(3).path("device").asBoolean(false), "alice's failed login");
+        assertTrue(overview.path("events").get(0).path("device").asBoolean(false), "alice's disconnect");
         assertTrue(overview.path("total").path("down").asText().length() > 0);
     }
 

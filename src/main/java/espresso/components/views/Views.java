@@ -31,6 +31,7 @@ import com.google.common.collect.Lists;
 import com.kolich.buildversion.BuildVersion;
 import curacao.annotations.Component;
 import curacao.annotations.Injectable;
+import espresso.components.clients.ClientsConfig;
 import espresso.components.config.ConfigSummary;
 import espresso.components.vpn.VpnServer;
 import espresso.engine.metrics.Activity;
@@ -63,6 +64,7 @@ import java.util.stream.Collectors;
 public final class Views {
 
     private final VpnServer vpnServer_;
+    private final ClientsConfig clientsConfig_;
 
     private static final DateTimeFormatter EVENT_TIME = DateTimeFormatter.ofPattern("MMM d HH:mm:ss", Locale.US)
             .withZone(ZoneId.systemDefault());
@@ -82,8 +84,10 @@ public final class Views {
 
     @Injectable
     public Views(
-            final VpnServer vpnServer) {
+            final VpnServer vpnServer,
+            final ClientsConfig clientsConfig) {
         vpnServer_ = vpnServer;
+        clientsConfig_ = clientsConfig;
     }
 
     public View.Overview overview() throws Exception {
@@ -325,9 +329,15 @@ public final class Views {
         return ImmutableList.copyOf(warnings);
     }
 
-    private static List<View.Event> events(
+    /**
+     * Events as the pages show them. Only a configured device's name links to its page: a failed
+     * login's identity can be anything a stranger sent, or Espresso's own words for none.
+     */
+    private List<View.Event> events(
             final List<Activity.Event> events) {
-        return events.stream().map(Views::toEvent).collect(ImmutableList.toImmutableList());
+        return events.stream()
+                .map(event -> toEvent(event, clientsConfig_.find(event.client()).isPresent()))
+                .collect(ImmutableList.toImmutableList());
     }
 
     /**
@@ -419,7 +429,8 @@ public final class Views {
     }
 
     private static View.Event toEvent(
-            final Activity.Event event) {
+            final Activity.Event event,
+            final boolean device) {
         // Exhaustive, with no default: a new Kind must be given its words here.
         final EventLabel label = switch (event.kind()) {
             case CONNECTED -> new EventLabel("connected", "ok");
@@ -431,7 +442,7 @@ public final class Views {
             case DISABLED -> new EventLabel("disabled", "warn");
             case ENABLED -> new EventLabel("enabled", "ok");
         };
-        return new View.Event(EVENT_TIME.format(event.time()), event.client(), label.what(), label.style(),
+        return new View.Event(EVENT_TIME.format(event.time()), event.client(), device, label.what(), label.style(),
                 event.peer(), event.detail());
     }
 

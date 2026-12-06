@@ -255,6 +255,7 @@ public final class View {
      *
      * @param time when
      * @param client who
+     * @param device whether {@code client} is a configured device, so has a page to link to
      * @param what what happened, in words
      * @param style the CSS class for it: ok, warn or muted
      * @param peer from where
@@ -263,6 +264,7 @@ public final class View {
     public record Event(
             String time,
             String client,
+            boolean device,
             String what,
             String style,
             String peer,
