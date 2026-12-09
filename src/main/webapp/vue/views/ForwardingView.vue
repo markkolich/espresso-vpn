@@ -1,5 +1,5 @@
 <script setup>
-import { api, links } from '../api.js';
+import { api } from '../api.js';
 import { PAGE_REFRESH_MILLIS, usePoll } from '../poll.js';
 import PageState from '../components/PageState.vue';
 
@@ -10,7 +10,7 @@ const { data: view, error } = usePoll(api.forwarding, PAGE_REFRESH_MILLIS);
 
 <template>
   <h1>Forwarding</h1>
-  <p class="sub">The gateway's ports relayed to services on this server or the local network, for devices on the VPN. Configured in espresso.network.forwards. JSON: <a :href="links.api('/forwarding')">api/v1/forwarding</a></p>
+  <p class="sub">The gateway's ports relayed to services on this server or the local network, for devices on the VPN. Configured in espresso.network.forwards.</p>
   <PageState :data="view" :error="error">
     <div v-if="view.forwards.length" class="scroll">
       <table class="forwards">
