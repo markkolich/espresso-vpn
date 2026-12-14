@@ -45,7 +45,7 @@ public final class PerDeviceProfileEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void eachDeviceGetsItsOwnOrTheDefault() throws Exception {
+    public void eachDeviceGetsItsOwnOrTheDefaultTest() throws Exception {
         final String alice = get("/clients/alice/mobileconfig").body();
         assertTrue(alice.contains(ON), "alice follows the default");
         assertTrue(alice.contains("<key>Action</key><string>Connect</string>"));
@@ -56,7 +56,7 @@ public final class PerDeviceProfileEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void eachDeviceGetsItsOwnKillSwitchOrTheDefault() throws Exception {
+    public void eachDeviceGetsItsOwnKillSwitchOrTheDefaultTest() throws Exception {
         assertTrue(get("/clients/alice/mobileconfig").body()
                 .contains("<key>IncludeAllNetworks</key><integer>1</integer>"), "alice turns it on for herself");
         assertTrue(get("/clients/bob@example.com/mobileconfig").body()
@@ -64,7 +64,7 @@ public final class PerDeviceProfileEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void theConfigurationPageSaysWhoDiffers() throws Exception {
+    public void theConfigurationPageSaysWhoDiffersTest() throws Exception {
         final String config = get("/config").body();
         assertTrue(config.contains("on; off for bob@example.com"));
         assertTrue(config.contains("off; on for alice"));

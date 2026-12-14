@@ -29,6 +29,10 @@ package espresso.engine.crypto;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 
+import javax.crypto.KeyAgreement;
+import javax.crypto.interfaces.DHPublicKey;
+import javax.crypto.spec.DHParameterSpec;
+import javax.crypto.spec.DHPublicKeySpec;
 import java.math.BigInteger;
 import java.security.AlgorithmParameters;
 import java.security.GeneralSecurityException;
@@ -50,10 +54,6 @@ import java.util.HexFormat;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import javax.crypto.KeyAgreement;
-import javax.crypto.interfaces.DHPublicKey;
-import javax.crypto.spec.DHParameterSpec;
-import javax.crypto.spec.DHPublicKeySpec;
 
 /**
  * One ephemeral Diffie-Hellman key exchange (transform type 4) for one IKE or Child SA: our key
@@ -143,41 +143,35 @@ public final class KeyExchange {
             if (value.length != X25519_LENGTH) {
                 return false;
             }
+
             // Whether or not the top bit is masked (RFC 7748 5), u must not be of small order.
             final BigInteger u = fromLittleEndian(value);
             return !X25519_SMALL_ORDER.contains(u.mod(X25519_PRIME))
                     && !X25519_SMALL_ORDER.contains(u.clearBit(255).mod(X25519_PRIME));
         }
+
         if (group == MODP_2048) {
             final BigInteger y = new BigInteger(1, value);
             return value.length == MODP_2048_LENGTH && y.compareTo(BigInteger.ONE) > 0
                     && y.compareTo(MODP_2048_PRIME.subtract(BigInteger.ONE)) < 0;
         }
+
         final ECParameterSpec params = CURVES.get(group);
         if (params == null) {
             return false;
         }
+
         final int coordinateLength = (params.getCurve().getField().getFieldSize() + 7) / 8;
         if (value.length != 2 * coordinateLength) {
             return false;
         }
+
         try {
             checkOnCurve(params.getCurve(), new BigInteger(1, Arrays.copyOfRange(value, 0, coordinateLength)),
                     new BigInteger(1, Arrays.copyOfRange(value, coordinateLength, value.length)));
             return true;
         } catch (final CryptoException e) {
             return false;
-        }
-    }
-
-    private static ECParameterSpec curveParameters(
-            final String curve) {
-        try {
-            final AlgorithmParameters parameters = AlgorithmParameters.getInstance("EC");
-            parameters.init(new ECGenParameterSpec(curve));
-            return parameters.getParameterSpec(ECParameterSpec.class);
-        } catch (final GeneralSecurityException e) {
-            throw new IllegalStateException("Curve " + curve + " is unavailable", e);
         }
     }
 
@@ -193,11 +187,13 @@ public final class KeyExchange {
                 final KeyPairGenerator generator = KeyPairGenerator.getInstance("X25519");
                 return new KeyExchange(group, generator.generateKeyPair(), X25519_LENGTH);
             }
+
             if (group == MODP_2048) {
                 final KeyPairGenerator generator = KeyPairGenerator.getInstance("DH");
                 generator.initialize(new DHParameterSpec(MODP_2048_PRIME, MODP_GENERATOR));
                 return new KeyExchange(group, generator.generateKeyPair(), MODP_2048_LENGTH);
             }
+
             final String curve = curveName(group)
                     .orElseThrow(() -> new IllegalArgumentException("Unsupported DH group " + group));
             final KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
@@ -208,16 +204,6 @@ public final class KeyExchange {
         } catch (final GeneralSecurityException e) {
             throw new IllegalStateException("DH group " + group + " is unavailable", e);
         }
-    }
-
-    private static Optional<String> curveName(
-            final int group) {
-        return switch (group) {
-            case ECP_256 -> Optional.of("secp256r1");
-            case ECP_384 -> Optional.of("secp384r1");
-            case ECP_521 -> Optional.of("secp521r1");
-            default -> Optional.empty();
-        };
     }
 
     public int getGroup() {
@@ -231,9 +217,11 @@ public final class KeyExchange {
         if (group_ == CURVE25519) {
             return littleEndian(((XECPublicKey) keyPair_.getPublic()).getU(), X25519_LENGTH);
         }
+
         if (group_ == MODP_2048) {
             return Bytes.unsignedFixed(((DHPublicKey) keyPair_.getPublic()).getY(), MODP_2048_LENGTH);
         }
+
         final ECPoint w = ((ECPublicKey) keyPair_.getPublic()).getW();
         return Bytes.concat(
                 Bytes.unsignedFixed(w.getAffineX(), coordinateLength_),
@@ -252,6 +240,7 @@ public final class KeyExchange {
                 if (peerPublicValue.length != X25519_LENGTH) {
                     throw new CryptoException("Curve25519 public value must be 32 bytes");
                 }
+
                 final BigInteger u = fromLittleEndian(peerPublicValue);
                 final KeyFactory factory = KeyFactory.getInstance("XDH");
                 final XECPublicKeySpec spec = new XECPublicKeySpec(NamedParameterSpec.X25519, u);
@@ -262,8 +251,10 @@ public final class KeyExchange {
                 if (Arrays.equals(secret, new byte[X25519_LENGTH])) {
                     throw new CryptoException("Curve25519 shared secret is all zeros");
                 }
+
                 return secret;
             }
+
             if (group_ == MODP_2048) {
                 return modpSharedSecret(peerPublicValue);
             }
@@ -271,6 +262,7 @@ public final class KeyExchange {
             if (peerPublicValue.length != 2 * coordinateLength_) {
                 throw new CryptoException("ECP public value must be " + 2 * coordinateLength_ + " bytes");
             }
+
             final BigInteger x = new BigInteger(1, Arrays.copyOfRange(peerPublicValue, 0, coordinateLength_));
             final BigInteger y = new BigInteger(1, Arrays.copyOfRange(peerPublicValue, coordinateLength_,
                     peerPublicValue.length));
@@ -288,20 +280,44 @@ public final class KeyExchange {
         }
     }
 
+    private static ECParameterSpec curveParameters(
+            final String curve) {
+        try {
+            final AlgorithmParameters parameters = AlgorithmParameters.getInstance("EC");
+            parameters.init(new ECGenParameterSpec(curve));
+            return parameters.getParameterSpec(ECParameterSpec.class);
+        } catch (final GeneralSecurityException e) {
+            throw new IllegalStateException("Curve " + curve + " is unavailable", e);
+        }
+    }
+
+    private static Optional<String> curveName(
+            final int group) {
+        return switch (group) {
+            case ECP_256 -> Optional.of("secp256r1");
+            case ECP_384 -> Optional.of("secp384r1");
+            case ECP_521 -> Optional.of("secp521r1");
+            default -> Optional.empty();
+        };
+    }
+
     private byte[] modpSharedSecret(
             final byte[] peerPublicValue) throws GeneralSecurityException {
         if (peerPublicValue.length != MODP_2048_LENGTH) {
             throw new CryptoException("MODP-2048 public value must be " + MODP_2048_LENGTH + " bytes");
         }
+
         // RFC 6989: reject the degenerate values 0, 1 and p - 1 (and anything >= p).
         final BigInteger y = new BigInteger(1, peerPublicValue);
         if (y.compareTo(BigInteger.ONE) <= 0 || y.compareTo(MODP_2048_PRIME.subtract(BigInteger.ONE)) >= 0) {
             throw new CryptoException("MODP-2048 public value out of range");
         }
+
         final KeyFactory factory = KeyFactory.getInstance("DH");
         final KeyAgreement agreement = KeyAgreement.getInstance("DH");
         agreement.init(keyPair_.getPrivate());
         agreement.doPhase(factory.generatePublic(new DHPublicKeySpec(y, MODP_2048_PRIME, MODP_GENERATOR)), true);
+
         return Bytes.unsignedFixed(new BigInteger(1, agreement.generateSecret()), MODP_2048_LENGTH);
     }
 
@@ -317,6 +333,7 @@ public final class KeyExchange {
         if (x.signum() < 0 || x.compareTo(p) >= 0 || y.signum() < 0 || y.compareTo(p) >= 0) {
             throw new CryptoException("ECP coordinate out of range");
         }
+
         final BigInteger left = y.multiply(y).mod(p);
         final BigInteger right = x.pow(3).add(curve.getA().multiply(x)).add(curve.getB()).mod(p);
         if (!left.equals(right)) {
@@ -332,6 +349,7 @@ public final class KeyExchange {
         for (int i = 0; i < length; i++) {
             out[i] = bigEndian[length - 1 - i];
         }
+
         return out;
     }
 
@@ -346,6 +364,7 @@ public final class KeyExchange {
         for (int i = 0; i < bytes.length; i++) {
             bigEndian[i] = bytes[bytes.length - 1 - i];
         }
+
         return new BigInteger(1, bigEndian);
     }
 

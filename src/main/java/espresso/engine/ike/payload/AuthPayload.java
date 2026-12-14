@@ -34,8 +34,8 @@ import java.util.Arrays;
 /**
  * The Authentication payload (RFC 7296 3.8).
  *
- * @param method the authentication method, e.g. {@link #SHARED_KEY}
- * @param data the authentication data
+ * <p>{@code method}: the authentication method, e.g. {@link #SHARED_KEY}. {@code data}: the
+ * authentication data.
  */
 public record AuthPayload(
         int method,
@@ -50,6 +50,7 @@ public record AuthPayload(
         if (body.length < FIXED_LENGTH) {
             throw new IkeParseException("Truncated AUTH payload");
         }
+
         return new AuthPayload(Byte.toUnsignedInt(body[0]), Arrays.copyOfRange(body, FIXED_LENGTH, body.length));
     }
 

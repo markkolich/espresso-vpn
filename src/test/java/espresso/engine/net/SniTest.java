@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 public final class SniTest {
 
     @Test
-    public void findsTheServerNameAfterOtherExtensions() {
+    public void findsTheServerNameAfterOtherExtensionsTest() {
         final byte[] hello = TestMessages.clientHello("Gateway.iCloud.com", 100);
         final Sni.Result result = Sni.parse(hello, hello.length);
         assertEquals(Sni.Status.FOUND, result.status());
@@ -44,7 +44,7 @@ public final class SniTest {
     }
 
     @Test
-    public void asksForMoreUntilTheClientHelloIsAllThere() {
+    public void asksForMoreUntilTheClientHelloIsAllThereTest() {
         // About the size of one with a post-quantum key share: more than one segment.
         final byte[] hello = TestMessages.clientHello("example.com", 1_700);
         assertEquals(Sni.Status.MORE, Sni.parse(hello, 1_360).status());
@@ -53,7 +53,7 @@ public final class SniTest {
     }
 
     @Test
-    public void anythingElseHasNone() {
+    public void anythingElseHasNoneTest() {
         final byte[] http = "GET / HTTP/1.1\r\n".getBytes(StandardCharsets.US_ASCII);
         assertEquals(Sni.Status.NONE, Sni.parse(http, http.length).status());
         final byte[] hello = TestMessages.clientHello("example.com", 10);
@@ -61,6 +61,7 @@ public final class SniTest {
         final byte[] huge = hello.clone();
         huge[3] = (byte) 0xFF;
         assertEquals(Sni.Status.NONE, Sni.parse(huge, huge.length).status());
+
         // Every truncation of the extensions is either incomplete or has no name; never an exception.
         for (int length = 0; length <= hello.length; length++) {
             final byte[] cut = Arrays.copyOf(hello, hello.length);
@@ -68,6 +69,7 @@ public final class SniTest {
             cut[4] = (byte) (length - 5);
             Sni.parse(cut, Math.max(0, length));
         }
+
         // A host name with a character no host name has.
         final byte[] odd = TestMessages.clientHello("exa<ple.com", 10);
         assertEquals(Sni.Status.NONE, Sni.parse(odd, odd.length).status());

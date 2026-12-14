@@ -70,7 +70,7 @@ public final class DatagramBatcher {
 
     private final Channel channel_;
     private final boolean gso_;
-    private final List<Datagram> pending_ = Lists.newArrayList();
+    private final List<Datagram> pending_;
     private boolean flushScheduled_;
     private long gsoSends_;
     private long gsoDatagrams_;
@@ -78,8 +78,7 @@ public final class DatagramBatcher {
     /**
      * A datagram waiting to go.
      *
-     * @param data the payload
-     * @param to where it goes
+     * <p>{@code data}: the payload. {@code to}: where it goes.
      */
     /* package */ record Datagram(
             byte[] data,
@@ -91,8 +90,7 @@ public final class DatagramBatcher {
      * Consecutive datagrams sent together: one, or a GSO run of {@code count} that share a
      * destination and a segment size (the first's), the last possibly shorter.
      *
-     * @param from the index of the first
-     * @param count how many
+     * <p>{@code from}: the index of the first. {@code count}: how many.
      */
     /* package */ record Run(
             int from,
@@ -103,13 +101,14 @@ public final class DatagramBatcher {
     /**
      * Sends on {@code channel}.
      *
-     * @param channel the datagram channel to send on
-     * @param gso whether to send runs with UDP GSO: the channel is epoll's and the kernel
-     *     supports it
+     * <p>{@code channel}: the datagram channel to send on. {@code gso}: whether to send runs with
+     * UDP GSO: the channel is epoll's and the kernel supports it.
      */
     public DatagramBatcher(
             final Channel channel,
             final boolean gso) {
+        pending_ = Lists.newArrayList();
+
         channel_ = channel;
         gso_ = gso;
     }
@@ -121,6 +120,7 @@ public final class DatagramBatcher {
             channel_.writeAndFlush(new DatagramPacket(Unpooled.wrappedBuffer(data), to));
             return;
         }
+
         pending_.add(new Datagram(data, to));
         if (!flushScheduled_) {
             flushScheduled_ = true;
@@ -138,49 +138,6 @@ public final class DatagramBatcher {
 
     public long getGsoDatagrams() {
         return gsoDatagrams_;
-    }
-
-    private void flush() {
-        flushScheduled_ = false;
-        if (pending_.isEmpty()) {
-            return;
-        }
-        final List<Datagram> batch = ImmutableList.copyOf(pending_);
-        pending_.clear();
-        if (!gso_) {
-            for (final Datagram datagram : batch) {
-                channel_.write(new DatagramPacket(Unpooled.wrappedBuffer(datagram.data()), datagram.to()),
-                        channel_.voidPromise());
-            }
-        } else {
-            for (final Run run : runs(batch, MAX_SEGMENTS, MAX_RUN_BYTES, MAX_SEGMENT_BYTES)) {
-                writeRun(batch, run);
-            }
-        }
-        channel_.flush();
-    }
-
-    private void writeRun(
-            final List<Datagram> batch,
-            final Run run) {
-        final Datagram first = batch.get(run.from());
-        if (run.count() == 1) {
-            channel_.write(new DatagramPacket(Unpooled.wrappedBuffer(first.data()), first.to()),
-                    channel_.voidPromise());
-            return;
-        }
-        int bytes = 0;
-        for (int i = run.from(); i < run.from() + run.count(); i++) {
-            bytes += batch.get(i).data().length;
-        }
-        final ByteBuf content = channel_.alloc().directBuffer(bytes);
-        for (int i = run.from(); i < run.from() + run.count(); i++) {
-            content.writeBytes(batch.get(i).data());
-        }
-        channel_.write(new SegmentedDatagramPacket(content, first.data().length, first.to()),
-                channel_.voidPromise());
-        gsoSends_++;
-        gsoDatagrams_ += run.count();
     }
 
     /**
@@ -208,6 +165,7 @@ public final class DatagramBatcher {
                             || bytes + length > maxRunBytes) {
                         break;
                     }
+
                     count++;
                     bytes += length;
                     if (length < segment) {
@@ -216,10 +174,60 @@ public final class DatagramBatcher {
                     }
                 }
             }
+
             runs.add(new Run(from, count));
             from += count;
         }
+
         return runs.build();
+    }
+
+    private void flush() {
+        flushScheduled_ = false;
+        if (pending_.isEmpty()) {
+            return;
+        }
+
+        final List<Datagram> batch = ImmutableList.copyOf(pending_);
+        pending_.clear();
+        if (!gso_) {
+            for (final Datagram datagram : batch) {
+                channel_.write(new DatagramPacket(Unpooled.wrappedBuffer(datagram.data()), datagram.to()),
+                        channel_.voidPromise());
+            }
+        } else {
+            for (final Run run : runs(batch, MAX_SEGMENTS, MAX_RUN_BYTES, MAX_SEGMENT_BYTES)) {
+                writeRun(batch, run);
+            }
+        }
+
+        channel_.flush();
+    }
+
+    private void writeRun(
+            final List<Datagram> batch,
+            final Run run) {
+        final Datagram first = batch.get(run.from());
+        if (run.count() == 1) {
+            channel_.write(new DatagramPacket(Unpooled.wrappedBuffer(first.data()), first.to()),
+                    channel_.voidPromise());
+            return;
+        }
+
+        int bytes = 0;
+        for (int i = run.from(); i < run.from() + run.count(); i++) {
+            bytes += batch.get(i).data().length;
+        }
+
+        final ByteBuf content = channel_.alloc().directBuffer(bytes);
+        for (int i = run.from(); i < run.from() + run.count(); i++) {
+            content.writeBytes(batch.get(i).data());
+        }
+
+        channel_.write(new SegmentedDatagramPacket(content, first.data().length, first.to()),
+                channel_.voidPromise());
+        gsoSends_++;
+        gsoDatagrams_ += run.count();
     }
 
 }

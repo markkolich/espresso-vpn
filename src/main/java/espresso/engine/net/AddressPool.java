@@ -45,13 +45,16 @@ public final class AddressPool {
     private final int first_;
     private final int size_;
     private final BitSet used_;
-    private final Map<String, Integer> lastByIdentity_ = Maps.newHashMap();
+    private final Map<String, Integer> lastByIdentity_;
 
     public AddressPool(
             final Cidr cidr) {
+        lastByIdentity_ = Maps.newHashMap();
+
         if (cidr.prefixLength() > 29) {
             throw new IllegalArgumentException("Address pool " + cidr + " is too small; use /29 or larger");
         }
+
         cidr_ = cidr;
         gateway_ = cidr.network() + 1;
         first_ = cidr.network() + 2;
@@ -78,13 +81,16 @@ public final class AddressPool {
             used_.set(previous - first_);
             return OptionalInt.of(previous);
         }
+
         final int index = used_.nextClearBit(0);
         if (index >= size_) {
             return OptionalInt.empty();
         }
+
         used_.set(index);
         final int address = first_ + index;
         lastByIdentity_.put(identity, address);
+
         return OptionalInt.of(address);
     }
 

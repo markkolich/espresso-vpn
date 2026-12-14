@@ -79,7 +79,7 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void connectsAndPingsTheGateway() throws Exception {
+    public void connectsAndPingsTheGatewayTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             final IkeMessage auth = phone.connect("alice", "alice-test-key-0123456789abcdef");
 
@@ -103,7 +103,7 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void relaysUdpAndTcp() throws Exception {
+    public void relaysUdpAndTcpTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("bob@example.com", "bob-test-key-0123456789abcdef");
             final int client = phone.getVirtualIp();
@@ -124,6 +124,7 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
             for (int i = 0; i < message.length; i++) {
                 message[i] = (byte) i;
             }
+
             tcp.send(message);
             assertArrayEquals(message, tcp.read(message.length));
             tcp.close();
@@ -136,13 +137,14 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
      * data, through the tunnel.
      */
     @Test
-    public void measuresLatencyConnectionsAndTheMixFromTcpFlows() throws Exception {
+    public void measuresLatencyConnectionsAndTheMixFromTcpFlowsTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("carol", "carol-test-key-0123456789abcdef");
             final TunnelTcpClient tcp = new TunnelTcpClient(phone, phone.getVirtualIp(), 41500, GATEWAY, DNS_PORT);
             tcp.connect();
             final byte[] message = "foobar".getBytes(StandardCharsets.US_ASCII);
             tcp.send(message);
+
             assertArrayEquals(message, tcp.read(message.length));
             tcp.close();
             assertTrue(tcp.awaitFin(), "the server's FIN never arrived");
@@ -163,6 +165,7 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
             assertTrue(metrics.contains("espresso_client_protocol_bytes_total{client=\"carol\",protocol=\"tcp\"} "));
             // And the device's page draws them: latency, open connections, and the traffic mix.
             final JsonNode page = getJson("/devices/carol");
+
             assertTrue(page.get("device").get("traffic").get("latency").asText().startsWith("M"));
             assertTrue(page.get("connections").get("open").asText().length() > 0);
             assertEquals("tcp", page.get("device").get("mix").get(0).get("style").asText());
@@ -174,7 +177,7 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
      * TLS server name its first bytes give, or by what the device looked up in DNS.
      */
     @Test
-    public void showsEachOpenConnectionByName() throws Exception {
+    public void showsEachOpenConnectionByNameTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("carol", "carol-test-key-0123456789abcdef");
             final int client = phone.getVirtualIp();
@@ -188,6 +191,7 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
             // TCP whose first bytes are a ClientHello naming its server.
             final TunnelTcpClient tcp = new TunnelTcpClient(phone, client, 41600, GATEWAY, DNS_PORT);
             tcp.connect();
+
             final byte[] hello = TestMessages.clientHello("tls.example.com", 100);
             tcp.send(hello);
             assertArrayEquals(hello, tcp.read(hello.length));
@@ -201,6 +205,7 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
             assertEquals(hello.length, tls.get("downBytes").asLong());
             assertEquals("open", tls.get("state").asText());
             final JsonNode quic = connection(open, "quic-40101-192.0.2.44-443");
+
             assertEquals("QUIC", quic.get("protocol").asText());
             assertEquals("quic.example.com", quic.get("host").asText());
             assertEquals("DNS", quic.get("hostSource").asText());
@@ -208,24 +213,15 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
             for (final JsonNode c : open.get("connections")) {
                 assertTrue(!c.get("id").asText().startsWith("udp-40100-"), "DNS lookups are counted, not listed");
             }
+
             tcp.close();
         }
+
         assertEquals(404, get("/devices/mallory/connections").statusCode());
     }
 
-    private static JsonNode connection(
-            final JsonNode open,
-            final String idPrefix) {
-        for (final JsonNode c : open.get("connections")) {
-            if (c.get("id").asText().startsWith(idPrefix)) {
-                return c;
-            }
-        }
-        throw new AssertionError("no connection " + idPrefix + " in " + open);
-    }
-
     @Test
-    public void survivesChildRekeyAndLivenessChecks() throws Exception {
+    public void survivesChildRekeyAndLivenessChecksTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("carol", "carol-test-key-0123456789abcdef");
             assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 1)).source());
@@ -247,7 +243,7 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
      * AES-CBC-256 / HMAC-SHA2-256 for ESP, and MODP-2048 PFS when it rekeys.
      */
     @Test
-    public void acceptsIosManualConfigurationDefaults() throws Exception {
+    public void acceptsIosManualConfigurationDefaultsTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_,
                 TestIkeInitiator.IOS_MANUAL_SUITE, TestIkeInitiator.IOS_MANUAL_CHILD_SUITE)) {
             phone.connect("erin", "erin-test-key-0123456789abcdef");
@@ -270,13 +266,18 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
      * after {@code half-open-timeout} (1s in the test config).
      */
     @Test
-    public void halfOpenSasExpireAndIkev1LeavesNothing() throws Exception {
+    public void halfOpenSasExpireAndIkev1LeavesNothingTest() throws Exception {
         try (TestIkeInitiator scanner = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             // An IKEv1 Main Mode header (major version 1, exchange 2), as from a scanner.
             final byte[] ikev1 = ByteBuffer.allocate(28)
-                    .putLong(Bytes.randomLong()).putLong(0L)
-                    .put((byte) 1).put((byte) 0x10).put((byte) 2).put((byte) 0)
-                    .putInt(0).putInt(28)
+                    .putLong(Bytes.randomLong())
+                    .putLong(0L)
+                    .put((byte) 1)
+                    .put((byte) 0x10)
+                    .put((byte) 2)
+                    .put((byte) 0)
+                    .putInt(0)
+                    .putInt(28)
                     .array();
             scanner.sendRaw(ikev1);
 
@@ -291,22 +292,11 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
         }
     }
 
-    private int awaitHalfOpen(
-            final java.util.function.IntPredicate done) throws Exception {
-        final long deadline = System.currentTimeMillis() + 10_000L;
-        int halfOpen = getJson("/status").path("ike").path("stats").path("halfOpen").asInt();
-        while (!done.test(halfOpen) && System.currentTimeMillis() < deadline) {
-            Thread.sleep(100L);
-            halfOpen = getJson("/status").path("ike").path("stats").path("halfOpen").asInt();
-        }
-        return halfOpen;
-    }
-
     /**
      * ChaCha20-Poly1305 for both SAs, including a PFS rekey of the Child SA.
      */
     @Test
-    public void tunnelsWithChaCha20Poly1305() throws Exception {
+    public void tunnelsWithChaCha20Poly1305Test() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_,
                 TestIkeInitiator.CHACHA_SUITE, TestIkeInitiator.CHACHA_CHILD_SUITE)) {
             phone.connect("dave", "dave-test-key-0123456789abcdef");
@@ -321,21 +311,23 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void rejectsWrongKeysAndUnknownClients() throws Exception {
+    public void rejectsWrongKeysAndUnknownClientsTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             final IkeMessage response = phone.connect("dave", "not-daves-key-0123456789abcdef");
             assertTrue(response.findNotify(NotifyType.AUTHENTICATION_FAILED).isPresent());
             assertTrue(response.first(PayloadType.AUTH).isEmpty());
         }
+
         try (TestIkeInitiator stranger = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             final IkeMessage response = stranger.connect("mallory", "mallory-key-0123456789abcdef");
             assertTrue(response.findNotify(NotifyType.AUTHENTICATION_FAILED).isPresent());
         }
+
         assertTrue(getJson("/status").path("ike").path("stats").path("ikeAuthFailures").asLong() >= 2);
     }
 
     @Test
-    public void tcpToRefusedDestinationIsReset() throws Exception {
+    public void tcpToRefusedDestinationIsResetTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("dave", "dave-test-key-0123456789abcdef");
             // Loopback is never reachable through the tunnel.
@@ -357,7 +349,7 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
      * CVE-2019-11479). It is raised to RFC 9293's 536.
      */
     @Test
-    public void tinyMssIsRaisedToTheMinimum() throws Exception {
+    public void tinyMssIsRaisedToTheMinimumTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("carol", "carol-test-key-0123456789abcdef");
             final TunnelTcpClient tcp = new TunnelTcpClient(phone, phone.getVirtualIp(), 43000, GATEWAY, 53)
@@ -374,7 +366,7 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
      * expects is old data, not a FIN that half closes the connection.
      */
     @Test
-    public void segmentHalfTheSequenceSpaceAwayIsNotAFin() throws Exception {
+    public void segmentHalfTheSequenceSpaceAwayIsNotAFinTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("erin", "erin-test-key-0123456789abcdef");
             final TunnelTcpClient tcp = new TunnelTcpClient(phone, phone.getVirtualIp(), 43001, GATEWAY, 53);
@@ -382,13 +374,14 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
             tcp.sendAt(Integer.MIN_VALUE, TcpSegment.FIN | TcpSegment.ACK, new byte[0]);
             final byte[] data = "still open".getBytes(StandardCharsets.US_ASCII);
             tcp.send(data);
+
             assertArrayEquals(data, tcp.read(data.length));
             tcp.reset();
         }
     }
 
     @Test
-    public void statusPagesShowConnectedClients() throws Exception {
+    public void statusPagesShowConnectedClientsTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("alice", "alice-test-key-0123456789abcdef");
             ping(phone, 1);
@@ -411,7 +404,7 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void servesProvisioning() throws Exception {
+    public void servesProvisioningTest() throws Exception {
         final String psk = getJson("/psk").path("psk").asText();
         assertEquals(32, java.util.Base64.getDecoder().decode(psk).length);
 
@@ -443,6 +436,30 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
         assertEquals(404, get("/clients/mallory/mobileconfig").statusCode());
     }
 
+    private static JsonNode connection(
+            final JsonNode open,
+            final String idPrefix) {
+        for (final JsonNode c : open.get("connections")) {
+            if (c.get("id").asText().startsWith(idPrefix)) {
+                return c;
+            }
+        }
+
+        throw new AssertionError("no connection " + idPrefix + " in " + open);
+    }
+
+    private int awaitHalfOpen(
+            final java.util.function.IntPredicate done) throws Exception {
+        final long deadline = System.currentTimeMillis() + 10_000L;
+        int halfOpen = getJson("/status").path("ike").path("stats").path("halfOpen").asInt();
+        while (!done.test(halfOpen) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(100L);
+            halfOpen = getJson("/status").path("ike").path("stats").path("halfOpen").asInt();
+        }
+
+        return halfOpen;
+    }
+
     // Helpers
 
     private static byte[] udp(
@@ -452,8 +469,10 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
             final int destinationPort,
             final byte[] payload) {
         final byte[] datagram = ByteBuffer.allocate(8 + payload.length)
-                .putShort((short) sourcePort).putShort((short) destinationPort)
-                .putShort((short) (8 + payload.length)).putShort((short) 0)
+                .putShort((short) sourcePort)
+                .putShort((short) destinationPort)
+                .putShort((short) (8 + payload.length))
+                .putShort((short) 0)
                 .put(payload)
                 .array();
         return Ipv4.build(Ipv4.PROTOCOL_UDP, source, destination, 1, datagram);

@@ -71,11 +71,12 @@ public final class StateEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void savesEachDevicesActivity() throws Exception {
+    public void savesEachDevicesActivityTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("alice", "alice-test-key-0123456789abcdef");
             ping(phone, 7);
         }
+
         // Saved every 200 ms: wait for a save made after the connection.
         final Path file = stateDir_.resolve(StateFile.FILE_NAME);
         Activity.ClientSnapshot alice = null;
@@ -83,15 +84,17 @@ public final class StateEndToEndTest extends AbstractEndToEndTest {
         while (System.nanoTime() < deadline) {
             if (Files.isRegularFile(file)) {
                 alice = StateFile.read(stateDir_).orElseThrow().activity().clients().stream()
-                        .filter(c -> c.id().equals("alice"))
+                        .filter(c -> "alice".equals(c.id()))
                         .findFirst()
                         .orElseThrow();
                 if (alice.connections() >= 1L && alice.bytesReceived() > 0L) {
                     break;
                 }
             }
+
             Thread.sleep(50L);
         }
+
         assertTrue(alice != null && alice.connections() >= 1L, "alice's connection saved");
         assertTrue(alice.bytesReceived() > 0L, "and her ping");
         if (Files.getFileStore(stateDir_).supportsFileAttributeView("posix")) {

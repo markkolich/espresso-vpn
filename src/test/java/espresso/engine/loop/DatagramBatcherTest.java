@@ -51,7 +51,7 @@ public final class DatagramBatcherTest {
     private static final long TIMEOUT_MILLIS = 5_000L;
 
     @Test
-    public void groupsEqualSizesToOneAddressAndEndsOnAShorterOne() {
+    public void groupsEqualSizesToOneAddressAndEndsOnAShorterOneTest() {
         final List<DatagramBatcher.Datagram> batch = ImmutableList.of(
                 datagram(1400, PHONE), datagram(1400, PHONE), datagram(1400, PHONE), datagram(200, PHONE),
                 datagram(1400, PHONE),
@@ -66,11 +66,12 @@ public final class DatagramBatcherTest {
     }
 
     @Test
-    public void capsRunsBySegmentsAndBytes() {
+    public void capsRunsBySegmentsAndBytesTest() {
         final List<DatagramBatcher.Datagram> batch = Lists.newArrayList();
         for (int i = 0; i < 100; i++) {
             batch.add(datagram(1000, PHONE));
         }
+
         // 64 segments at most.
         assertEquals(ImmutableList.of(new DatagramBatcher.Run(0, 64), new DatagramBatcher.Run(64, 36)),
                 DatagramBatcher.runs(batch, 64, 65_000, 1472));
@@ -80,7 +81,7 @@ public final class DatagramBatcherTest {
     }
 
     @Test
-    public void sendsOversizedDatagramsAlone() {
+    public void sendsOversizedDatagramsAloneTest() {
         // A large IKE message would need IP fragmentation, which GSO cannot do.
         final List<DatagramBatcher.Datagram> batch = ImmutableList.of(
                 datagram(3000, PHONE), datagram(3000, PHONE), datagram(1400, PHONE), datagram(1400, PHONE));
@@ -94,7 +95,7 @@ public final class DatagramBatcherTest {
      * place; with UDP GSO (Linux, epoll) the runs go as GSO sends.
      */
     @Test
-    public void deliversEveryDatagramInOrder() throws Exception {
+    public void deliversEveryDatagramInOrderTest() throws Exception {
         final NettyLoop loop = new NettyLoop("test-batcher", true);
         try (DatagramSocket first = receiver(); DatagramSocket second = receiver()) {
             final Channel channel = new Bootstrap()
@@ -115,21 +116,25 @@ public final class DatagramBatcherTest {
                     forFirst.add(numbered(i, 1400));
                     batcher.send(forFirst.get(forFirst.size() - 1), toFirst);
                 }
+
                 forFirst.add(numbered(40, 90));
                 batcher.send(forFirst.get(40), toFirst);
                 for (int i = 0; i < 5; i++) {
                     forSecond.add(numbered(100 + i, 1200));
                     batcher.send(forSecond.get(i), toSecond);
                 }
+
                 return null;
             }, TIMEOUT_MILLIS);
 
             for (final byte[] expected : forFirst) {
                 assertArrayEquals(expected, receive(first));
             }
+
             for (final byte[] expected : forSecond) {
                 assertArrayEquals(expected, receive(second));
             }
+
             final long[] gso = loop.call(() -> new long[] {batcher.getGsoSends(), batcher.getGsoDatagrams()},
                     TIMEOUT_MILLIS);
             if (loop.isUdpGsoSupported()) {
@@ -138,6 +143,7 @@ public final class DatagramBatcherTest {
             } else {
                 assertEquals(0L, gso[0]);
             }
+
             channel.close().sync();
         } finally {
             loop.shutdown();
@@ -155,6 +161,7 @@ public final class DatagramBatcherTest {
             final int length) {
         final byte[] data = new byte[length];
         Arrays.fill(data, (byte) number);
+
         return data;
     }
 
@@ -162,6 +169,7 @@ public final class DatagramBatcherTest {
         final DatagramSocket socket = new DatagramSocket(0, InetAddress.getLoopbackAddress());
         socket.setSoTimeout((int) TIMEOUT_MILLIS);
         socket.setReceiveBufferSize(1024 * 1024);
+
         return socket;
     }
 
@@ -170,6 +178,7 @@ public final class DatagramBatcherTest {
         final DatagramPacket packet = new DatagramPacket(new byte[2048], 2048);
         socket.receive(packet);
         assertTrue(packet.getLength() > 0);
+
         return Arrays.copyOf(packet.getData(), packet.getLength());
     }
 

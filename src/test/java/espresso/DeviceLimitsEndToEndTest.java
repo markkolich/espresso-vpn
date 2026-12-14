@@ -87,7 +87,7 @@ public final class DeviceLimitsEndToEndTest extends AbstractEndToEndTest {
      * here), and bob's connection would get nothing until hers closed.
      */
     @Test
-    public void oneDeviceIsHeldToItsShareAndAnotherStillDownloads() throws Exception {
+    public void oneDeviceIsHeldToItsShareAndAnotherStillDownloadsTest() throws Exception {
         try (TestIkeInitiator alice = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
                 TestIkeInitiator bob = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             alice.connect("alice", ALICE_PSK);
@@ -98,6 +98,7 @@ public final class DeviceLimitsEndToEndTest extends AbstractEndToEndTest {
                 flow.connect();
                 flows.add(flow);
             }
+
             Thread.sleep(1_000L);
 
             final long buffered = bufferedBytes();
@@ -111,6 +112,7 @@ public final class DeviceLimitsEndToEndTest extends AbstractEndToEndTest {
             assertEquals(BURST, download.read(BURST).length, "bob's download isn't stalled by alice's");
             download.reset();
             flows.add(download);
+
             closeAll(flows);
         }
     }
@@ -120,7 +122,7 @@ public final class DeviceLimitsEndToEndTest extends AbstractEndToEndTest {
      * used to be per virtual IP, so 4 IKE SAs got 4 times as many flows.
      */
     @Test
-    public void deviceFlowLimitCoversAllOfItsAddresses() throws Exception {
+    public void deviceFlowLimitCoversAllOfItsAddressesTest() throws Exception {
         try (TestIkeInitiator first = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
                 TestIkeInitiator second = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
                 TestIkeInitiator bob = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
@@ -139,6 +141,7 @@ public final class DeviceLimitsEndToEndTest extends AbstractEndToEndTest {
                     flows.add(flow);
                 }
             }
+
             final TunnelTcpClient oneTooMany = new TunnelTcpClient(second, second.getVirtualIp(), 47100, GATEWAY,
                     53);
             assertThrows(IOException.class, oneTooMany::connect, "alice already has 4 flows across her two IPs");
@@ -155,7 +158,7 @@ public final class DeviceLimitsEndToEndTest extends AbstractEndToEndTest {
      * completes: many small segments must all be released again, overhead included.
      */
     @Test
-    public void smallUploadsAreReleasedWithWhatTheyCost() throws Exception {
+    public void smallUploadsAreReleasedWithWhatTheyCostTest() throws Exception {
         try (TestIkeInitiator bob = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             bob.connect(BOB, BOB_PSK);
             final TunnelTcpClient upload = new TunnelTcpClient(bob, bob.getVirtualIp(), 48000, GATEWAY, 53);
@@ -164,15 +167,18 @@ public final class DeviceLimitsEndToEndTest extends AbstractEndToEndTest {
             // closes, and this client doesn't resend what a closed window drops.
             assertEquals(BURST, upload.read(BURST).length);
             final int segments = 200;
+
             for (int i = 0; i < segments; i++) {
                 upload.send(new byte[]{(byte) i});
             }
+
             // Each byte echoed: the server read every segment.
             final byte[] received = upload.read(segments);
             assertEquals(segments, received.length);
             for (int i = 0; i < segments; i++) {
                 assertEquals((byte) i, received[i]);
             }
+
             closeAll(ImmutableList.of(upload));
         }
     }
@@ -182,10 +188,12 @@ public final class DeviceLimitsEndToEndTest extends AbstractEndToEndTest {
         for (final TunnelTcpClient flow : flows) {
             flow.reset();
         }
+
         final long deadline = System.currentTimeMillis() + 5_000L;
         while (stats().path("tcpFlows").asInt() > 0 && System.currentTimeMillis() < deadline) {
             Thread.sleep(25L);
         }
+
         assertEquals(0, stats().path("tcpFlows").asInt());
         assertEquals(0L, bufferedBytes(), "nothing is left accounted once every connection is closed");
     }

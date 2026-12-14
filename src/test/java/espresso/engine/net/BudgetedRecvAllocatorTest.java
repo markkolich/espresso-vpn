@@ -59,12 +59,18 @@ public final class BudgetedRecvAllocatorTest {
     private static final int SENT = 64 * 1024;
     private static final long TIMEOUT_SECONDS = 10L;
 
-    private final AtomicLong allowance_ = new AtomicLong();
-    private final AtomicLong read_ = new AtomicLong();
-    private final Semaphore pulls_ = new Semaphore(0);
+    private final AtomicLong allowance_;
+    private final AtomicLong read_;
+    private final Semaphore pulls_;
+
+    public BudgetedRecvAllocatorTest() {
+        allowance_ = new AtomicLong();
+        read_ = new AtomicLong();
+        pulls_ = new Semaphore(0);
+    }
 
     @Test
-    public void eachPullReadsNoMoreThanTheAllowance() throws Exception {
+    public void eachPullReadsNoMoreThanTheAllowanceTest() throws Exception {
         final NettyLoop loop = new NettyLoop("allocator-test", true);
         try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             final Channel channel = new Bootstrap()
@@ -73,7 +79,9 @@ public final class BudgetedRecvAllocatorTest {
                     .option(ChannelOption.AUTO_READ, false)
                     .option(ChannelOption.RECVBUF_ALLOCATOR, new BudgetedRecvAllocator(allowance_::get))
                     .handler(new Counter())
-                    .connect(server.getLocalSocketAddress()).sync().channel();
+                    .connect(server.getLocalSocketAddress())
+                    .sync()
+                    .channel();
             try (Socket peer = server.accept()) {
                 final OutputStream out = peer.getOutputStream();
                 out.write(new byte[SENT]);
@@ -86,6 +94,7 @@ public final class BudgetedRecvAllocatorTest {
                     pull(channel);
                     assertTrue(read_.get() <= 10_000L, "read " + read_.get() + " bytes, past the allowance");
                 }
+
                 assertEquals(10_000L, read_.get(), "exactly the allowance, though 64 KiB was waiting");
 
                 // Nothing allowed: a buffer can't be empty, so a pull takes at most one byte.
@@ -97,6 +106,7 @@ public final class BudgetedRecvAllocatorTest {
                 while (read_.get() < SENT && System.nanoTime() < deadline) {
                     pull(channel);
                 }
+
                 assertEquals(SENT, read_.get(), "with room again, the rest is read");
             } finally {
                 channel.close().sync();
@@ -113,7 +123,7 @@ public final class BudgetedRecvAllocatorTest {
      * usual size. A pull with nothing allowed still reads a byte.
      */
     @Test
-    public void readLoopGoingOnWithNothingAllowedReadsTheUsualSize() {
+    public void readLoopGoingOnWithNothingAllowedReadsTheUsualSizeTest() {
         final ChannelConfig config = new EmbeddedChannel().config();
         final RecvByteBufAllocator.ExtendedHandle handle = new BudgetedRecvAllocator(allowance_::get).newHandle();
         handle.reset(config);
@@ -121,6 +131,7 @@ public final class BudgetedRecvAllocatorTest {
         assertEquals(1, handle.guess(), "a pull with nothing allowed");
         handle.lastBytesRead(1);
         handle.incMessagesRead(1);
+
         assertTrue(handle.guess() > 1, "read on regardless: epoll draining, " + handle.guess());
         handle.reset(config);
         assertEquals(1, handle.guess(), "a new pull: a byte again");

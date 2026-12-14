@@ -47,16 +47,18 @@ import java.util.function.LongSupplier;
  */
 final class BudgetedRecvAllocator implements MaxMessagesRecvByteBufAllocator {
 
-    private final AdaptiveRecvByteBufAllocator delegate_ = new AdaptiveRecvByteBufAllocator();
+    private final AdaptiveRecvByteBufAllocator delegate_;
     private final LongSupplier allowance_;
 
     /**
      * Creates an allocator.
      *
-     * @param allowance how many more bytes the flow may take in now; zero or less for none
+     * <p>{@code allowance}: how many more bytes the flow may take in now; zero or less for none.
      */
     /* package */ BudgetedRecvAllocator(
             final LongSupplier allowance) {
+        delegate_ = new AdaptiveRecvByteBufAllocator();
+
         allowance_ = allowance;
     }
 
@@ -112,6 +114,7 @@ final class BudgetedRecvAllocator implements MaxMessagesRecvByteBufAllocator {
             if (allowance <= 0L && reads_ > 0) {
                 return delegate().guess();
             }
+
             return (int) Math.max(1L, Math.min(delegate().guess(), allowance));
         }
 

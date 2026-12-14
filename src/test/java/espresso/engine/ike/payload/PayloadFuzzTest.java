@@ -63,7 +63,7 @@ public final class PayloadFuzzTest {
             .build();
 
     @Test
-    public void shortTsAndCpPayloadsAreParseErrors() {
+    public void shortTsAndCpPayloadsAreParseErrorsTest() {
         for (int length = 0; length < 4; length++) {
             final byte[] body = new byte[length];
             assertThrows(IkeParseException.class, () -> TsPayload.parse(body));
@@ -72,7 +72,7 @@ public final class PayloadFuzzTest {
     }
 
     @Test
-    public void onlyParseErrorsEscape() {
+    public void onlyParseErrorsEscapeTest() {
         final Random random = new Random(SEED);
         PARSERS.forEach((name, parser) -> {
             for (int length = 0; length <= MAX_LENGTH; length++) {

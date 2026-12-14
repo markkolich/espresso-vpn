@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 public final class PrometheusTextTest {
 
     @Test
-    public void writesHelpTypeAndSamples() {
+    public void writesHelpTypeAndSamplesTest() {
         final String text = new PrometheusText()
                 .counter("foo_total", "Foos seen.", 3)
                 .metric("bar_bytes", "gauge", "Bars, per client.")
@@ -51,12 +51,12 @@ public final class PrometheusTextTest {
     }
 
     @Test
-    public void escapesLabelValues() {
+    public void escapesLabelValuesTest() {
         assertEquals("a\\\\b\\\"c\\nd", PrometheusText.escapeLabel("a\\b\"c\nd"));
     }
 
     @Test
-    public void formatsValues() {
+    public void formatsValuesTest() {
         assertEquals("0", PrometheusText.format(0));
         assertEquals("1234567890123", PrometheusText.format(1_234_567_890_123L));
         assertEquals("0.25", PrometheusText.format(0.25));

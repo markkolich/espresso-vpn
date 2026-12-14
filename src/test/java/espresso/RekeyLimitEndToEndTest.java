@@ -50,7 +50,7 @@ public final class RekeyLimitEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void deviceRekeyingInALoopIsRefusedAndKeepsItsTunnel() throws Exception {
+    public void deviceRekeyingInALoopIsRefusedAndKeepsItsTunnelTest() throws Exception {
         try (TestIkeInitiator alice = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
                 TestIkeInitiator bob = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             assertTrue(alice.connect("alice", "alice-test-key-0123456789abcdef").first(PayloadType.AUTH)
@@ -82,6 +82,7 @@ public final class RekeyLimitEndToEndTest extends AbstractEndToEndTest {
         for (final JsonNode row : getJson("/diagnostics").path("counters")) {
             counters.append(row.path("label").asText()).append('=').append(row.path("value").asText()).append('\n');
         }
+
         return counters.toString();
     }
 

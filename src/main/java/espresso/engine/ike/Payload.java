@@ -28,6 +28,7 @@ package espresso.engine.ike;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
+
 import java.nio.ByteBuffer;
 import java.util.List;
 
@@ -41,9 +42,8 @@ import java.util.List;
  * +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
  * </pre>
  *
- * @param type the payload type, see {@link PayloadType}
- * @param critical the critical bit
- * @param body the payload body
+ * <p>{@code type}: the payload type, see {@link PayloadType}. {@code critical}: the critical bit.
+ * {@code body}: the payload body.
  */
 public record Payload(
         int type,
@@ -73,6 +73,7 @@ public record Payload(
         if (length > MAX_LENGTH) {
             throw new IllegalArgumentException("Payload too long: " + length);
         }
+
         out.put((byte) nextPayload);
         out.put((byte) (critical ? CRITICAL_BIT : 0));
         out.putShort((short) length);
@@ -87,6 +88,7 @@ public record Payload(
         for (final Payload payload : payloads) {
             length += HEADER_LENGTH + payload.body.length;
         }
+
         return length;
     }
 
@@ -110,8 +112,8 @@ public record Payload(
      * The result of parsing a payload chain: the plain payloads, and the encrypted SK payload
      * that ends the chain, if there is one.
      *
-     * @param payloads the payloads before any SK payload
-     * @param encrypted the SK payload, or null
+     * <p>{@code payloads}: the payloads before any SK payload. {@code encrypted}: the SK payload,
+     * or null.
      */
     public record Chain(
             List<Payload> payloads,
@@ -122,9 +124,9 @@ public record Payload(
     /**
      * An SK payload, which must be the last payload of a message.
      *
-     * @param firstInnerType the type of the first payload inside the encrypted data
-     * @param headerOffset the offset of the SK payload header within the parsed buffer
-     * @param body {@code IV | ciphertext | ICV}
+     * <p>{@code firstInnerType}: the type of the first payload inside the encrypted data.
+     * {@code headerOffset}: the offset of the SK payload header within the parsed buffer.
+     * {@code body}: {@code IV | ciphertext | ICV}.
      */
     public record Encrypted(
             int firstInnerType,
@@ -148,6 +150,7 @@ public record Payload(
             if (buffer.remaining() < HEADER_LENGTH) {
                 throw new IkeParseException("Truncated payload header for type " + type);
             }
+
             final int headerOffset = buffer.position();
             final int next = Byte.toUnsignedInt(buffer.get());
             final boolean critical = (buffer.get() & CRITICAL_BIT) != 0;
@@ -155,6 +158,7 @@ public record Payload(
             if (length < HEADER_LENGTH || length - HEADER_LENGTH > buffer.remaining()) {
                 throw new IkeParseException("Payload type " + type + " has invalid length " + length);
             }
+
             final byte[] body = new byte[length - HEADER_LENGTH];
             buffer.get(body);
 
@@ -162,14 +166,18 @@ public record Payload(
                 if (buffer.hasRemaining()) {
                     throw new IkeParseException("SK payload is not the last payload");
                 }
+
                 return new Chain(ImmutableList.copyOf(payloads), new Encrypted(next, headerOffset, body));
             }
+
             payloads.add(new Payload(type, critical, body));
             type = next;
         }
+
         if (buffer.hasRemaining()) {
             throw new IkeParseException(buffer.remaining() + " trailing bytes after the last payload");
         }
+
         return new Chain(ImmutableList.copyOf(payloads), null);
     }
 

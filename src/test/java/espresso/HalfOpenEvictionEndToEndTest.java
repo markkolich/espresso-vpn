@@ -34,6 +34,7 @@ import espresso.engine.ike.IkeMessage;
 import espresso.engine.ike.PayloadType;
 import org.junit.jupiter.api.Test;
 
+import javax.annotation.Nullable;
 import java.util.List;
 import java.util.Map;
 
@@ -66,7 +67,7 @@ public final class HalfOpenEvictionEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void newClientEvictsTheLongestWaitingWhenEverySlotIsTaken() throws Exception {
+    public void newClientEvictsTheLongestWaitingWhenEverySlotIsTakenTest() throws Exception {
         final List<TestIkeInitiator> holders = Lists.newArrayList();
         try {
             // Hosts that start IKE_SA_INIT (answering the COOKIE challenge once it comes) and
@@ -76,6 +77,7 @@ public final class HalfOpenEvictionEndToEndTest extends AbstractEndToEndTest {
                 holders.add(holder);
                 holder.initOnly();
             }
+
             assertEquals(SLOTS, stats().path("halfOpen").asInt());
             assertEquals(0L, stats().path("halfOpenEvicted").asLong());
 
@@ -108,12 +110,14 @@ public final class HalfOpenEvictionEndToEndTest extends AbstractEndToEndTest {
                 ports.add(Integer.parseInt(peer.substring(peer.lastIndexOf(':') + 1)));
             }
         }
+
         return ports.build();
     }
 
     /**
      * A counter's value as the diagnostics page shows it, or null if it isn't there.
      */
+    @Nullable
     private String diagnosticsCounter(
             final String label) throws Exception {
         for (final JsonNode row : getJson("/diagnostics").path("counters")) {
@@ -121,6 +125,7 @@ public final class HalfOpenEvictionEndToEndTest extends AbstractEndToEndTest {
                 return row.path("value").asText();
             }
         }
+
         return null;
     }
 

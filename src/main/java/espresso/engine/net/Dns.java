@@ -28,6 +28,7 @@ package espresso.engine.net;
 
 import com.google.common.collect.ImmutableList;
 
+import javax.annotation.Nullable;
 import java.util.List;
 import java.util.Locale;
 
@@ -60,8 +61,7 @@ final class Dns {
     /**
      * One address a client was given.
      *
-     * @param name the name it asked for, lower case
-     * @param address the IPv4 address
+     * <p>{@code name}: the name it asked for, lower case. {@code address}: the IPv4 address.
      */
     /* package */ record Answer(
             String name,
@@ -95,26 +95,31 @@ final class Dns {
         if (message.length < HEADER_LENGTH) {
             return ImmutableList.of();
         }
+
         final int flags = u16(message, 2);
-        if ((flags & RESPONSE) == 0 || (flags & RCODE_MASK) != 0 || u16(message, 4) != 1) {
+        if (!isSuccessfulResponse(flags) || u16(message, 4) != 1) {
             return ImmutableList.of();
         }
+
         final int answers = u16(message, 6);
         final Cursor at = new Cursor(HEADER_LENGTH);
         final String question = name(message, at);
         if (question == null || at.at_ + TYPE_CLASS_LENGTH > message.length) {
             return ImmutableList.of();
         }
+
         at.at_ += TYPE_CLASS_LENGTH;
         final ImmutableList.Builder<Answer> found = ImmutableList.builder();
         for (int i = 0; i < answers; i++) {
             if (name(message, at) == null) {
                 break;
             }
+
             final int fixed = TYPE_CLASS_LENGTH + TTL_LENGTH + 2;
             if (at.at_ + fixed > message.length) {
                 break;
             }
+
             final int type = u16(message, at.at_);
             final int dnsClass = u16(message, at.at_ + 2);
             final int length = u16(message, at.at_ + TYPE_CLASS_LENGTH + TTL_LENGTH);
@@ -122,19 +127,31 @@ final class Dns {
             if (at.at_ + length > message.length) {
                 break;
             }
+
             if (type == TYPE_A && dnsClass == CLASS_IN && length == IPV4_LENGTH) {
                 found.add(new Answer(question, (u16(message, at.at_) << Short.SIZE) | u16(message, at.at_ + 2)));
             }
+
             at.at_ += length;
         }
+
         return found.build();
+    }
+
+    /**
+     * Whether {@code c} may appear in a host name as shown: letters, digits, '-' and '_'.
+     */
+    /* package */ static boolean isHostChar(
+            final char c) {
+        return isLetterOrDigit(c) || c == '-' || c == '_';
     }
 
     /**
      * Reads a possibly compressed name at the cursor, moving it past the name.
      *
-     * @return the name in lower case, or null if it is malformed or not a plausible host name
+     * <p>Returns the name in lower case, or null if it is malformed or not a plausible host name.
      */
+    @Nullable
     private static String name(
             final byte[] message,
             final Cursor at) {
@@ -146,55 +163,95 @@ final class Dns {
             if (position >= message.length) {
                 return null;
             }
+
             final int length = Byte.toUnsignedInt(message[position]);
             if ((length & POINTER) == POINTER) {
                 if (position + 1 >= message.length || ++jumps > MAX_JUMPS) {
                     return null;
                 }
+
                 final int target = u16(message, position) & POINTER_MASK;
                 if (target >= position) {
                     // Pointers only go back to an earlier name, so they can't loop.
                     return null;
                 }
+
                 if (!jumped) {
                     at.at_ = position + 2;
                     jumped = true;
                 }
+
                 position = target;
                 continue;
             }
+
             if (length == 0) {
                 if (!jumped) {
                     at.at_ = position + 1;
                 }
+
                 return name.toString().toLowerCase(Locale.ROOT);
             }
+
             if (length > MAX_LABEL || position + 1 + length > message.length) {
                 return null;
             }
-            if (!name.isEmpty()) {
-                name.append('.');
+
+            if (!appendLabel(message, position, length, name)) {
+                return null;
             }
-            for (int i = position + 1; i <= position + length; i++) {
-                final char c = (char) Byte.toUnsignedInt(message[i]);
-                if (!isHostChar(c)) {
-                    return null;
-                }
-                name.append(c);
-            }
+
             if (name.length() > MAX_NAME) {
                 return null;
             }
+
             position += 1 + length;
         }
     }
 
     /**
-     * Whether {@code c} may appear in a host name as shown: letters, digits, '-' and '_'.
+     * Appends the label of {@code length} bytes after {@code position} to {@code name}, after a
+     * dot unless it is the first label; false if it holds a character no host name has.
      */
-    /* package */ static boolean isHostChar(
+    private static boolean appendLabel(
+            final byte[] message,
+            final int position,
+            final int length,
+            final StringBuilder name) {
+        if (!name.isEmpty()) {
+            name.append('.');
+        }
+
+        for (int i = position + 1; i <= position + length; i++) {
+            final char c = (char) Byte.toUnsignedInt(message[i]);
+            if (!isHostChar(c)) {
+                return false;
+            }
+
+            name.append(c);
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether the header's flags are those of a response that reports no error.
+     */
+    private static boolean isSuccessfulResponse(
+            final int flags) {
+        return (flags & RESPONSE) != 0 && (flags & RCODE_MASK) == 0;
+    }
+
+    private static boolean isLetterOrDigit(
             final char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+        return isBetween(c, 'a', 'z') || isBetween(c, 'A', 'Z') || isBetween(c, '0', '9');
+    }
+
+    private static boolean isBetween(
+            final char c,
+            final char low,
+            final char high) {
+        return c >= low && c <= high;
     }
 
     private static int u16(

@@ -52,7 +52,7 @@ public final class PpkTest {
      * and likewise SK_pi and SK_pr; SK_e and SK_a are unchanged.
      */
     @Test
-    public void mixesThePpkAsTheRfcSays() throws Exception {
+    public void mixesThePpkAsTheRfcSaysTest() throws Exception {
         final IkeKeys keys = IkeKeys.derive(SUITE, Bytes.random(32), Bytes.random(32), Bytes.random(32), 1L, 2L);
         final byte[] ppk = Bytes.random(32);
         final IkeKeys mixed = keys.withPpk(PrfAlgorithm.HMAC_SHA2_256, ppk);
@@ -64,14 +64,14 @@ public final class PpkTest {
     }
 
     @Test
-    public void recognizesThePpkIdentifier() {
+    public void recognizesThePpkIdentifierTest() {
         final byte[] id = "foobar".getBytes(StandardCharsets.US_ASCII);
-        assertTrue(IkeResponder.namesPpk(Bytes.concat(new byte[] {2}, id), "foobar"), "PPK_ID_FIXED");
-        assertTrue(IkeResponder.namesPpk(Bytes.concat(new byte[] {1}, id), "foobar"), "PPK_ID_OPAQUE");
-        assertTrue(IkeResponder.namesPpk(id, "foobar"), "the identifier alone");
-        assertFalse(IkeResponder.namesPpk(Bytes.concat(new byte[] {3}, id), "foobar"));
-        assertFalse(IkeResponder.namesPpk(Bytes.concat(new byte[] {2}, id), "foobaz"));
-        assertFalse(IkeResponder.namesPpk(new byte[0], "foobar"));
+        assertTrue(IkeAuthExchange.namesPpk(Bytes.concat(new byte[] {2}, id), "foobar"), "PPK_ID_FIXED");
+        assertTrue(IkeAuthExchange.namesPpk(Bytes.concat(new byte[] {1}, id), "foobar"), "PPK_ID_OPAQUE");
+        assertTrue(IkeAuthExchange.namesPpk(id, "foobar"), "the identifier alone");
+        assertFalse(IkeAuthExchange.namesPpk(Bytes.concat(new byte[] {3}, id), "foobar"));
+        assertFalse(IkeAuthExchange.namesPpk(Bytes.concat(new byte[] {2}, id), "foobaz"));
+        assertFalse(IkeAuthExchange.namesPpk(new byte[0], "foobar"));
     }
 
     private static byte[] hmac(
@@ -79,6 +79,7 @@ public final class PpkTest {
             final byte[] value) throws Exception {
         final Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(key, "HmacSHA256"));
+
         return mac.doFinal(Bytes.concat(value, new byte[] {1}));
     }
 

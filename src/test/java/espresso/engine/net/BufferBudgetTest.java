@@ -40,14 +40,22 @@ public final class BufferBudgetTest {
     private static final long TOTAL = 1_000L;
     private static final long PER_DEVICE = 400L;
 
-    private final BufferBudget budget_ = new BufferBudget(TOTAL, PER_DEVICE, 3);
+    private final BufferBudget budget_;
+
+    public BufferBudgetTest() {
+        budget_ = new BufferBudget(TOTAL, PER_DEVICE, 3);
+    }
 
     /**
      * Counts how often it is woken. Like a flow, it may wait again when woken.
      */
     private static final class Waiter implements BufferBudget.Waiter {
 
-        private final AtomicInteger woken_ = new AtomicInteger();
+        private final AtomicInteger woken_;
+
+        private Waiter() {
+            woken_ = new AtomicInteger();
+        }
 
         @Override
         public void onBudgetAvailable() {
@@ -61,7 +69,7 @@ public final class BufferBudgetTest {
     }
 
     @Test
-    public void eachDeviceIsHeldToItsShareWhileOthersStillHaveRoom() {
+    public void eachDeviceIsHeldToItsShareWhileOthersStillHaveRoomTest() {
         final BufferBudget.Device alice = budget_.device("alice");
         final BufferBudget.Device bob = budget_.device("bob");
         assertEquals(PER_DEVICE, budget_.remaining(alice));
@@ -80,7 +88,7 @@ public final class BufferBudgetTest {
     }
 
     @Test
-    public void theTotalCapsEveryDeviceTogether() {
+    public void theTotalCapsEveryDeviceTogetherTest() {
         final BufferBudget.Device alice = budget_.device("alice");
         final BufferBudget.Device bob = budget_.device("bob");
         final BufferBudget.Device carol = budget_.device("carol");
@@ -92,14 +100,14 @@ public final class BufferBudgetTest {
     }
 
     @Test
-    public void shareLargerThanTheTotalIsTheTotal() {
+    public void shareLargerThanTheTotalIsTheTotalTest() {
         final BufferBudget budget = new BufferBudget(TOTAL, 10L * TOTAL, 3);
         final BufferBudget.Device alice = budget.device("alice");
         assertEquals(TOTAL, budget.remaining(alice));
     }
 
     @Test
-    public void releasingMoreThanHeldStopsAtZero() {
+    public void releasingMoreThanHeldStopsAtZeroTest() {
         final BufferBudget.Device alice = budget_.device("alice");
         final BufferBudget.Device bob = budget_.device("bob");
         budget_.reserve(alice, 100L);
@@ -114,7 +122,7 @@ public final class BufferBudgetTest {
      * identity, so 4 IKE SAs no longer get 4 times the limit.
      */
     @Test
-    public void flowsAreLimitedPerDevice() {
+    public void flowsAreLimitedPerDeviceTest() {
         final BufferBudget.Device alice = budget_.device("alice");
         assertTrue(budget_.openFlow(alice));
         assertTrue(budget_.openFlow(budget_.device("alice")));
@@ -129,13 +137,14 @@ public final class BufferBudgetTest {
     }
 
     @Test
-    public void deviceWithNothingLeftIsForgotten() {
+    public void deviceWithNothingLeftIsForgottenTest() {
         final BufferBudget.Device alice = budget_.device("alice");
         assertTrue(budget_.openFlow(alice));
         budget_.reserve(alice, 10L);
         budget_.closeFlow(alice);
         assertSame(alice, budget_.device("alice"), "still holding data");
         budget_.release(alice, 10L);
+
         assertEquals(0, budget_.getDevices());
         // A closed flow's late release (a write that completes after it closed) is harmless.
         budget_.release(alice, 10L);
@@ -145,7 +154,7 @@ public final class BufferBudgetTest {
     }
 
     @Test
-    public void waiterOnItsDeviceShareIsWokenByThatDeviceOnly() {
+    public void waiterOnItsDeviceShareIsWokenByThatDeviceOnlyTest() {
         final BufferBudget.Device alice = budget_.device("alice");
         final BufferBudget.Device bob = budget_.device("bob");
         final Waiter waiter = new Waiter();
@@ -158,13 +167,14 @@ public final class BufferBudgetTest {
         budget_.release(alice, 50L);
         assertEquals(0, waiter.woken(), "not on every byte: only once a quarter of the share is free");
         budget_.release(alice, 50L);
+
         assertEquals(1, waiter.woken());
         budget_.release(alice, 100L);
         assertEquals(1, waiter.woken(), "woken once: it waits again if it needs to");
     }
 
     @Test
-    public void waiterOnTheTotalIsWokenByAnyDevice() {
+    public void waiterOnTheTotalIsWokenByAnyDeviceTest() {
         final BufferBudget.Device alice = budget_.device("alice");
         final BufferBudget.Device bob = budget_.device("bob");
         final BufferBudget.Device carol = budget_.device("carol");
@@ -181,7 +191,7 @@ public final class BufferBudgetTest {
     }
 
     @Test
-    public void wokenWaiterWithStillNoBudgetWaitsAgainOnWhatRanOut() {
+    public void wokenWaiterWithStillNoBudgetWaitsAgainOnWhatRanOutTest() {
         final BufferBudget.Device alice = budget_.device("alice");
         final BufferBudget.Device bob = budget_.device("bob");
         final BufferBudget.Device carol = budget_.device("carol");
@@ -212,7 +222,7 @@ public final class BufferBudgetTest {
     }
 
     @Test
-    public void forgottenWaiterIsNeverWoken() {
+    public void forgottenWaiterIsNeverWokenTest() {
         final BufferBudget.Device alice = budget_.device("alice");
         final Waiter waiter = new Waiter();
         assertTrue(budget_.openFlow(alice));
@@ -222,6 +232,7 @@ public final class BufferBudgetTest {
         budget_.release(alice, PER_DEVICE);
         assertEquals(0, waiter.woken());
         budget_.closeFlow(alice);
+
         assertEquals(0, budget_.getDevices());
     }
 

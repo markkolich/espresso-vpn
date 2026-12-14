@@ -34,8 +34,7 @@ import java.util.Arrays;
 /**
  * The Key Exchange payload (RFC 7296 3.4).
  *
- * @param group the Diffie-Hellman group number
- * @param data the public value
+ * <p>{@code group}: the Diffie-Hellman group number. {@code data}: the public value.
  */
 public record KePayload(
         int group,
@@ -48,6 +47,7 @@ public record KePayload(
         if (body.length < FIXED_LENGTH) {
             throw new IkeParseException("Truncated KE payload");
         }
+
         final int group = Short.toUnsignedInt(ByteBuffer.wrap(body).getShort());
         return new KePayload(group, Arrays.copyOfRange(body, FIXED_LENGTH, body.length));
     }

@@ -51,8 +51,8 @@ final class BufferBudget {
     private final long total_;
     private final long perDevice_;
     private final int maxFlowsPerDevice_;
-    private final Map<String, Device> devices_ = Maps.newHashMap();
-    private final Set<Waiter> waiting_ = Sets.newLinkedHashSet();
+    private final Map<String, Device> devices_;
+    private final Set<Waiter> waiting_;
     private long buffered_;
 
     /**
@@ -70,12 +70,14 @@ final class BufferBudget {
     /* package */ static final class Device {
 
         private final String name_;
-        private final Set<Waiter> waiting_ = Sets.newLinkedHashSet();
+        private final Set<Waiter> waiting_;
         private long buffered_;
         private int flows_;
 
         private Device(
                 final String name) {
+            waiting_ = Sets.newLinkedHashSet();
+
             name_ = name;
         }
 
@@ -96,14 +98,17 @@ final class BufferBudget {
     /**
      * Creates a budget.
      *
-     * @param total the most TCP data held for every device together
-     * @param perDevice the most held for one device; no more than {@code total} applies
-     * @param maxFlowsPerDevice the most TCP plus UDP flows one device may have open
+     * <p>{@code total}: the most TCP data held for every device together. {@code perDevice}: the
+     * most held for one device; no more than {@code total} applies. {@code maxFlowsPerDevice}: the
+     * most TCP plus UDP flows one device may have open.
      */
     /* package */ BufferBudget(
             final long total,
             final long perDevice,
             final int maxFlowsPerDevice) {
+        devices_ = Maps.newHashMap();
+        waiting_ = Sets.newLinkedHashSet();
+
         total_ = total;
         perDevice_ = Math.min(perDevice, total);
         maxFlowsPerDevice_ = maxFlowsPerDevice;
@@ -120,13 +125,14 @@ final class BufferBudget {
     /**
      * Counts a new flow for a device, unless it is at its limit.
      *
-     * @return false if the device already has as many flows open as it may
+     * <p>Returns false if the device already has as many flows open as it may.
      */
     /* package */ boolean openFlow(
             final Device device) {
         if (device.flows_ >= maxFlowsPerDevice_) {
             return false;
         }
+
         device.flows_++;
         return true;
     }
@@ -136,6 +142,7 @@ final class BufferBudget {
         if (device.flows_ > 0) {
             device.flows_--;
         }
+
         forgetIfIdle(device);
     }
 
@@ -171,9 +178,11 @@ final class BufferBudget {
         if (!device.waiting_.isEmpty() && perDevice_ - device.buffered_ >= perDevice_ / 4) {
             wake(device.waiting_);
         }
+
         if (!waiting_.isEmpty() && total_ - buffered_ >= total_ / 4) {
             wake(waiting_);
         }
+
         forgetIfIdle(device);
     }
 

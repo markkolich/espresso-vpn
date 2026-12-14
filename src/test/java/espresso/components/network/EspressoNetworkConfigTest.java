@@ -29,9 +29,9 @@ package espresso.components.network;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.typesafe.config.ConfigFactory;
-import espresso.exceptions.EspressoException;
 import espresso.engine.net.Cidr;
 import espresso.engine.net.NetStack;
+import espresso.exceptions.EspressoException;
 import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;
@@ -46,13 +46,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public final class EspressoNetworkConfigTest {
 
     @Test
-    public void parsesRoutes() {
+    public void parsesRoutesTest() {
         assertEquals(ImmutableList.of(Cidr.parse("192.168.1.0/24"), Cidr.parse("0.0.0.0/0")),
                 EspressoNetworkConfig.parseRoutes(ImmutableList.of("192.168.1.0/24", " 0.0.0.0/0 ")));
     }
 
     @Test
-    public void rejectsBadRoutes() {
+    public void rejectsBadRoutesTest() {
         assertThrows(EspressoException.class, () -> EspressoNetworkConfig.parseRoutes(ImmutableList.of()));
         assertThrows(EspressoException.class,
                 () -> EspressoNetworkConfig.parseRoutes(ImmutableList.of("192.168.1.0")));
@@ -63,21 +63,15 @@ public final class EspressoNetworkConfigTest {
     }
 
     @Test
-    public void parsesTheTransport() {
+    public void parsesTheTransportTest() {
         assertTrue(EspressoNetworkConfig.parseTransport("auto"));
         assertTrue(EspressoNetworkConfig.parseTransport(" AUTO "));
         assertFalse(EspressoNetworkConfig.parseTransport("nio"));
         assertThrows(EspressoException.class, () -> EspressoNetworkConfig.parseTransport("epoll"));
     }
 
-    private static List<NetStack.Forward> forwards(
-            final String hocon) {
-        return EspressoNetworkConfig.parseForwards(ConfigFactory.parseString("forwards = " + hocon)
-                .getConfigList("forwards"), Cidr.parse("10.77.0.0/24"));
-    }
-
     @Test
-    public void refusesBufferBudgetsUnder64k() {
+    public void refusesBufferBudgetsUnder64kTest() {
         EspressoNetworkConfig.checkBufferedBytes(64L * 1024L, 64L * 1024L);
         EspressoNetworkConfig.checkBufferedBytes(32L << 20, 16L << 20);
         assertThrows(EspressoException.class, () -> EspressoNetworkConfig.checkBufferedBytes(64L * 1024L - 1L,
@@ -87,7 +81,7 @@ public final class EspressoNetworkConfigTest {
     }
 
     @Test
-    public void parsesForwardsToLoopbackAndPrivateNetworks() {
+    public void parsesForwardsToLoopbackAndPrivateNetworksTest() {
         final List<NetStack.Forward> forwards = forwards("[{ port = 8084, to = \"127.0.0.1:8084\", name = \"Wiki\","
                 + " path = \"/wiki/\" }, { port = 8443, to = \" 192.168.0.1:443 \", clients = [\"foobar\"] },"
                 + " { port = 8085, to = \"192.168.100.1:443\", path = \"/\", https = true }]");
@@ -102,7 +96,7 @@ public final class EspressoNetworkConfigTest {
     }
 
     @Test
-    public void refusesForwardsAnywhereButLoopbackOrPrivateNetworks() {
+    public void refusesForwardsAnywhereButLoopbackOrPrivateNetworksTest() {
         for (final String bad : ImmutableList.of(
                 "[{ port = 8084, to = \"8.8.8.8:53\" }]",
                 "[{ port = 8084, to = \"169.254.169.254:80\" }]",
@@ -115,10 +109,16 @@ public final class EspressoNetworkConfigTest {
                 "[{ port = 8084, to = \"127.0.0.1:8084\" }, { port = 8084, to = \"127.0.0.1:8085\" }]",
                 "[{ port = 8084, to = \"127.0.0.1\" }]",
                 "[{ port = 8084, to = \"foobar.local:8084\" }]",
-                "[{ port = 8084, to = \"127.0.0.1:8084\", path = \"kona/\" }]",
+                "[{ port = 8084, to = \"127.0.0.1:8084\", path = \"foobar/\" }]",
                 "[{ port = 8084 }]")) {
             assertThrows(EspressoException.class, () -> forwards(bad), bad);
         }
+    }
+
+    private static List<NetStack.Forward> forwards(
+            final String hocon) {
+        return EspressoNetworkConfig.parseForwards(ConfigFactory.parseString("forwards = " + hocon)
+                .getConfigList("forwards"), Cidr.parse("10.77.0.0/24"));
     }
 
 }

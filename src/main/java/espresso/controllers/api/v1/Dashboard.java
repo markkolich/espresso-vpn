@@ -112,6 +112,7 @@ public final class Dashboard extends AbstractApiController {
         if (device.isEmpty()) {
             return status(SC_NOT_FOUND, new ClientsResponse.Error("No client '" + id + "' in espresso.clients"));
         }
+
         return ok(device.get());
     }
 
@@ -127,6 +128,7 @@ public final class Dashboard extends AbstractApiController {
         if (connections.isEmpty()) {
             return status(SC_NOT_FOUND, new ClientsResponse.Error("No client '" + id + "' in espresso.clients"));
         }
+
         return ok(connections.get());
     }
 

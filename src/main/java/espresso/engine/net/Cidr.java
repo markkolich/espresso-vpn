@@ -30,8 +30,8 @@ package espresso.engine.net;
  * An IPv4 network in CIDR notation, e.g. {@code 10.77.0.0/24}. Addresses are ints in network
  * byte order (the most significant byte is the first octet).
  *
- * @param network the network address, with host bits zero
- * @param prefixLength the prefix length, 0 to 32
+ * <p>{@code network}: the network address, with host bits zero. {@code prefixLength}: the prefix
+ * length, 0 to 32.
  */
 public record Cidr(
         int network,
@@ -45,17 +45,14 @@ public record Cidr(
         if (slash < 0) {
             throw new IllegalArgumentException("Not a CIDR: " + value);
         }
+
         final int address = Ipv4.parse(value.substring(0, slash));
         final int prefix = Integer.parseInt(value.substring(slash + 1));
         if (prefix < 0 || prefix > BITS) {
             throw new IllegalArgumentException("Invalid prefix length: " + value);
         }
-        return new Cidr(address & mask(prefix), prefix);
-    }
 
-    private static int mask(
-            final int prefixLength) {
-        return prefixLength == 0 ? 0 : -1 << (BITS - prefixLength);
+        return new Cidr(address & mask(prefix), prefix);
     }
 
     public boolean contains(
@@ -85,6 +82,11 @@ public record Cidr(
     @Override
     public String toString() {
         return Ipv4.format(network) + "/" + prefixLength;
+    }
+
+    private static int mask(
+            final int prefixLength) {
+        return prefixLength == 0 ? 0 : -1 << (BITS - prefixLength);
     }
 
 }

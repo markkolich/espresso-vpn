@@ -35,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public final class CryptoBacklogTest {
 
     @Test
-    public void capsPackets() {
+    public void capsPacketsTest() {
         final CryptoBacklog backlog = new CryptoBacklog(2, 1_000_000L);
         assertTrue(backlog.reserve(100));
         assertTrue(backlog.reserve(100));
@@ -48,7 +48,7 @@ public final class CryptoBacklogTest {
      * Big datagrams fill the byte cap long before the packet cap.
      */
     @Test
-    public void capsBytes() {
+    public void capsBytesTest() {
         final CryptoBacklog backlog = new CryptoBacklog(8_192, 10_000L);
         assertTrue(backlog.reserve(4_000));
         assertTrue(backlog.reserve(4_000));

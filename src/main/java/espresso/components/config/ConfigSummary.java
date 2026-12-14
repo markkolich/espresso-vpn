@@ -73,11 +73,10 @@ public final class ConfigSummary {
     /**
      * One setting.
      *
-     * @param key the full config key, e.g. {@code espresso.profile.kill-switch}
-     * @param label what it is, in words
-     * @param value its value, formatted for reading
-     * @param source where the value came from: "default", the config file's name (e.g.
-     *     "espresso.conf"), or "system properties"
+     * <p>{@code key}: the full config key, e.g. {@code espresso.profile.kill-switch}.
+     * {@code label}: what it is, in words. {@code value}: its value, formatted for reading.
+     * {@code source}: where the value came from: "default", the config file's name (e.g.
+     * "espresso.conf"), or "system properties".
      */
     public record Setting(
             String key,
@@ -90,8 +89,7 @@ public final class ConfigSummary {
     /**
      * A group of settings.
      *
-     * @param name the group's name
-     * @param settings its settings
+     * <p>{@code name}: the group's name. {@code settings}: its settings.
      */
     public record Section(
             String name,
@@ -172,34 +170,8 @@ public final class ConfigSummary {
                         setting("state.save-interval", "Saved every", raw("state.save-interval")))));
     }
 
-    private static String forwards(
-            final List<NetStack.Forward> forwards) {
-        if (forwards.isEmpty()) {
-            return "none";
-        }
-        return forwards.stream()
-                .map(f -> f.port() + " → " + f.target().getAddress().getHostAddress() + ":" + f.target().getPort()
-                        + (f.clients().isEmpty() ? "" : " (" + String.join(", ", f.clients()) + ")"))
-                .collect(Collectors.joining(", "));
-    }
-
     public List<Section> getSections() {
         return sections_;
-    }
-
-    private Setting setting(
-            final String path,
-            final String label,
-            final String value) {
-        return new Setting(PREFIX + path, label, value, source(config_.getValue(path).origin()));
-    }
-
-    /**
-     * The value as written, e.g. "30m" for a duration or "32m" for a size.
-     */
-    private String raw(
-            final String path) {
-        return config_.getString(path);
     }
 
     /* package */ static String source(
@@ -207,9 +179,11 @@ public final class ConfigSummary {
         if (DEFAULTS_RESOURCE.equals(origin.resource())) {
             return DEFAULT;
         }
+
         if (origin.filename() != null) {
             return Path.of(origin.filename()).getFileName().toString();
         }
+
         return origin.resource() != null ? origin.resource() : origin.description();
     }
 
@@ -229,7 +203,7 @@ public final class ConfigSummary {
      * A setting's default, and the devices that set their own differently, e.g. "off; on for
      * iphone".
      *
-     * @param own a device's own setting, or null if it follows the default
+     * <p>{@code own}: a device's own setting, or null if it follows the default.
      */
     /* package */ static String perDevice(
             final boolean defaultValue,
@@ -243,6 +217,7 @@ public final class ConfigSummary {
                 .filter(c -> Boolean.FALSE.equals(own.apply(c)) && defaultValue)
                 .map(ClientsConfig.Client::id)
                 .collect(ImmutableList.toImmutableList());
+
         return onOff(defaultValue)
                 + (on.isEmpty() ? "" : "; on for " + String.join(", ", on))
                 + (off.isEmpty() ? "" : "; off for " + String.join(", ", off));
@@ -254,13 +229,9 @@ public final class ConfigSummary {
         if (withPpk == 0) {
             return OFF;
         }
+
         final long required = clients.stream().filter(c -> c.ppk() != null && c.ppkRequired()).count();
         return withPpk + " of " + clients.size() + " devices (" + required + " required)";
-    }
-
-    private static String onOff(
-            final boolean value) {
-        return value ? ON : OFF;
     }
 
     /* package */ static String deadPeerDetection(
@@ -270,18 +241,50 @@ public final class ConfigSummary {
                 .orElse(rate.getProfileValue() + " (never checks)");
     }
 
-    private static String minutes(
-            final Duration interval) {
-        final long minutes = interval.toMinutes();
-        return minutes == 1 ? "minute" : minutes + " minutes";
-    }
-
     /* package */ static String routes(
             final List<Cidr> routes) {
         final String listed = routes.stream().map(Cidr::toString).collect(Collectors.joining(", "));
         return routes.stream().anyMatch(route -> route.prefixLength() == 0)
                 ? "full tunnel (" + listed + ")"
                 : "split tunnel: " + listed + ", plus the pool";
+    }
+
+    private static String forwards(
+            final List<NetStack.Forward> forwards) {
+        if (forwards.isEmpty()) {
+            return "none";
+        }
+
+        return forwards.stream()
+                .map(f -> f.port() + " → " + f.target().getAddress().getHostAddress() + ":" + f.target().getPort()
+                        + (f.clients().isEmpty() ? "" : " (" + String.join(", ", f.clients()) + ")"))
+                .collect(Collectors.joining(", "));
+    }
+
+    private Setting setting(
+            final String path,
+            final String label,
+            final String value) {
+        return new Setting(PREFIX + path, label, value, source(config_.getValue(path).origin()));
+    }
+
+    /**
+     * The value as written, e.g. "30m" for a duration or "32m" for a size.
+     */
+    private String raw(
+            final String path) {
+        return config_.getString(path);
+    }
+
+    private static String onOff(
+            final boolean value) {
+        return value ? ON : OFF;
+    }
+
+    private static String minutes(
+            final Duration interval) {
+        final long minutes = interval.toMinutes();
+        return minutes == 1 ? "minute" : minutes + " minutes";
     }
 
     private static String dns(

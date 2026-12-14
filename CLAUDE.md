@@ -5,8 +5,8 @@ This file provides guidance to Claude Code when working with this repository.
 ## Project Overview
 
 Espresso: a userspace IKEv2 VPN server for the iOS/macOS built-in VPN client. Java 25, Curacao 8.1.0 on
-Jetty 12 (EE11), Netty 4.2 for all VPN I/O, single fat JAR, following the same bootstrap and build pattern
-as `~/workspace/onyx`. IKEv2, ESP and egress networking all run in userspace; there is deliberately no
+Jetty 12 (EE11), Netty 4.2 for all VPN I/O, single fat JAR, with Curacao's usual bootstrap and the build
+from kolich-parent. IKEv2, ESP and egress networking all run in userspace; there is deliberately no
 kernel IPsec (XFRM), TUN device or NAT rules.
 
 ## Build & Run Commands
@@ -31,17 +31,19 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
 - `Application` builds Jetty with curacao-jetty12-server's `CuracaoJettyServer.Builder` (context
   `/espresso`); Curacao then builds every `@Component` under the `espresso` boot-package.
 - `components/vpn/VpnServer` owns everything VPN: one single-threaded Netty loop (`engine/loop/NettyLoop`), the
-  UDP 500/4500 channels, `IkeResponder`, ESP via `ChildSa`, and `NetStack`. Sockets bind in the
+  UDP 500/4500 channels, `IkeResponder`, ESP via `ChildSa`, and `NetStack`; its parts are `VpnDatapath`
+  (sockets, the packet path and its counters), `CryptoThread`, `DatagramHandler`, `EngineSettings` and
+  `StateKeeper`. Sockets bind in the
   constructor; everything shuts down in `CuracaoComponent.destroy()`. **All VPN state is confined to
   that one loop thread** — no locks anywhere; other threads (the HTTP API) read state through
   `NettyLoop.call(...)` or `LongAdder` counters. The one exception is `network.threads` > 1:
-  `VpnServer.CryptoThread`s run `ChildSa.seal`/`open`, each Child SA pinned to one by its inbound SPI
+  `CryptoThread`s run `ChildSa.seal`/`open`, each Child SA pinned to one by its inbound SPI
   (so the sequence counter, replay window, ciphers and scratch buffer have a single thread), with
   work and results crossing in one batch per loop iteration. ChildSa's traffic counters are volatile
   for the status API. A second surefire execution (`crypto-threads`) reruns the tunnel tests with 3.
 - `NettyLoop` picks the transport: epoll on 64-bit Linux (`network.transport = "auto"`), else NIO.
   Create channels with its `getDatagramChannel()`/`getSocketChannel()`, never a `Nio*Channel` class.
-  Listen to a bootstrap's `connect`/`bind` future only through `NettyLoop.onLoop` (`NetStack.onLoop`):
+  Listen to a bootstrap's `connect`/`bind` future only through `NettyLoop.onLoop` (`FlowManager.onLoop`):
   when the socket can't be created (out of file descriptors), Netty fails the future on its global
   executor's thread and runs plain listeners there, off the loop (sealing ESP there could reuse a GCM
   nonce). `NettyLoopTest.runsListenersOnTheLoopEvenWhenTheSocketCannotBeCreated` tests the helper
@@ -60,16 +62,19 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   `EspressoException` base class); `components/` and `controllers/` wire it into the app.
 - `engine/ike/` is the IKE wire format, free of I/O: `IkeHeader`, `Payload` (generic chain),
   `IkeMessage` (plain and SK-encrypted encode/decode), `payload/*` (typed payloads), `UdpEncapsulation`.
-- `engine/ike/sa/` is the protocol: `IkeResponder` (IKE_SA_INIT, IKE_AUTH with PSK, CREATE_CHILD_SA rekeys of
+- `engine/ike/sa/` is the protocol: `IkeResponder` (dispatching to one class per exchange:
+  `IkeSaInitExchange`, `IkeAuthExchange`, `CreateChildSaExchange`, `InformationalExchange`, over
+  `ExchangeContext` and `EncryptedRequests`; IKE_SA_INIT, IKE_AUTH with PSK, CREATE_CHILD_SA rekeys of
   Child and IKE SAs, INFORMATIONAL incl. Delete and MOBIKE), `ProposalSelector`, `IkeKeys` (SKEYSEED /
   prf+), `IkeSa`, `ChildSa` (also the ESP packet format), `ReplayWindow`, `SaRegistry`.
 - `engine/crypto/` wraps JCA: `PacketCipher` (AES-GCM / AES-CBC+HMAC for both SK and ESP), `KeyExchange`
   (MODP-2048 group 14, ECP 19/20/21, Curve25519), `PrfAlgorithm` (on kolich-security's `HmacSigner`).
-- `engine/net/` is the userspace network stack: `NetStack` dispatches client IPv4 packets; `TcpFlow` terminates
+- `engine/net/` is the userspace network stack: `NetStack` dispatches client IPv4 packets (`PacketDispatcher`, with
+  `FlowManager` for the flow tables and `Destinations` for destination policy); `TcpFlow` terminates
   each TCP connection and relays it over a Netty socket (backpressure via `AUTO_READ` off + write
   water marks), pacing its window toward the client (`Pacer`, Linux's 2x/1.2x cwnd/srtt in 2 ms
   bursts) and restarting it after idle (RFC 5681 4.1), so bursty flows don't flood Wi-Fi. ACKs are
-  bounded by the highest sequence ever sent (`highestSent()`), never `sndNxt_`, which a timeout rewinds:
+  bounded by the highest sequence ever sent (`TcpSender.highestSent()`), never `sndNxt_`, which a timeout rewinds:
   the client may then acknowledge, at once, everything it held past the hole
   (`LossyDownloadEndToEndTest`). Fast recovery is NewReno (RFC 6582); `UdpFlow` relays UDP; the pool's gateway address answers ping and forwards DNS. Each flow
   keeps its own counters for the device page's live connections (`NetStack.connections`): `TcpFlow`
@@ -77,7 +82,7 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   span two segments), and DNS responses relayed from port 53 feed `Hostnames` (per client, LRU, from
   `Dns`). Both parsers read untrusted bytes: lengths checked, DNS pointers only backwards.
 - `engine/metrics/` is in-memory activity, kept across restarts only with `espresso.state.dir` (`/run/espresso`
-  on the Pi): `VpnServer` saves `Activity.save()` there every `espresso.state.save-interval` and once more in
+  in production): `VpnServer` saves `Activity.save()` there every `espresso.state.save-interval` and once more in
   `destroy()`, as JSON (`engine/state/StateFile`, `espresso.state.json`), and `Activity.restore` puts it back
   in the constructor, each 24-hour history moved on by the wall-clock minutes since (`TrafficHistory.restoreInto`;
   the monotonic clock starts again with the process). `Activity` (an `IkeResponder.Listener`,
@@ -111,7 +116,7 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   seconds on the browser's clock and scrolls 2 s behind, at its real pixel size, snapped to device
   pixels so the step lines stay sharp (no CSS transforms, which blur while they animate). Rates are
   formatted in `vue/format.js`. Path ids arrive percent-encoded: `util/PathSegments.decode`.
-- **Front end**, as in Otium: `controllers/Index` renders `templates/index.ftl` (FreeMarker, through
+- **Front end**: `controllers/Index` renders `templates/index.ftl` (FreeMarker, through
   `EspressoFreeMarkerContent`) for every GET outside `/api/`, `/metrics` and `/static/`; the Vue app
   (`src/main/webapp`: `package.json`, `vite.config.js` and the sources in `vue/`, next to `static/` and `templates/`;
   Vite 8 + Vue 3 + vue-router, no other dependencies) mounts on `#app` and reads
@@ -134,7 +139,7 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
 - Everything parsed off the wire is attacker controlled. Parsers check every length before reading,
   throw `IkeParseException` or `CryptoException`, and callers count and drop; anything else that escapes
   `IkeResponder.onMessage` is logged as a bug and dropped.
-- Handlers parse *every* payload before changing any state (`IkeResponder.AuthRequest`): a parse error
+- Handlers parse *every* payload before changing any state (`IkeAuthExchange.AuthRequest`): a parse error
   half way through IKE_AUTH used to leave an SA established and a virtual IP leaked. IKE_SA_INIT too,
   before rationing or DH: a malformed Notify used to spend a key exchange first. INFORMATIONAL too: a
   malformed Delete after a good one used to remove the good one's Child SAs and then be dropped
@@ -182,11 +187,11 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   negating (`-Integer.MIN_VALUE` overflows).
 - `network.dns-client-subnet`: DNS a device sends the gateway (UDP only, never to a resolver of its own)
   gets an EDNS Client Subnet option with its VPN address (`engine/net/ClientSubnet`, in `UdpFlow`), so
-  Kona (`kona.dns.client-subnet-from`) can tell VPN devices apart. A query without an OPT record gets one
+  a resolver that reads the option can tell VPN devices apart. A query without an OPT record gets one
   offering 512 bytes, and the OPT record in its answer is taken out again (RFC 6891 7: none to a device
   that sent none). Unusual queries (TSIG, opcodes, more records) are left alone. `ClientSubnetTest`,
   `ClientSubnetEndToEndTest`.
-- Split tunnels are server side: `network.routes` narrows TSr (`IkeResponder.narrowResponder`), which
+- Split tunnels are server side: `network.routes` narrows TSr (`IkeAuthExchange.narrowResponder`), which
   iOS installs as routes, plus the pool so the gateway's DNS stays reachable. `ChildSa.allowsDestination`
   drops client packets outside TSr (`espOutsideSelectors`). The profile's `IPv4.OverridePrimary` only
   applies to Cisco IPsec and L2TP, not IKEv2.
@@ -208,7 +213,7 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   53 and 80 (`ForwardingEndToEndTest`, the Forwarding page from `/api/v1/forwarding`). A forward's
   `https` only changes the page's link to `https://`: Espresso never terminates TLS.
 - Post-quantum PPKs (RFC 8784): per-client `ppk`/`ppk-required`. USE_PPK is echoed only if any client
-  has one; `IkeResponder.decidePpk` follows RFC 8784 Table 1 (a known PPK ID with the wrong key fails,
+  has one; `IkeAuthExchange.decidePpk` follows RFC 8784 Table 1 (a known PPK ID with the wrong key fails,
   NO_PPK_AUTH is only for a PPK the server lacks). `IkeKeys.withPpk` mixes SK_d/SK_pi/SK_pr; SK_e/SK_a
   stay; Child SAs and IKE rekeys inherit the mixed SK_d. Beware the RFC's naming: SK_d' is the unmixed
   key. Interop-tested against strongSwan (`ppk_id`, `ppk_required`).
@@ -248,7 +253,7 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   MODP-2048 PFS; `TunnelEndToEndTest.acceptsIosManualConfigurationDefaults` covers it. Don't drop
   group 14 or CBC+HMAC.
 - Static files (`src/main/webapp/static`, including Vite's `static/app`) are served by Jetty's
-  `ResourceServlet` at `/static/*` (`Application`, as in Onyx: no directory listings,
+  `ResourceServlet` at `/static/*` (`Application`: no directory listings,
   `pathInfoOnly=false`, cached an hour; Vite's file names carry a content hash, so a new build is fetched
   at once). Never inline `<script>` in `index.ftl`: `HtmlCompressor` runs it through an ES3-era
   compressor that rejects modern syntax.
@@ -259,10 +264,16 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
 
 ## Code Style
 
-Same rules as onyx: Checkstyle and PMD (rules from kolich-build-config via kolich-parent) run in
+Checkstyle and PMD (rules from kolich-build-config via kolich-parent) run in
 `mvn package`, and compiler warnings are errors. Notably: `final` params/locals, member fields end in `_`,
 non-exception classes are `final`, method/record parameters start on a new line, wrapped lines indent
 exactly 8 more than the statement, fields before nested types, `/* package */` on package-private
 members, Javadoc summary sentences end with a period, and the MIT license header is on every `.java` file.
 Collections: Guava `Immutable*` wherever possible, `Lists.newArrayList()` / `Maps.newHashMap()` /
-`Sets.newHashSet()` otherwise.
+`Sets.newHashSet()` otherwise. The style these rules enforce, and the parts no rule can
+check, are written down in `CODESTYLE.md` at the root of kolich-parent: read it before writing new code.
+Since kolich-parent 1.4.0 the rules also require: fields assigned in a constructor rather than where they
+are declared, public methods before private ones, a method that can return null annotated `@Nullable`,
+Javadoc in prose without `@param` or `@return` tags, streams collected with Guava's immutable collectors
+(never `Collectors.toList()` or `Stream.toList()`), test method names that end in `Test`, and files of at
+most 500 lines.

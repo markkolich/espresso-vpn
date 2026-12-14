@@ -46,8 +46,8 @@ public interface Scheduler {
      * Runs {@code task} on the event loop after {@code delayMillis}.
      */
     Cancellable schedule(
-            long delayMillis,
-            Runnable task);
+            final long delayMillis,
+            final Runnable task);
 
     /**
      * A monotonic clock, in milliseconds.

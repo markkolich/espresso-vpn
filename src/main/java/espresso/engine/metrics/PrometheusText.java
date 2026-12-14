@@ -43,7 +43,11 @@ public final class PrometheusText {
 
     public static final MediaType MEDIA_TYPE = MediaType.parse("text/plain; version=0.0.4; charset=utf-8");
 
-    private final List<String> lines_ = Lists.newArrayList();
+    private final List<String> lines_;
+
+    public PrometheusText() {
+        lines_ = Lists.newArrayList();
+    }
 
     /**
      * Starts a metric: its name (counters end in {@code _total}), type and help text.
@@ -54,6 +58,7 @@ public final class PrometheusText {
             final String help) {
         lines_.add("# HELP " + name + " " + escapeHelp(help));
         lines_.add("# TYPE " + name + " " + type);
+
         return this;
     }
 
@@ -82,6 +87,7 @@ public final class PrometheusText {
                 .map(label -> label.getKey() + "=\"" + escapeLabel(label.getValue()) + "\"")
                 .collect(Collectors.joining(",", "{", "}"));
         lines_.add(name + labelText + " " + format(value));
+
         return this;
     }
 
@@ -95,12 +101,15 @@ public final class PrometheusText {
         if (Double.isNaN(value)) {
             return "NaN";
         }
+
         if (Double.isInfinite(value)) {
             return value > 0 ? "+Inf" : "-Inf";
         }
+
         if (value == Math.rint(value) && Math.abs(value) < 1e15) {
             return Long.toString((long) value);
         }
+
         return String.format(Locale.ROOT, "%s", value);
     }
 

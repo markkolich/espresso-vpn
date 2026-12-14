@@ -28,6 +28,7 @@ package espresso.engine.crypto;
 
 import org.junit.jupiter.api.Test;
 
+import javax.crypto.KeyAgreement;
 import java.math.BigInteger;
 import java.security.InvalidKeyException;
 import java.security.KeyFactory;
@@ -35,7 +36,6 @@ import java.security.KeyPairGenerator;
 import java.security.spec.NamedParameterSpec;
 import java.security.spec.XECPublicKeySpec;
 import java.util.Arrays;
-import javax.crypto.KeyAgreement;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -46,7 +46,7 @@ public final class KeyExchangeTest {
     private static final BigInteger X25519_PRIME = BigInteger.TWO.pow(255).subtract(BigInteger.valueOf(19));
 
     @Test
-    public void realPublicValuesAreValid() {
+    public void realPublicValuesAreValidTest() {
         for (final int group : new int[] {KeyExchange.MODP_2048, KeyExchange.ECP_256, KeyExchange.ECP_384,
                 KeyExchange.ECP_521, KeyExchange.CURVE25519}) {
             final byte[] value = KeyExchange.generate(group).getPublicValue();
@@ -55,27 +55,29 @@ public final class KeyExchangeTest {
     }
 
     @Test
-    public void wrongLengthsAndUnknownGroupsAreInvalid() {
+    public void wrongLengthsAndUnknownGroupsAreInvalidTest() {
         for (final int group : new int[] {KeyExchange.MODP_2048, KeyExchange.ECP_256, KeyExchange.CURVE25519}) {
             final byte[] value = KeyExchange.generate(group).getPublicValue();
             assertFalse(KeyExchange.isValidPublicValue(group, Arrays.copyOf(value, value.length - 1)));
             assertFalse(KeyExchange.isValidPublicValue(group, Arrays.copyOf(value, value.length + 1)));
         }
+
         assertFalse(KeyExchange.isValidPublicValue(2, new byte[128]), "MODP-1024 isn't supported");
     }
 
     @Test
-    public void degenerateModpValuesAreInvalid() {
+    public void degenerateModpValuesAreInvalidTest() {
         final BigInteger p = KeyExchange.MODP_2048_PRIME;
         for (final BigInteger y : new BigInteger[] {BigInteger.ZERO, BigInteger.ONE, p.subtract(BigInteger.ONE), p,
                 p.add(BigInteger.ONE)}) {
             assertFalse(KeyExchange.isValidPublicValue(KeyExchange.MODP_2048, Bytes.unsignedFixed(y, 256)), "y " + y);
         }
+
         assertTrue(KeyExchange.isValidPublicValue(KeyExchange.MODP_2048, Bytes.unsignedFixed(BigInteger.TWO, 256)));
     }
 
     @Test
-    public void pointsOffTheCurveAreInvalid() {
+    public void pointsOffTheCurveAreInvalidTest() {
         final byte[] value = KeyExchange.generate(KeyExchange.ECP_256).getPublicValue();
         final byte[] offCurve = value.clone();
         offCurve[offCurve.length - 1] ^= 1;
@@ -89,7 +91,7 @@ public final class KeyExchangeTest {
      * set (which RFC 7748 says to ignore), and as the same u plus p.
      */
     @Test
-    public void smallOrderX25519ValuesAreInvalid() throws Exception {
+    public void smallOrderX25519ValuesAreInvalidTest() throws Exception {
         for (final BigInteger u : KeyExchange.X25519_SMALL_ORDER) {
             assertThrows(InvalidKeyException.class, () -> agree(u), "u " + u);
             assertFalse(KeyExchange.isValidPublicValue(KeyExchange.CURVE25519, littleEndian(u)), "u " + u);
@@ -97,10 +99,12 @@ public final class KeyExchangeTest {
             topBit[31] |= (byte) 0x80;
             assertFalse(KeyExchange.isValidPublicValue(KeyExchange.CURVE25519, topBit), "u " + u + " | 2^255");
             final BigInteger plusP = u.add(X25519_PRIME);
+
             if (plusP.bitLength() <= 255) {
                 assertFalse(KeyExchange.isValidPublicValue(KeyExchange.CURVE25519, littleEndian(plusP)), "u + p");
             }
         }
+
         assertTrue(KeyExchange.isValidPublicValue(KeyExchange.CURVE25519, littleEndian(BigInteger.valueOf(9))),
                 "the base point");
     }
@@ -121,6 +125,7 @@ public final class KeyExchangeTest {
         for (int i = 0; i < 32; i++) {
             little[i] = bigEndian[31 - i];
         }
+
         return little;
     }
 

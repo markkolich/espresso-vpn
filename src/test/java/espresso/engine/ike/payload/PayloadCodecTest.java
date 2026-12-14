@@ -67,7 +67,7 @@ public final class PayloadCodecTest {
             new Proposal(2, SaPayload.PROTOCOL_IKE, new byte[0], CBC_TRANSFORMS)));
 
     @Test
-    public void saRoundTrips() {
+    public void saRoundTripsTest() {
         final byte[] encoded = IOS_LIKE_SA.encode();
         final SaPayload decoded = SaPayload.parse(encoded);
 
@@ -78,7 +78,7 @@ public final class PayloadCodecTest {
     }
 
     @Test
-    public void saRejectsTruncation() {
+    public void saRejectsTruncationTest() {
         final byte[] encoded = IOS_LIKE_SA.encode();
         for (int length = 0; length < encoded.length; length++) {
             final byte[] truncated = Bytes.slice(encoded, 0, length);
@@ -87,21 +87,31 @@ public final class PayloadCodecTest {
     }
 
     @Test
-    public void saMarksUnknownAttributes() {
+    public void saMarksUnknownAttributesTest() {
         // Proposal with one ENCR transform carrying an unknown TV attribute (type 99).
         final byte[] body = ByteBuffer.allocate(20)
-                .put((byte) 0).put((byte) 0).putShort((short) 20)
-                .put((byte) 1).put((byte) 1).put((byte) 0).put((byte) 1)
-                .put((byte) 0).put((byte) 0).putShort((short) 12)
-                .put((byte) 1).put((byte) 0).putShort((short) 20)
-                .putShort((short) (0x8000 | 99)).putShort((short) 1)
+                .put((byte) 0)
+                .put((byte) 0)
+                .putShort((short) 20)
+                .put((byte) 1)
+                .put((byte) 1)
+                .put((byte) 0)
+                .put((byte) 1)
+                .put((byte) 0)
+                .put((byte) 0)
+                .putShort((short) 12)
+                .put((byte) 1)
+                .put((byte) 0)
+                .putShort((short) 20)
+                .putShort((short) (0x8000 | 99))
+                .putShort((short) 1)
                 .array();
 
         assertTrue(SaPayload.parse(body).proposals().get(0).transforms().get(0).unknownAttributes());
     }
 
     @Test
-    public void trafficSelectorsRoundTrip() {
+    public void trafficSelectorsRoundTripTest() {
         final TsPayload ts = new TsPayload(ImmutableList.of(TrafficSelector.ipv4(0, -1),
                 TrafficSelector.ipv4(0x0A4D0002, 0x0A4D0002)));
         final TsPayload decoded = TsPayload.parse(ts.encode());
@@ -116,18 +126,28 @@ public final class PayloadCodecTest {
      * addresses, an IPv6 one 16 (cf. Libreswan CVE-2023-23009).
      */
     @Test
-    public void trafficSelectorsWithWrongAddressSizesAreRejected() {
+    public void trafficSelectorsWithWrongAddressSizesAreRejectedTest() {
         final byte[] shortIpv4 = ByteBuffer.allocate(14)
-                .put((byte) 1).put(new byte[3])
-                .put((byte) TsPayload.TS_IPV4_ADDR_RANGE).put((byte) 0).putShort((short) 10)
-                .putShort((short) 0).putShort((short) 0xFFFF)
-                .put((byte) 10).put((byte) 10)
+                .put((byte) 1)
+                .put(new byte[3])
+                .put((byte) TsPayload.TS_IPV4_ADDR_RANGE)
+                .put((byte) 0)
+                .putShort((short) 10)
+                .putShort((short) 0)
+                .putShort((short) 0xFFFF)
+                .put((byte) 10)
+                .put((byte) 10)
                 .array();
         final byte[] shortIpv6 = ByteBuffer.allocate(20)
-                .put((byte) 1).put(new byte[3])
-                .put((byte) TsPayload.TS_IPV6_ADDR_RANGE).put((byte) 0).putShort((short) 16)
-                .putShort((short) 0).putShort((short) 0xFFFF)
-                .putInt(0).putInt(-1)
+                .put((byte) 1)
+                .put(new byte[3])
+                .put((byte) TsPayload.TS_IPV6_ADDR_RANGE)
+                .put((byte) 0)
+                .putShort((short) 16)
+                .putShort((short) 0)
+                .putShort((short) 0xFFFF)
+                .putInt(0)
+                .putInt(-1)
                 .array();
 
         assertThrows(IkeParseException.class, () -> TsPayload.parse(shortIpv4));
@@ -135,7 +155,7 @@ public final class PayloadCodecTest {
     }
 
     @Test
-    public void configurationRoundTrips() {
+    public void configurationRoundTripsTest() {
         final CpPayload cp = new CpPayload(CpPayload.CFG_REQUEST, ImmutableList.of(
                 new CpPayload.Attribute(CpPayload.INTERNAL_IP4_ADDRESS, new byte[0]),
                 new CpPayload.Attribute(CpPayload.INTERNAL_IP4_DNS, new byte[0])));
@@ -146,14 +166,14 @@ public final class PayloadCodecTest {
     }
 
     @Test
-    public void deleteRoundTrips() {
+    public void deleteRoundTripsTest() {
         final DeletePayload delete = new DeletePayload(SaPayload.PROTOCOL_ESP, ImmutableList.of(0x1234, 0xCAFEBABE));
 
         assertEquals(delete.spis(), DeletePayload.parse(delete.encode()).spis());
     }
 
     @Test
-    public void encryptedMessageRoundTrips() {
+    public void encryptedMessageRoundTripsTest() {
         final byte[] key = Bytes.random(EncryptionAlgorithm.AES_GCM_16.keyMaterialLength(256));
         final PacketCipher cipher = PacketCipher.create(EncryptionAlgorithm.AES_GCM_16, 256, key,
                 IntegrityAlgorithm.NONE, new byte[0]);
@@ -172,7 +192,7 @@ public final class PayloadCodecTest {
     }
 
     @Test
-    public void chainRejectsLengthOverrun() {
+    public void chainRejectsLengthOverrunTest() {
         final IkeHeader header = new IkeHeader(1L, 0L, 0, 2, 0, 34, IkeHeader.FLAG_INITIATOR, 0L, 0L);
         final byte[] encoded = IkeMessage.encode(header, ImmutableList.of(Payload.of(PayloadType.NONCE, new byte[16])));
         // Claim the nonce payload is 4 bytes longer than it is.

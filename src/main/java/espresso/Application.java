@@ -58,7 +58,7 @@ public final class Application {
 
     /**
      * Static files, from {@code src/main/webapp/static} ({@code webapp/static} in the fat JAR), as
-     * in Onyx: the front end Vite builds into {@code static/app}, whose file names carry a hash of
+     * in a Curacao app: the front end Vite builds into {@code static/app}, whose file names carry a hash of
      * their content, so a new build is fetched at once however long the old one may be cached.
      */
     private static final String STATIC_PATH_SPEC = "/static/*";
@@ -136,6 +136,7 @@ public final class Application {
         // Resolve the whole path within the context ("/static/robots.txt"), not only the part after
         // "/static", which would look for every file one directory too high.
         staticFiles.setInitParameter(STATIC_SERVLET_PATH_INFO_ONLY, Boolean.FALSE.toString());
+
         return staticFiles;
     }
 
@@ -148,6 +149,7 @@ public final class Application {
             final String host) {
         final int port = ((ServerConnector) server.getConnectors()[0]).getLocalPort();
         final InetSocketAddress bound = new InetSocketAddress(host, port);
+
         return bound.getAddress() == null || bound.getAddress().isAnyLocalAddress()
                 ? new InetSocketAddress(InetAddress.getLoopbackAddress(), port) : bound;
     }

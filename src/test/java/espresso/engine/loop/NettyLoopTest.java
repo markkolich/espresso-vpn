@@ -48,7 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public final class NettyLoopTest {
 
     @Test
-    public void usesNioWhenTheNativeTransportIsOff() {
+    public void usesNioWhenTheNativeTransportIsOffTest() {
         final NettyLoop loop = new NettyLoop("test-nio", false);
         try {
             assertEquals("nio", loop.getTransport());
@@ -60,7 +60,7 @@ public final class NettyLoopTest {
     }
 
     @Test
-    public void usesEpollOnlyWhereItIsAvailable() {
+    public void usesEpollOnlyWhereItIsAvailableTest() {
         final NettyLoop loop = new NettyLoop("test-auto", true);
         try {
             if (Epoll.isAvailable()) {
@@ -82,7 +82,7 @@ public final class NettyLoopTest {
      * other things, raced the loop.
      */
     @Test
-    public void runsListenersOnTheLoopEvenWhenTheSocketCannotBeCreated() throws Exception {
+    public void runsListenersOnTheLoopEvenWhenTheSocketCannotBeCreatedTest() throws Exception {
         final NettyLoop loop = new NettyLoop("test-on-loop", false);
         try {
             final ChannelFuture future = new Bootstrap()

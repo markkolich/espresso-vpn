@@ -40,7 +40,7 @@ public final class DnsTest {
     private static final int SECOND = Ipv4.parse("17.253.144.12");
 
     @Test
-    public void mapsEachAddressToTheNameAskedFor() {
+    public void mapsEachAddressToTheNameAskedForTest() {
         // Through the CNAME, to the name the app looked up, in lower case.
         assertEquals(ImmutableList.of(new Dns.Answer("gateway.icloud.com", FIRST),
                 new Dns.Answer("gateway.icloud.com", SECOND)),
@@ -48,23 +48,25 @@ public final class DnsTest {
     }
 
     @Test
-    public void ignoresQueriesAndFailures() {
+    public void ignoresQueriesAndFailuresTest() {
         final byte[] response = TestMessages.dnsResponse("example.com", FIRST);
         final byte[] query = response.clone();
         query[2] &= 0x7F;
         assertTrue(Dns.answers(query).isEmpty());
         final byte[] failure = response.clone();
         failure[3] |= 0x03;
+
         assertTrue(Dns.answers(failure).isEmpty(), "NXDOMAIN");
     }
 
     @Test
-    public void survivesMalformedResponses() {
+    public void survivesMalformedResponsesTest() {
         final byte[] response = TestMessages.dnsResponse("example.com", FIRST);
         // Every truncation yields at most what was complete, never an exception.
         for (int length = 0; length < response.length; length++) {
             assertTrue(Dns.answers(Arrays.copyOf(response, length)).size() <= 1);
         }
+
         assertEquals(1, Dns.answers(response).size());
         // A compression pointer to itself, or forwards, is refused rather than followed.
         final byte[] loop = response.clone();
@@ -73,6 +75,7 @@ public final class DnsTest {
         assertTrue(Dns.answers(loop).isEmpty());
         // A name with a character no host name has.
         final byte[] odd = response.clone();
+
         odd[13] = '<';
         assertTrue(Dns.answers(odd).isEmpty());
     }

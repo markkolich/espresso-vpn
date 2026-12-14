@@ -54,7 +54,7 @@ public final class ConfigEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void listsSettingsWithWhereTheyCameFrom() throws Exception {
+    public void listsSettingsWithWhereTheyCameFromTest() throws Exception {
         final HttpResponse<String> response = get("/config");
         assertEquals(200, response.statusCode());
         assertFalse(response.body().contains("test-key"), "keys are never shown");

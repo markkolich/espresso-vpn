@@ -67,11 +67,23 @@ final class EchoServers implements AutoCloseable {
         final EchoServers echo = new EchoServers(burstBytes);
         Thread.ofPlatform().daemon().start(echo::runTcp);
         Thread.ofPlatform().daemon().start(echo::runUdp);
+
         return echo;
     }
 
     /* package */ int getPort() {
         return tcp_.getLocalPort();
+    }
+
+    @Override
+    public void close() {
+        try {
+            tcp_.close();
+        } catch (final IOException e) {
+            // Closing anyway.
+        }
+
+        udp_.close();
     }
 
     private void runTcp() {
@@ -95,6 +107,7 @@ final class EchoServers implements AutoCloseable {
                 out.write(new byte[burstBytes]);
                 out.flush();
             }
+
             in.transferTo(out);
         } catch (final IOException e) {
             // The client went away.
@@ -112,16 +125,6 @@ final class EchoServers implements AutoCloseable {
                 // Closed.
             }
         }
-    }
-
-    @Override
-    public void close() {
-        try {
-            tcp_.close();
-        } catch (final IOException e) {
-            // Closing anyway.
-        }
-        udp_.close();
     }
 
 }

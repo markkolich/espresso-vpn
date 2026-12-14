@@ -97,6 +97,7 @@ public final class Views {
                 .map(Activity.ClientSnapshot::traffic)
                 .collect(ImmutableList.toImmutableList()));
         final long[] totalDay = Charts.dayTotals(total);
+
         return new View.Overview(
                 devices.stream().filter(View.Device::connected).count(),
                 uptime(),
@@ -125,12 +126,14 @@ public final class Views {
         if (activity.isEmpty()) {
             return Optional.empty();
         }
+
         final Activity.ClientSnapshot client = activity.get();
         final View.Device device = summaries(ImmutableList.of(client), Charts.DEVICE_CHART).get(0);
         final List<View.Sa> sas = vpnServer_.listSas().stream()
                 .filter(sa -> id.equals(sa.identity()))
                 .map(Views::toSa)
                 .collect(ImmutableList.toImmutableList());
+
         return Optional.of(new View.DeviceDetail(
                 device,
                 client.packetsSent() + " / " + client.packetsReceived(),
@@ -151,6 +154,7 @@ public final class Views {
         if (vpnServer_.getActivity(id).isEmpty()) {
             return Optional.empty();
         }
+
         final boolean connected = vpnServer_.listSas().stream()
                 .anyMatch(sa -> id.equals(sa.identity()) && ESTABLISHED.equals(sa.state()));
         return Optional.of(openConnections(connected, vpnServer_.getConnections(id)));
@@ -165,7 +169,56 @@ public final class Views {
         final List<View.Forward> forwards = vpnServer_.getForwardStats().stream()
                 .map(stats -> forward(stats, gateway))
                 .collect(ImmutableList.toImmutableList());
+
         return new View.Forwarding(gateway, forwards);
+    }
+
+    public View.Diagnostics diagnostics() throws Exception {
+        return new View.Diagnostics(server(), counters(vpnServer_.getStats()));
+    }
+
+    /* package */ static View.OpenConnections openConnections(
+            final boolean connected,
+            final VpnServer.Connections open) {
+        final Comparator<NetStack.Connection> busiest = Comparator.comparingLong(
+                (NetStack.Connection c) -> c.bytesToClient() + c.bytesFromClient());
+        final List<View.Connection> connections = open.connections().stream()
+                .sorted(busiest.reversed())
+                .map(Views::toConnection)
+                .collect(ImmutableList.toImmutableList());
+        final List<View.Refused> refused = open.refused().stream()
+                .map(Views::toRefused)
+                .collect(ImmutableList.toImmutableList());
+        if (!connected && connections.isEmpty()) {
+            return new View.OpenConnections(false, "Not connected", connections, refused);
+        }
+
+        final Map<String, Long> byProtocol = connections.stream()
+                .collect(Collectors.groupingBy(View.Connection::protocol, TreeMap::new, Collectors.counting()));
+        final String kinds = byProtocol.entrySet().stream()
+                .map(e -> e.getValue() + " " + e.getKey())
+                .collect(Collectors.joining(", "));
+        final String lookups = lookupsInFlight(open.dnsLookups());
+
+        return new View.OpenConnections(connected, connections.size() + " open"
+                + (kinds.isEmpty() ? "" : ": " + kinds) + lookups, connections, refused);
+    }
+
+    /**
+     * The overview's headline numbers: traffic down and up right now, and the 24-hour peak.
+     */
+    /* package */ static List<View.Tile> tiles(
+            final ThroughputMeter.Snapshot throughput) {
+        final String window = "last " + ThroughputMeter.WINDOW_SECONDS + " seconds";
+        final String[] down = Formats.bitRate(throughput.down());
+        final String[] up = Formats.bitRate(throughput.up());
+        final String[] peak = Formats.bitRate(throughput.peakDown());
+        final String[] peakUp = Formats.bitRate(throughput.peakUp());
+
+        return ImmutableList.of(
+                new View.Tile("Down now", down[0], down[1], window),
+                new View.Tile("Up now", up[0], up[1], window),
+                new View.Tile("Peak, 24 hours", peak[0], peak[1], "down; " + peakUp[0] + " " + peakUp[1] + " up"));
     }
 
     private static View.Forward forward(
@@ -178,13 +231,10 @@ public final class Views {
         final String link = forward.path() != null ? scheme + at + forward.path() : null;
         final String devices = forward.clients().isEmpty() ? "Every device"
                 : forward.clients().stream().sorted().collect(Collectors.joining(", "));
+
         return new View.Forward(forward.name() != null ? forward.name() : to, at, to, link, devices,
                 String.format(Locale.US, "%,d", stats.open()), String.format(Locale.US, "%,d", stats.opened()),
                 String.format(Locale.US, "%,d", stats.refused()));
-    }
-
-    public View.Diagnostics diagnostics() throws Exception {
-        return new View.Diagnostics(server(), counters(vpnServer_.getStats()));
     }
 
     /**
@@ -195,6 +245,7 @@ public final class Views {
             final View.Chart chart) throws Exception {
         final List<VpnServer.SaView> sas = vpnServer_.listSas();
         final Instant now = Instant.now();
+
         return activity.stream()
                 .map(client -> {
                     // A client may briefly hold two (a rekey); its newest established one is current.
@@ -226,32 +277,6 @@ public final class Views {
                 .collect(ImmutableList.toImmutableList());
     }
 
-    /* package */ static View.OpenConnections openConnections(
-            final boolean connected,
-            final VpnServer.Connections open) {
-        final Comparator<NetStack.Connection> busiest = Comparator.comparingLong(
-                (NetStack.Connection c) -> c.bytesToClient() + c.bytesFromClient());
-        final List<View.Connection> connections = open.connections().stream()
-                .sorted(busiest.reversed())
-                .map(Views::toConnection)
-                .collect(ImmutableList.toImmutableList());
-        final List<View.Refused> refused = open.refused().stream()
-                .map(Views::toRefused)
-                .collect(ImmutableList.toImmutableList());
-        if (!connected && connections.isEmpty()) {
-            return new View.OpenConnections(false, "Not connected", connections, refused);
-        }
-        final Map<String, Long> byProtocol = connections.stream()
-                .collect(Collectors.groupingBy(View.Connection::protocol, TreeMap::new, Collectors.counting()));
-        final String kinds = byProtocol.entrySet().stream()
-                .map(e -> e.getValue() + " " + e.getKey())
-                .collect(Collectors.joining(", "));
-        final String lookups = open.dnsLookups() > 0 ? "; " + open.dnsLookups() + " DNS lookup"
-                + (open.dnsLookups() == 1 ? "" : "s") + " in flight" : "";
-        return new View.OpenConnections(connected, connections.size() + " open"
-                + (kinds.isEmpty() ? "" : ": " + kinds) + lookups, connections, refused);
-    }
-
     private static View.Refused toRefused(
             final Activity.Refused refused) {
         final NetStack.Refusal r = refused.refusal();
@@ -273,6 +298,7 @@ public final class Views {
             default -> "";
         };
         final String retransmitted = c.retransmitted() > 0 ? Charts.retransmitted(c.segments(), c.retransmitted()) : "";
+
         return new View.Connection(
                 c.protocol().toLowerCase(Locale.ROOT) + "-" + c.clientPort() + "-" + destination.replace(':', '-'),
                 c.protocol(),
@@ -295,22 +321,6 @@ public final class Views {
     }
 
     /**
-     * The overview's headline numbers: traffic down and up right now, and the 24-hour peak.
-     */
-    /* package */ static List<View.Tile> tiles(
-            final ThroughputMeter.Snapshot throughput) {
-        final String window = "last " + ThroughputMeter.WINDOW_SECONDS + " seconds";
-        final String[] down = Formats.bitRate(throughput.down());
-        final String[] up = Formats.bitRate(throughput.up());
-        final String[] peak = Formats.bitRate(throughput.peakDown());
-        final String[] peakUp = Formats.bitRate(throughput.peakUp());
-        return ImmutableList.of(
-                new View.Tile("Down now", down[0], down[1], window),
-                new View.Tile("Up now", up[0], up[1], window),
-                new View.Tile("Peak, 24 hours", peak[0], peak[1], "down; " + peakUp[0] + " " + peakUp[1] + " up"));
-    }
-
-    /**
      * Only what needs attention: nothing at all when everything is fine.
      */
     private static List<String> warnings(
@@ -320,12 +330,15 @@ public final class Views {
             warnings.add(s.ikeAuthFailures() + " failed login" + (s.ikeAuthFailures() == 1 ? "" : "s")
                     + " since startup");
         }
+
         if (s.espAuthFailures() > 0) {
             warnings.add(s.espAuthFailures() + " ESP packets failed authentication");
         }
+
         if (s.cryptoDropped() > 0) {
             warnings.add(s.cryptoDropped() + " packets dropped by a busy crypto thread");
         }
+
         return ImmutableList.copyOf(warnings);
     }
 
@@ -346,6 +359,7 @@ public final class Views {
     private List<View.Row> server() {
         final BuildVersion build = BuildVersion.getInstance();
         final InetSocketAddress admin = AdminAddress.get();
+
         return ImmutableList.of(
                 new View.Row("Version", build.getVersion() + " (" + build.getBuildNumber() + ", built "
                         + build.getTimestamp() + ")"),
@@ -444,6 +458,18 @@ public final class Views {
         };
         return new View.Event(EVENT_TIME.format(event.time()), event.client(), device, label.what(), label.style(),
                 event.peer(), event.detail());
+    }
+
+    /**
+     * The open connections' note on DNS lookups still in flight: empty when there are none.
+     */
+    private static String lookupsInFlight(
+            final int dnsLookups) {
+        if (dnsLookups > 0) {
+            return "; " + dnsLookups + " DNS lookup" + (dnsLookups == 1 ? "" : "s") + " in flight";
+        }
+
+        return "";
     }
 
     /**

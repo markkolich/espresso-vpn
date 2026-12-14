@@ -37,7 +37,7 @@ public final class TrafficHistoryTest {
     private static final long MINUTE = TrafficHistory.BUCKET_MILLIS;
 
     @Test
-    public void addsToTheCurrentMinute() {
+    public void addsToTheCurrentMinuteTest() {
         final TrafficHistory history = new TrafficHistory(0L);
         history.add(1_000L, 100L, 0L);
         history.add(59_999L, 0L, 50L);
@@ -48,7 +48,7 @@ public final class TrafficHistoryTest {
     }
 
     @Test
-    public void olderMinutesMoveBackAndQuietOnesAreZero() {
+    public void olderMinutesMoveBackAndQuietOnesAreZeroTest() {
         final TrafficHistory history = new TrafficHistory(0L);
         history.add(0L, 1L, 0L);
         history.add(3 * MINUTE, 4L, 0L);
@@ -63,7 +63,7 @@ public final class TrafficHistoryTest {
     }
 
     @Test
-    public void forgetsAnythingOlderThanADay() {
+    public void forgetsAnythingOlderThanADayTest() {
         final TrafficHistory history = new TrafficHistory(0L);
         history.add(0L, 7L, 7L);
         assertEquals(7L, history.snapshot((TrafficHistory.BUCKETS - 1) * MINUTE).received().get(0));
@@ -73,7 +73,7 @@ public final class TrafficHistoryTest {
     }
 
     @Test
-    public void handlesANegativeMonotonicClock() {
+    public void handlesANegativeMonotonicClockTest() {
         // System.nanoTime() may be negative.
         final TrafficHistory history = new TrafficHistory(-5 * MINUTE - 1L);
         history.add(-5 * MINUTE - 1L, 2L, 0L);

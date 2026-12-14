@@ -77,7 +77,7 @@ public final class BufferBudgetEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void bufferedDataStaysWithinTheBudgetAndRecovers() throws Exception {
+    public void bufferedDataStaysWithinTheBudgetAndRecoversTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("alice", "alice-test-key-0123456789abcdef");
 
@@ -88,6 +88,7 @@ public final class BufferBudgetEndToEndTest extends AbstractEndToEndTest {
                 flow.connect();
                 flows.add(flow);
             }
+
             Thread.sleep(1_000L);
 
             final long buffered = bufferedBytes();
@@ -98,12 +99,14 @@ public final class BufferBudgetEndToEndTest extends AbstractEndToEndTest {
             for (final TunnelTcpClient flow : flows) {
                 flow.reset();
             }
+
             // Wait for every connection to close first: until then, the ones still open legitimately
             // read more as the others free budget.
             final long deadline = System.currentTimeMillis() + 5_000L;
             while (stats().path("tcpFlows").asInt() > 0 && System.currentTimeMillis() < deadline) {
                 Thread.sleep(25L);
             }
+
             assertEquals(0, stats().path("tcpFlows").asInt());
             assertEquals(0L, bufferedBytes(), "nothing is left accounted once every connection is closed");
 

@@ -36,11 +36,12 @@ public final class ThroughputMeterTest {
     private static final long DAY = 24L * 60 * 60 * SECOND;
 
     @Test
-    public void currentRateIsTheLastFiveCompleteSeconds() {
+    public void currentRateIsTheLastFiveCompleteSecondsTest() {
         final ThroughputMeter meter = new ThroughputMeter(0L);
         for (int s = 0; s < 5; s++) {
             meter.add(s * SECOND + 100, 1_000L, 250L);
         }
+
         // 5,000 bytes down in 5 seconds is 8,000 bit/s; 1,250 up is 2,000.
         final ThroughputMeter.Snapshot snapshot = meter.snapshot(5 * SECOND);
         assertEquals(8_000L, snapshot.down());
@@ -51,7 +52,7 @@ public final class ThroughputMeterTest {
     }
 
     @Test
-    public void liveIsEachOfTheLastCompleteSecondsOldestFirst() {
+    public void liveIsEachOfTheLastCompleteSecondsOldestFirstTest() {
         final ThroughputMeter meter = new ThroughputMeter(0L);
         meter.add(100 * SECOND + 100, 1_000L, 10L);
         meter.add(101 * SECOND + 100, 2_000L, 20L);
@@ -62,6 +63,7 @@ public final class ThroughputMeterTest {
         assertEquals(ThroughputMeter.LIVE_SECONDS, live.down().size());
         assertEquals(ThroughputMeter.LIVE_SECONDS, live.up().size());
         final int newest = ThroughputMeter.LIVE_SECONDS - 1;
+
         assertEquals(16_000L, live.down().get(newest));
         assertEquals(8_000L, live.down().get(newest - 1));
         assertEquals(160L, live.up().get(newest));
@@ -71,7 +73,7 @@ public final class ThroughputMeterTest {
     }
 
     @Test
-    public void peakIsTheBusiestWindowOfTheLastDay() {
+    public void peakIsTheBusiestWindowOfTheLastDayTest() {
         final ThroughputMeter meter = new ThroughputMeter(0L);
         // A one-second burst of 1 MB: every 5-second window holding it averages 1.6 Mbit/s.
         meter.add(10 * SECOND, 1_000_000L, 0L);
@@ -85,7 +87,7 @@ public final class ThroughputMeterTest {
     }
 
     @Test
-    public void longQuietGapsLeaveNothingBehind() {
+    public void longQuietGapsLeaveNothingBehindTest() {
         final ThroughputMeter meter = new ThroughputMeter(0L);
         meter.add(SECOND, 1_000L, 1_000L);
         // Two minutes of nothing, longer than the ring of seconds.
@@ -97,21 +99,23 @@ public final class ThroughputMeterTest {
     }
 
     @Test
-    public void handlesANegativeMonotonicClock() {
+    public void handlesANegativeMonotonicClockTest() {
         // System.nanoTime() may be negative.
         final ThroughputMeter meter = new ThroughputMeter(-10 * SECOND);
         for (int s = -10; s < -5; s++) {
             meter.add(s * SECOND, 1_000L, 0L);
         }
+
         assertEquals(8_000L, meter.snapshot(-5 * SECOND).down());
     }
 
     @Test
-    public void restoresTheDaysPeaksMovedOnByTheMinutesDown() {
+    public void restoresTheDaysPeaksMovedOnByTheMinutesDownTest() {
         final ThroughputMeter meter = new ThroughputMeter(0L);
         for (int s = 0; s < 5; s++) {
             meter.add(s * SECOND + 100, 1_000L, 250L);
         }
+
         final ThroughputMeter.Snapshot before = meter.snapshot(70 * SECOND);
         final ThroughputMeter.Peaks peaks = meter.peaks(70 * SECOND);
 

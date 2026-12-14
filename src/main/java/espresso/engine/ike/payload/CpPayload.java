@@ -37,8 +37,8 @@ import java.util.List;
 /**
  * The Configuration payload (RFC 7296 3.15), which hands the client its virtual IP and DNS.
  *
- * @param cfgType {@link #CFG_REQUEST}, {@link #CFG_REPLY}, ...
- * @param attributes the configuration attributes
+ * <p>{@code cfgType}: {@link #CFG_REQUEST}, {@link #CFG_REPLY}, . {@code attributes}: the
+ * configuration attributes.
  */
 public record CpPayload(
         int cfgType,
@@ -58,8 +58,8 @@ public record CpPayload(
     /**
      * One configuration attribute.
      *
-     * @param type the attribute type
-     * @param value the value; empty in a request asking for "any"
+     * <p>{@code type}: the attribute type. {@code value}: the value; empty in a request asking for
+     * "any".
      */
     public record Attribute(
             int type,
@@ -78,6 +78,7 @@ public record CpPayload(
         if (body.length < FIXED_LENGTH) {
             throw new IkeParseException("CP payload of " + body.length + " bytes");
         }
+
         try {
             final ByteBuffer buffer = ByteBuffer.wrap(body);
             final int cfgType = Byte.toUnsignedInt(buffer.get());
@@ -89,10 +90,12 @@ public record CpPayload(
                 if (length > buffer.remaining()) {
                     throw new IkeParseException("Configuration attribute overruns the payload");
                 }
+
                 final byte[] value = new byte[length];
                 buffer.get(value);
                 attributes.add(new Attribute(type, value));
             }
+
             return new CpPayload(cfgType, ImmutableList.copyOf(attributes));
         } catch (final BufferUnderflowException e) {
             throw new IkeParseException("Truncated CP payload");
@@ -104,6 +107,7 @@ public record CpPayload(
         for (final Attribute attribute : attributes) {
             length += ATTRIBUTE_HEADER_LENGTH + attribute.value().length;
         }
+
         final ByteBuffer out = ByteBuffer.allocate(length);
         out.put((byte) cfgType);
         out.put(new byte[FIXED_LENGTH - 1]);
@@ -112,6 +116,7 @@ public record CpPayload(
             out.putShort((short) attribute.value().length);
             out.put(attribute.value());
         }
+
         return out.array();
     }
 

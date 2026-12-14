@@ -43,22 +43,22 @@ public final class TrafficSelectorNarrowingTest {
     private static final TrafficSelector EVERYTHING = TrafficSelector.ipv4(0, -1);
 
     @Test
-    public void fullTunnelKeepsWhatTheClientOffered() {
+    public void fullTunnelKeepsWhatTheClientOfferedTest() {
         assertEquals(ImmutableList.of("0.0.0.0-255.255.255.255"),
                 narrow(ImmutableList.of(EVERYTHING), "0.0.0.0/0"));
     }
 
     @Test
-    public void splitTunnelNarrowsToEachRoute() {
+    public void splitTunnelNarrowsToEachRouteTest() {
         assertEquals(ImmutableList.of("192.168.1.0-192.168.1.255", "10.77.0.0-10.77.0.255"),
                 narrow(ImmutableList.of(EVERYTHING), "192.168.1.0/24", "10.77.0.0/24"));
     }
 
     @Test
-    public void narrowsToTheOverlapAndKeepsProtocolAndPorts() {
+    public void narrowsToTheOverlapAndKeepsProtocolAndPortsTest() {
         final TrafficSelector offered = new TrafficSelector(TsPayload.TS_IPV4_ADDR_RANGE, 6, 443, 443,
                 Ipv4.toBytes(Ipv4.parse("192.168.1.128")), Ipv4.toBytes(Ipv4.parse("192.168.4.10")));
-        final TsPayload tsr = IkeResponder.narrowResponder(new TsPayload(ImmutableList.of(offered)),
+        final TsPayload tsr = IkeAuthExchange.narrowResponder(new TsPayload(ImmutableList.of(offered)),
                 ImmutableList.of(Cidr.parse("192.168.1.0/24"), Cidr.parse("10.0.0.0/8"))).orElseThrow();
         assertEquals(1, tsr.selectors().size());
         final TrafficSelector narrowed = tsr.selectors().get(0);
@@ -70,22 +70,22 @@ public final class TrafficSelectorNarrowingTest {
     }
 
     @Test
-    public void unsignedRangesAboveTheSignBit() {
+    public void unsignedRangesAboveTheSignBitTest() {
         assertEquals(ImmutableList.of("200.0.0.0-200.0.0.255"),
                 narrow(ImmutableList.of(TrafficSelector.ipv4(Ipv4.parse("128.0.0.0"), -1)), "200.0.0.0/24"));
     }
 
     @Test
-    public void nothingInCommonIsUnacceptable() {
+    public void nothingInCommonIsUnacceptableTest() {
         final TsPayload offered = new TsPayload(ImmutableList.of(
                 TrafficSelector.ipv4(Ipv4.parse("10.0.0.0"), Ipv4.parse("10.255.255.255"))));
-        assertTrue(IkeResponder.narrowResponder(offered, ImmutableList.of(Cidr.parse("192.168.1.0/24"))).isEmpty());
+        assertTrue(IkeAuthExchange.narrowResponder(offered, ImmutableList.of(Cidr.parse("192.168.1.0/24"))).isEmpty());
     }
 
     @Test
-    public void manyOfferedSelectorsCannotOverflowThePayload() {
+    public void manyOfferedSelectorsCannotOverflowThePayloadTest() {
         final List<TrafficSelector> offered = ImmutableList.copyOf(java.util.Collections.nCopies(200, EVERYTHING));
-        final TsPayload tsr = IkeResponder.narrowResponder(new TsPayload(offered),
+        final TsPayload tsr = IkeAuthExchange.narrowResponder(new TsPayload(offered),
                 ImmutableList.of(Cidr.parse("10.0.0.0/8"), Cidr.parse("192.168.0.0/16"))).orElseThrow();
         assertEquals(64, tsr.selectors().size());
         assertEquals(64, TsPayload.parse(tsr.encode()).selectors().size());
@@ -96,7 +96,7 @@ public final class TrafficSelectorNarrowingTest {
             final String... routes) {
         final List<Cidr> cidrs = java.util.Arrays.stream(routes).map(Cidr::parse)
                 .collect(ImmutableList.toImmutableList());
-        return IkeResponder.narrowResponder(new TsPayload(offered), cidrs).orElseThrow().selectors().stream()
+        return IkeAuthExchange.narrowResponder(new TsPayload(offered), cidrs).orElseThrow().selectors().stream()
                 .map(ts -> Ipv4.format(ts.startIpv4()) + "-" + Ipv4.format(ts.endIpv4()))
                 .collect(ImmutableList.toImmutableList());
     }

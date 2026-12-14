@@ -60,6 +60,7 @@ public final class ForwardingEndToEndTest extends AbstractEndToEndTest {
     protected Map<String, String> systemProperties() throws IOException {
         echo_ = EchoServers.start();
         final String echo = "127.0.0.1:" + echo_.getPort();
+
         // Typesafe Config reads keys numbered from 0 as a list.
         return ImmutableMap.<String, String>builder()
                 .put("espresso.network.forwards.0.port", String.valueOf(FOR_EVERYONE))
@@ -82,7 +83,7 @@ public final class ForwardingEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void relaysTheGatewaysPortsToTheirServicesForTheirDevicesOnly() throws Exception {
+    public void relaysTheGatewaysPortsToTheirServicesForTheirDevicesOnlyTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("alice", "alice-test-key-0123456789abcdef");
             final int client = phone.getVirtualIp();
@@ -92,6 +93,7 @@ public final class ForwardingEndToEndTest extends AbstractEndToEndTest {
             final byte[] message = "foobar through the gateway".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
             forwarded.send(message);
             assertArrayEquals(message, forwarded.read(message.length));
+
             forwarded.close();
             assertTrue(forwarded.awaitFin(), "the echo server's FIN never arrived");
 
@@ -109,6 +111,7 @@ public final class ForwardingEndToEndTest extends AbstractEndToEndTest {
         assertEquals("Every device", foobar.path("devices").asText());
         assertEquals("1", foobar.path("opened").asText());
         final JsonNode bob = forwards.get(1);
+
         assertEquals("bob@example.com", bob.path("devices").asText());
         assertEquals("1", bob.path("refused").asText());
         assertTrue(bob.path("link").isMissingNode() || bob.path("link").isNull(), "no path, no link");

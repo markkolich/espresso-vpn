@@ -38,7 +38,7 @@ import java.util.OptionalLong;
  *
  * <p>The lowest, not the average: a device that delays its ACKs, or a busy download queued
  * behind itself, inflates single samples, while each minute's best reflects the path itself,
- * the cellular or Wi-Fi link plus the Pi.
+ * the cellular or Wi-Fi link plus this host.
  *
  * <p>Times are the event loop's monotonic milliseconds; round trips are in microseconds.
  * Confined to the event loop.
@@ -50,7 +50,7 @@ public final class LatencyHistory {
      */
     public static final long NONE = -1L;
 
-    private final long[] lowest_ = new long[TrafficHistory.BUCKETS];
+    private final long[] lowest_;
 
     /**
      * The absolute bucket ({@code now / BUCKET_MILLIS}) the newest slot holds.
@@ -60,9 +60,8 @@ public final class LatencyHistory {
     /**
      * The buckets oldest first, the last one being the current minute so far.
      *
-     * @param bucketMillis each bucket's width
-     * @param lowestMicros the lowest round trip measured in each bucket, in microseconds, or
-     *     {@link #NONE}
+     * <p>{@code bucketMillis}: each bucket's width. {@code lowestMicros}: the lowest round trip
+     * measured in each bucket, in microseconds, or {@link #NONE}.
      */
     public record Snapshot(
             long bucketMillis,
@@ -83,6 +82,8 @@ public final class LatencyHistory {
 
     public LatencyHistory(
             final long now) {
+        lowest_ = new long[TrafficHistory.BUCKETS];
+
         Arrays.fill(lowest_, NONE);
         newest_ = Math.floorDiv(now, TrafficHistory.BUCKET_MILLIS);
     }
@@ -104,6 +105,7 @@ public final class LatencyHistory {
         for (long bucket = newest_ - TrafficHistory.BUCKETS + 1; bucket <= newest_; bucket++) {
             lowest.add(lowest_[slot(bucket)]);
         }
+
         return new Snapshot(TrafficHistory.BUCKET_MILLIS, lowest.build());
     }
 
@@ -128,10 +130,12 @@ public final class LatencyHistory {
         if (bucket <= newest_) {
             return;
         }
+
         final long skipped = Math.min(bucket - newest_, TrafficHistory.BUCKETS);
         for (long b = bucket - skipped + 1; b <= bucket; b++) {
             lowest_[slot(b)] = NONE;
         }
+
         newest_ = bucket;
     }
 

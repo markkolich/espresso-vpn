@@ -48,10 +48,17 @@ public final class SaRegistry {
     private static final int MIN_ESP_SPI = 256;
 
     // In the order they arrived, so the oldest can be evicted when every slot is taken.
-    private final Map<HalfOpenKey, IkeSa> halfOpen_ = Maps.newLinkedHashMap();
-    private final Map<Long, IkeSa> byResponderSpi_ = Maps.newHashMap();
-    private final Map<Integer, ChildSa> childByInboundSpi_ = Maps.newHashMap();
-    private final Map<Integer, IkeSa> byVirtualIp_ = Maps.newHashMap();
+    private final Map<HalfOpenKey, IkeSa> halfOpen_;
+    private final Map<Long, IkeSa> byResponderSpi_;
+    private final Map<Integer, ChildSa> childByInboundSpi_;
+    private final Map<Integer, IkeSa> byVirtualIp_;
+
+    public SaRegistry() {
+        halfOpen_ = Maps.newLinkedHashMap();
+        byResponderSpi_ = Maps.newHashMap();
+        childByInboundSpi_ = Maps.newHashMap();
+        byVirtualIp_ = Maps.newHashMap();
+    }
 
     /**
      * A half-open SA is found by the initiator's SPI and address, since its first request
@@ -172,8 +179,8 @@ public final class SaRegistry {
     /**
      * Removes an IKE SA and every Child SA it still owns.
      *
-     * @return true if {@code sa} held its virtual IP, which the caller should release; false if
-     *     the address has moved on (an IKE rekey) or there is none
+     * <p>Returns true if {@code sa} held its virtual IP, which the caller should release; false if
+     * the address has moved on (an IKE rekey) or there is none.
      */
     public boolean remove(
             final IkeSa sa) {
@@ -184,12 +191,14 @@ public final class SaRegistry {
                 childByInboundSpi_.remove(child.getInboundSpi());
             }
         }
+
         sa.getChildren().clear();
         final int virtualIp = sa.getVirtualIp();
         if (virtualIp != 0 && byVirtualIp_.get(virtualIp) == sa) {
             byVirtualIp_.remove(virtualIp);
             return true;
         }
+
         return false;
     }
 
@@ -198,6 +207,7 @@ public final class SaRegistry {
         while (spi == 0L || byResponderSpi_.containsKey(spi)) {
             spi = Bytes.randomLong();
         }
+
         return spi;
     }
 
@@ -206,6 +216,7 @@ public final class SaRegistry {
         while (Integer.compareUnsigned(spi, MIN_ESP_SPI) < 0 || childByInboundSpi_.containsKey(spi)) {
             spi = Bytes.randomInt();
         }
+
         return spi;
     }
 

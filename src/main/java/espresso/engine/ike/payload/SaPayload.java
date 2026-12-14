@@ -37,7 +37,7 @@ import java.util.List;
 /**
  * The Security Association payload (RFC 7296 3.3): proposals, each a set of transforms.
  *
- * @param proposals the proposals, in the sender's order of preference
+ * <p>{@code proposals}: the proposals, in the sender's order of preference.
  */
 public record SaPayload(
         List<Proposal> proposals) {
@@ -65,10 +65,9 @@ public record SaPayload(
      * One transform. Only the Key Length attribute is understood; a transform carrying any
      * other attribute is marked so that it is never selected (RFC 7296 3.3.6).
      *
-     * @param type the transform type, e.g. {@link #TRANSFORM_ENCR}
-     * @param id the transform ID
-     * @param keyLength the Key Length attribute in bits, or -1 if absent
-     * @param unknownAttributes true if the transform carries attributes we do not understand
+     * <p>{@code type}: the transform type, e.g. {@link #TRANSFORM_ENCR}. {@code id}: the transform
+     * ID. {@code keyLength}: the Key Length attribute in bits, or -1 if absent.
+     * {@code unknownAttributes}: true if the transform carries attributes we do not understand.
      */
     public record Transform(
             int type,
@@ -98,10 +97,9 @@ public record SaPayload(
     /**
      * One proposal.
      *
-     * @param number the proposal number, echoed back in the response
-     * @param protocolId {@link #PROTOCOL_IKE} or {@link #PROTOCOL_ESP}
-     * @param spi the SPI: empty in IKE_SA_INIT, 8 bytes for an IKE SA rekey, 4 for ESP
-     * @param transforms the transforms
+     * <p>{@code number}: the proposal number, echoed back in the response. {@code protocolId}:
+     * {@link #PROTOCOL_IKE} or {@link #PROTOCOL_ESP}. {@code spi}: the SPI: empty in IKE_SA_INIT, 8
+     * bytes for an IKE SA rekey, 4 for ESP.
      */
     public record Proposal(
             int number,
@@ -121,6 +119,7 @@ public record SaPayload(
             for (final Transform transform : transforms) {
                 length += transform.encodedLength();
             }
+
             return length;
         }
 
@@ -141,6 +140,7 @@ public record SaPayload(
                         || start + length > body.length) {
                     throw new IkeParseException("Invalid proposal substructure");
                 }
+
                 final int number = Byte.toUnsignedInt(buffer.get());
                 final int protocolId = Byte.toUnsignedInt(buffer.get());
                 final int spiSize = Byte.toUnsignedInt(buffer.get());
@@ -151,59 +151,22 @@ public record SaPayload(
                 for (int i = 0; i < transformCount; i++) {
                     transforms.add(parseTransform(buffer, start + length));
                 }
+
                 if (buffer.position() != start + length) {
                     throw new IkeParseException("Proposal length does not match its transforms");
                 }
+
                 proposals.add(new Proposal(number, protocolId, spi, ImmutableList.copyOf(transforms)));
             }
+
             if (buffer.hasRemaining()) {
                 throw new IkeParseException("Trailing bytes after the last proposal");
             }
+
             return new SaPayload(ImmutableList.copyOf(proposals));
         } catch (final BufferUnderflowException e) {
             throw new IkeParseException("Truncated SA payload");
         }
-    }
-
-    private static Transform parseTransform(
-            final ByteBuffer buffer,
-            final int proposalEnd) {
-        final int start = buffer.position();
-        final int last = Byte.toUnsignedInt(buffer.get());
-        buffer.get();
-        final int length = Short.toUnsignedInt(buffer.getShort());
-        if ((last != LAST && last != MORE_TRANSFORMS) || length < TRANSFORM_HEADER_LENGTH
-                || start + length > proposalEnd) {
-            throw new IkeParseException("Invalid transform substructure");
-        }
-        final int type = Byte.toUnsignedInt(buffer.get());
-        buffer.get();
-        final int id = Short.toUnsignedInt(buffer.getShort());
-
-        int keyLength = -1;
-        boolean unknownAttributes = false;
-        while (buffer.position() < start + length) {
-            final int attributeType = Short.toUnsignedInt(buffer.getShort());
-            final int value = Short.toUnsignedInt(buffer.getShort());
-            if ((attributeType & ATTRIBUTE_FORMAT_TV) != 0) {
-                if ((attributeType & ~ATTRIBUTE_FORMAT_TV) == ATTRIBUTE_KEY_LENGTH) {
-                    keyLength = value;
-                } else {
-                    unknownAttributes = true;
-                }
-            } else {
-                // TLV: value is the length of the attribute value that follows.
-                if (buffer.position() + value > start + length) {
-                    throw new IkeParseException("Transform attribute overruns its transform");
-                }
-                buffer.position(buffer.position() + value);
-                unknownAttributes = true;
-            }
-        }
-        if (buffer.position() != start + length) {
-            throw new IkeParseException("Transform attributes overrun the transform");
-        }
-        return new Transform(type, id, keyLength, unknownAttributes);
     }
 
     public byte[] encode() {
@@ -211,6 +174,7 @@ public record SaPayload(
         for (final Proposal proposal : proposals) {
             length += proposal.encodedLength();
         }
+
         final ByteBuffer out = ByteBuffer.allocate(length);
         for (int p = 0; p < proposals.size(); p++) {
             final Proposal proposal = proposals.get(p);
@@ -236,7 +200,53 @@ public record SaPayload(
                 }
             }
         }
+
         return out.array();
+    }
+
+    private static Transform parseTransform(
+            final ByteBuffer buffer,
+            final int proposalEnd) {
+        final int start = buffer.position();
+        final int last = Byte.toUnsignedInt(buffer.get());
+        buffer.get();
+        final int length = Short.toUnsignedInt(buffer.getShort());
+        if ((last != LAST && last != MORE_TRANSFORMS) || length < TRANSFORM_HEADER_LENGTH
+                || start + length > proposalEnd) {
+            throw new IkeParseException("Invalid transform substructure");
+        }
+
+        final int type = Byte.toUnsignedInt(buffer.get());
+        buffer.get();
+        final int id = Short.toUnsignedInt(buffer.getShort());
+
+        int keyLength = -1;
+        boolean unknownAttributes = false;
+        while (buffer.position() < start + length) {
+            final int attributeType = Short.toUnsignedInt(buffer.getShort());
+            final int value = Short.toUnsignedInt(buffer.getShort());
+            if ((attributeType & ATTRIBUTE_FORMAT_TV) != 0) {
+                if ((attributeType & ~ATTRIBUTE_FORMAT_TV) == ATTRIBUTE_KEY_LENGTH) {
+                    keyLength = value;
+                } else {
+                    unknownAttributes = true;
+                }
+            } else {
+                // TLV: value is the length of the attribute value that follows.
+                if (buffer.position() + value > start + length) {
+                    throw new IkeParseException("Transform attribute overruns its transform");
+                }
+
+                buffer.position(buffer.position() + value);
+                unknownAttributes = true;
+            }
+        }
+
+        if (buffer.position() != start + length) {
+            throw new IkeParseException("Transform attributes overrun the transform");
+        }
+
+        return new Transform(type, id, keyLength, unknownAttributes);
     }
 
 }

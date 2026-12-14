@@ -79,8 +79,8 @@ final class Sni {
     /**
      * What parsing found.
      *
-     * @param status how far it got
-     * @param name the server name, lower case, if {@link Status#FOUND}; else null
+     * <p>{@code status}: how far it got. {@code name}: the server name, lower case, if
+     * {@link Status#FOUND}; else null.
      */
     /* package */ record Result(
             Status status,
@@ -100,41 +100,35 @@ final class Sni {
         if (length < 1) {
             return MORE;
         }
+
         if (Byte.toUnsignedInt(bytes[0]) != CONTENT_HANDSHAKE) {
             return NONE;
         }
+
         if (length < RECORD_HEADER) {
             return MORE;
         }
+
         final int record = u16(bytes, 3);
         if (Byte.toUnsignedInt(bytes[1]) != TLS_MAJOR || RECORD_HEADER + record > MAX_CLIENT_HELLO) {
             return NONE;
         }
+
         if (length < RECORD_HEADER + record) {
             return MORE;
         }
+
         final int end = RECORD_HEADER + record;
         int at = RECORD_HEADER;
         if (at + HANDSHAKE_HEADER > end || Byte.toUnsignedInt(bytes[at]) != HANDSHAKE_CLIENT_HELLO) {
             return NONE;
         }
-        at += HANDSHAKE_HEADER + VERSION_AND_RANDOM;
-        // Session id, cipher suites, compression methods: each skipped by its length.
-        if (at + 1 > end) {
+
+        at = skipToExtensions(bytes, at + HANDSHAKE_HEADER + VERSION_AND_RANDOM, end);
+        if (at < 0) {
             return NONE;
         }
-        at += 1 + Byte.toUnsignedInt(bytes[at]);
-        if (at + 2 > end) {
-            return NONE;
-        }
-        at += 2 + u16(bytes, at);
-        if (at + 1 > end) {
-            return NONE;
-        }
-        at += 1 + Byte.toUnsignedInt(bytes[at]);
-        if (at + 2 > end) {
-            return NONE;
-        }
+
         final int extensionsEnd = Math.min(end, at + 2 + u16(bytes, at));
         at += 2;
         while (at + 4 <= extensionsEnd) {
@@ -144,11 +138,14 @@ final class Sni {
             if (at + size > extensionsEnd) {
                 return NONE;
             }
+
             if (type == EXTENSION_SERVER_NAME) {
                 return serverName(bytes, at, at + size);
             }
+
             at += size;
         }
+
         return NONE;
     }
 
@@ -168,23 +165,61 @@ final class Sni {
             if (at + size > to) {
                 return NONE;
             }
+
             if (type == NAME_TYPE_HOST) {
                 if (size == 0 || size > MAX_NAME) {
                     return NONE;
                 }
+
                 final StringBuilder name = new StringBuilder(size);
                 for (int i = at; i < at + size; i++) {
                     final char c = (char) Byte.toUnsignedInt(bytes[i]);
                     if (c != '.' && !Dns.isHostChar(c)) {
                         return NONE;
                     }
+
                     name.append(c);
                 }
+
                 return new Result(Status.FOUND, name.toString().toLowerCase(Locale.ROOT));
             }
+
             at += size;
         }
+
         return NONE;
+    }
+
+    /**
+     * Where a ClientHello's extensions length is, given where its session id starts: the session
+     * id, cipher suites and compression methods each skipped by its length. -1 if any of them, or
+     * the extensions length, runs past {@code end}.
+     */
+    private static int skipToExtensions(
+            final byte[] bytes,
+            final int from,
+            final int end) {
+        int at = from;
+        if (at + 1 > end) {
+            return -1;
+        }
+
+        at += 1 + Byte.toUnsignedInt(bytes[at]);
+        if (at + 2 > end) {
+            return -1;
+        }
+
+        at += 2 + u16(bytes, at);
+        if (at + 1 > end) {
+            return -1;
+        }
+
+        at += 1 + Byte.toUnsignedInt(bytes[at]);
+        if (at + 2 > end) {
+            return -1;
+        }
+
+        return at;
     }
 
     private static int u16(

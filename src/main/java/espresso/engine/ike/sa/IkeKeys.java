@@ -34,11 +34,10 @@ import espresso.engine.crypto.PrfAlgorithm;
  * The keys of one IKE SA (RFC 7296 2.14):
  * {@code {SK_d | SK_ai | SK_ar | SK_ei | SK_er | SK_pi | SK_pr} = prf+(SKEYSEED, Ni | Nr | SPIi | SPIr)}.
  *
- * @param skD derives Child SA keys and the next IKE SA's SKEYSEED
- * @param skPi MACs the initiator's ID in its AUTH
- * @param skPr MACs our ID in our AUTH
- * @param inbound protects initiator → responder messages (SK_ei, SK_ai)
- * @param outbound protects responder → initiator messages (SK_er, SK_ar)
+ * <p>{@code skD}: derives Child SA keys and the next IKE SA's SKEYSEED. {@code skPi}: MACs the
+ * initiator's ID in its AUTH. {@code skPr}: MACs our ID in our AUTH. {@code inbound}: protects
+ * initiator → responder messages (SK_ei, SK_ai). {@code outbound}: protects responder → initiator
+ * messages (SK_er, SK_ar).
  */
 public record IkeKeys(
         byte[] skD,
@@ -111,11 +110,13 @@ public record IkeKeys(
         final byte[] skAi = Bytes.slice(keymat, offset, integLength);
         offset += integLength;
         final byte[] skAr = Bytes.slice(keymat, offset, integLength);
+
         offset += integLength;
         final byte[] skEi = Bytes.slice(keymat, offset, encrLength);
         offset += encrLength;
         final byte[] skEr = Bytes.slice(keymat, offset, encrLength);
         offset += encrLength;
+
         final byte[] skPi = Bytes.slice(keymat, offset, prfLength);
         offset += prfLength;
         final byte[] skPr = Bytes.slice(keymat, offset, prfLength);

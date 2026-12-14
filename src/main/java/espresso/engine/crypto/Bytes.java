@@ -47,12 +47,14 @@ public final class Bytes {
         for (final byte[] part : parts) {
             length += part.length;
         }
+
         final byte[] out = new byte[length];
         int offset = 0;
         for (final byte[] part : parts) {
             System.arraycopy(part, 0, out, offset, part.length);
             offset += part.length;
         }
+
         return out;
     }
 
@@ -76,6 +78,7 @@ public final class Bytes {
             final int length) {
         final byte[] out = new byte[length];
         RANDOM.nextBytes(out);
+
         return out;
     }
 
@@ -97,6 +100,7 @@ public final class Bytes {
         if (raw.length == length) {
             return raw;
         }
+
         final byte[] out = new byte[length];
         if (raw.length > length) {
             // A leading zero sign byte, or a value that does not fit.
@@ -106,10 +110,12 @@ public final class Bytes {
                     throw new IllegalArgumentException("Value does not fit in " + length + " bytes");
                 }
             }
+
             System.arraycopy(raw, extra, out, 0, length);
         } else {
             System.arraycopy(raw, 0, out, length - raw.length, raw.length);
         }
+
         return out;
     }
 
@@ -119,6 +125,7 @@ public final class Bytes {
         for (int i = Long.BYTES - 1; i >= 0; i--) {
             out[i] = (byte) (value >>> (8 * (Long.BYTES - 1 - i)));
         }
+
         return out;
     }
 
@@ -133,6 +140,7 @@ public final class Bytes {
         for (final byte b : bytes) {
             sb.append(Character.forDigit((b >>> 4) & 0x0F, 16)).append(Character.forDigit(b & 0x0F, 16));
         }
+
         return sb.toString();
     }
 
@@ -142,10 +150,12 @@ public final class Bytes {
         if (clean.length() % 2 != 0) {
             throw new IllegalArgumentException("Odd length hex string");
         }
+
         final byte[] out = new byte[clean.length() / 2];
         for (int i = 0; i < out.length; i++) {
             out[i] = (byte) Integer.parseInt(clean.substring(2 * i, 2 * i + 2), 16);
         }
+
         return out;
     }
 

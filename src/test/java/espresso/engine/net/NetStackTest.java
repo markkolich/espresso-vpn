@@ -46,25 +46,17 @@ public final class NetStackTest {
     private static final int PROTOCOL_IGMP = 2;
     private static final int MORE_FRAGMENTS = 0x2000;
 
-    private final List<NetStack.Refusal> refused_ = Lists.newArrayList();
+    private final List<NetStack.Refusal> refused_;
 
-    private final NetStack stack_ = stack(ImmutableList.of());
+    private final NetStack stack_;
 
-    private NetStack stack(
-            final List<NetStack.Forward> forwards) {
-        return new NetStack(null, new NetStack.Settings(Cidr.parse("10.99.0.0/24"),
-                new InetSocketAddress("127.0.0.1", 53), 1360, 64, 10_000, 60_000L, 60_000L, 10_000L, 1L << 20,
-                1L << 20, false, null, forwards), (clientIp, packet) -> { }, clientIp -> new NetStack.Meter() {
-                    @Override
-                    public void refused(
-                            final NetStack.Refusal refusal) {
-                        refused_.add(refusal);
-                    }
-                }, clientIp -> "alice");
+    public NetStackTest() {
+        refused_ = Lists.newArrayList();
+        stack_ = stack(ImmutableList.of());
     }
 
     @Test
-    public void forwardsOnlyTheConfiguredPortsAndOnlyForTheirDevices() {
+    public void forwardsOnlyTheConfiguredPortsAndOnlyForTheirDevicesTest() {
         final NetStack.Forward forBob = new NetStack.Forward(8081, new InetSocketAddress("127.0.0.1", 8081),
                 ImmutableSet.of("bob"), "foobar", "/foobar/", false);
         final NetStack.Forward forEveryone = new NetStack.Forward(8084, new InetSocketAddress("127.0.0.1", 8084),
@@ -72,10 +64,10 @@ public final class NetStackTest {
         final NetStack stack = stack(ImmutableList.of(forBob, forEveryone));
         final int gateway = Ipv4.parse("10.99.0.1");
         // Alice, to bob's forward, to a port with none, and UDP to a forwarded port.
-        stack.onPacket(CLIENT, TcpSegment.build(CLIENT, 40_000, gateway, 8081, 1, 0, TcpSegment.SYN, 65_535, 1360,
-                new byte[0], 1));
-        stack.onPacket(CLIENT, TcpSegment.build(CLIENT, 40_001, gateway, 9999, 1, 0, TcpSegment.SYN, 65_535, 1360,
-                new byte[0], 2));
+        stack.onPacket(CLIENT, TcpSegment.build(new TcpSegment.Template(CLIENT, 40_000, gateway, 8081, 1360, -1), 1, 0,
+                TcpSegment.SYN, 65_535, new byte[0], 1));
+        stack.onPacket(CLIENT, TcpSegment.build(new TcpSegment.Template(CLIENT, 40_001, gateway, 9999, 1360, -1), 1, 0,
+                TcpSegment.SYN, 65_535, new byte[0], 2));
         stack.onPacket(CLIENT, udp("10.99.0.1", 8084));
 
         assertEquals(3, refused_.size());
@@ -101,7 +93,7 @@ public final class NetStackTest {
      * to the gateway's port 80 used to get a UDP flow to the API's loopback address.
      */
     @Test
-    public void theAdminMappingIsTcpOnly() {
+    public void theAdminMappingIsTcpOnlyTest() {
         final NetStack stack = new NetStack(null, new NetStack.Settings(Cidr.parse("10.99.0.0/24"),
                 new InetSocketAddress("127.0.0.1", 53), 1360, 64, 10_000, 60_000L, 60_000L, 10_000L, 1L << 20,
                 1L << 20, false, () -> new InetSocketAddress("127.0.0.1", 8083), ImmutableList.of()),
@@ -119,7 +111,7 @@ public final class NetStackTest {
     }
 
     @Test
-    public void onlyConnectsBeyondLocalNetworksTimeTheInternet() {
+    public void onlyConnectsBeyondLocalNetworksTimeTheInternetTest() {
         assertTrue(stack_.isInternet(Ipv4.parse("17.253.144.10")));
         assertTrue(stack_.isInternet(Ipv4.parse("172.32.0.1")));
         // The gateway's DNS and admin API are on this host.
@@ -131,7 +123,7 @@ public final class NetStackTest {
     }
 
     @Test
-    public void saysWhyItRefusesEachPacket() {
+    public void saysWhyItRefusesEachPacketTest() {
         // mDNS, to the gateway's NTP port, to another device on the VPN, IGMP, a fragment, and a
         // ping past the gateway.
         stack_.onPacket(CLIENT, udp("224.0.0.251", 5353));
@@ -142,6 +134,7 @@ public final class NetStackTest {
         ByteBuffer.wrap(fragment).putShort(6, (short) MORE_FRAGMENTS);
         stack_.onPacket(CLIENT, fragment);
         final byte[] ping = new byte[8];
+
         ping[0] = 8;
         stack_.onPacket(CLIENT, Ipv4.build(Ipv4.PROTOCOL_ICMP, CLIENT, Ipv4.parse("192.0.2.1"), 1, ping));
 
@@ -155,6 +148,19 @@ public final class NetStackTest {
         assertRefusal(refused_.get(5), "ICMP", "192.0.2.1", -1, "only the gateway answers ping");
         assertNull(refused_.get(0).host(), "never looked up");
         assertEquals(6L, stack_.getStats().getRefused());
+    }
+
+    private NetStack stack(
+            final List<NetStack.Forward> forwards) {
+        return new NetStack(null, new NetStack.Settings(Cidr.parse("10.99.0.0/24"),
+                new InetSocketAddress("127.0.0.1", 53), 1360, 64, 10_000, 60_000L, 60_000L, 10_000L, 1L << 20,
+                1L << 20, false, null, forwards), (clientIp, packet) -> { }, clientIp -> new NetStack.Meter() {
+                    @Override
+                    public void refused(
+                            final NetStack.Refusal refusal) {
+                        refused_.add(refusal);
+                    }
+                }, clientIp -> "alice");
     }
 
     private static void assertRefusal(
@@ -174,6 +180,7 @@ public final class NetStackTest {
             final int port) {
         final byte[] datagram = new byte[8 + 4];
         ByteBuffer.wrap(datagram).putShort((short) 50_000).putShort((short) port).putShort((short) datagram.length);
+
         return Ipv4.build(Ipv4.PROTOCOL_UDP, CLIENT, Ipv4.parse(destination), 1, datagram);
     }
 

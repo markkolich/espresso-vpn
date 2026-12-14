@@ -38,7 +38,7 @@ public final class CounterHistoryTest {
     private static final long MINUTE = TrafficHistory.BUCKET_MILLIS;
 
     @Test
-    public void sumsEachSeriesPerMinute() {
+    public void sumsEachSeriesPerMinuteTest() {
         final CounterHistory history = new CounterHistory(2, 0L);
         history.add(0L, 0, 10L);
         history.add(30_000L, 0, 5L);
@@ -48,12 +48,13 @@ public final class CounterHistoryTest {
         assertEquals(TrafficHistory.BUCKETS, first.size());
         assertEquals(ImmutableList.of(15L, 0L, 0L), first.subList(first.size() - 3, first.size()));
         final List<Long> second = snapshot.series(1);
+
         assertEquals(ImmutableList.of(0L, 3L, 0L), second.subList(second.size() - 3, second.size()));
         assertEquals(15L, snapshot.day(0));
     }
 
     @Test
-    public void totalsOutliveTheDay() {
+    public void totalsOutliveTheDayTest() {
         final CounterHistory history = new CounterHistory(1, 0L);
         history.add(0L, 0, 7L);
         history.add(MINUTE, 0, 1L);

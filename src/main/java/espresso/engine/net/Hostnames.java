@@ -28,7 +28,8 @@ package espresso.engine.net;
 
 import com.google.common.collect.Maps;
 
-import java.util.LinkedHashMap;
+import javax.annotation.Nullable;
+import java.util.Iterator;
 import java.util.Map;
 
 /**
@@ -43,7 +44,11 @@ final class Hostnames {
      */
     private static final int MAX_PER_CLIENT = 1024;
 
-    private final Map<Integer, Map<Integer, String>> byClient_ = Maps.newHashMap();
+    private final Map<Integer, LruNames> byClient_;
+
+    /* package */ Hostnames() {
+        byClient_ = Maps.newHashMap();
+    }
 
     /**
      * Remembers the addresses a DNS response relayed to a client gave it.
@@ -52,17 +57,18 @@ final class Hostnames {
             final int clientIp,
             final byte[] response) {
         for (final Dns.Answer answer : Dns.answers(response)) {
-            byClient_.computeIfAbsent(clientIp, ip -> newCache()).put(answer.address(), answer.name());
+            byClient_.computeIfAbsent(clientIp, ip -> new LruNames()).put(answer.address(), answer.name());
         }
     }
 
     /**
      * The name a client looked up to get {@code address}, or null.
      */
+    @Nullable
     /* package */ String lookup(
             final int clientIp,
             final int address) {
-        final Map<Integer, String> names = byClient_.get(clientIp);
+        final LruNames names = byClient_.get(clientIp);
         return names != null ? names.get(address) : null;
     }
 
@@ -71,15 +77,45 @@ final class Hostnames {
         byClient_.remove(clientIp);
     }
 
-    private static Map<Integer, String> newCache() {
-        // Access ordered, so the eldest entry is the least recently used.
-        return new LinkedHashMap<>(16, 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(
-                    final Map.Entry<Integer, String> eldest) {
-                return size() > MAX_PER_CLIENT;
+    /**
+     * One client's names by address, holding at most {@link #MAX_PER_CLIENT}, least recently used
+     * first out.
+     */
+    private static final class LruNames {
+
+        /**
+         * Insertion ordered, and an address used again is put back at the end: in order of use, so
+         * the first is the least recently used.
+         */
+        private final Map<Integer, String> names_;
+
+        /* package */ LruNames() {
+            names_ = Maps.newLinkedHashMap();
+        }
+
+        /* package */ void put(
+                final int address,
+                final String name) {
+            names_.remove(address);
+            names_.put(address, name);
+            if (names_.size() > MAX_PER_CLIENT) {
+                final Iterator<Integer> eldest = names_.keySet().iterator();
+                eldest.next();
+                eldest.remove();
             }
-        };
+        }
+
+        @Nullable
+        /* package */ String get(
+                final int address) {
+            final String name = names_.remove(address);
+            if (name != null) {
+                names_.put(address, name);
+            }
+
+            return name;
+        }
+
     }
 
 }

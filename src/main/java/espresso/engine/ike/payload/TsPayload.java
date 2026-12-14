@@ -37,7 +37,7 @@ import java.util.List;
 /**
  * The Traffic Selector payloads, TSi and TSr (RFC 7296 3.13).
  *
- * @param selectors the traffic selectors
+ * <p>{@code selectors}: the traffic selectors.
  */
 public record TsPayload(
         List<TrafficSelector> selectors) {
@@ -54,12 +54,10 @@ public record TsPayload(
     /**
      * One traffic selector: an address range, an IP protocol (0 for any) and a port range.
      *
-     * @param tsType {@link #TS_IPV4_ADDR_RANGE} or {@link #TS_IPV6_ADDR_RANGE}
-     * @param ipProtocol the IP protocol, or 0 for any
-     * @param startPort the first port
-     * @param endPort the last port
-     * @param startAddress the first address
-     * @param endAddress the last address
+     * <p>{@code tsType}: {@link #TS_IPV4_ADDR_RANGE} or {@link #TS_IPV6_ADDR_RANGE}.
+     * {@code ipProtocol}: the IP protocol, or 0 for any. {@code startPort}: the first port.
+     * {@code endPort}: the last port. {@code startAddress}: the first address. {@code endAddress}:
+     * the last address.
      */
     public record TrafficSelector(
             int tsType,
@@ -114,6 +112,7 @@ public record TsPayload(
         if (body.length < FIXED_LENGTH) {
             throw new IkeParseException("TS payload of " + body.length + " bytes");
         }
+
         try {
             final ByteBuffer buffer = ByteBuffer.wrap(body);
             final int count = Byte.toUnsignedInt(buffer.get());
@@ -131,6 +130,7 @@ public record TsPayload(
                         || start + length > body.length) {
                     throw new IkeParseException("Invalid traffic selector length " + length);
                 }
+
                 // An address range of the wrong size is malformed, not merely unusual: later code
                 // reads IPv4 selectors as 4 byte addresses (cf. Libreswan CVE-2023-23009).
                 if ((type == TS_IPV4_ADDR_RANGE && addressLength != IPV4_LENGTH)
@@ -138,15 +138,18 @@ public record TsPayload(
                     throw new IkeParseException("Traffic selector type " + type + " with " + addressLength
                             + " byte addresses");
                 }
+
                 final byte[] startAddress = new byte[addressLength];
                 final byte[] endAddress = new byte[addressLength];
                 buffer.get(startAddress);
                 buffer.get(endAddress);
                 selectors.add(new TrafficSelector(type, protocol, startPort, endPort, startAddress, endAddress));
             }
+
             if (buffer.hasRemaining()) {
                 throw new IkeParseException("Trailing bytes after traffic selectors");
             }
+
             return new TsPayload(ImmutableList.copyOf(selectors));
         } catch (final BufferUnderflowException e) {
             throw new IkeParseException("Truncated TS payload");
@@ -158,6 +161,7 @@ public record TsPayload(
         for (final TrafficSelector selector : selectors) {
             length += SELECTOR_HEADER_LENGTH + selector.startAddress().length + selector.endAddress().length;
         }
+
         final ByteBuffer out = ByteBuffer.allocate(length);
         out.put((byte) selectors.size());
         out.put(new byte[FIXED_LENGTH - 1]);
@@ -171,6 +175,7 @@ public record TsPayload(
             out.put(selector.startAddress());
             out.put(selector.endAddress());
         }
+
         return out.array();
     }
 

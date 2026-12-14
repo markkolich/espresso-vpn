@@ -40,7 +40,7 @@ import java.util.List;
  */
 public final class GaugeHistory {
 
-    private final long[] peaks_ = new long[TrafficHistory.BUCKETS];
+    private final long[] peaks_;
     private long current_;
 
     /**
@@ -51,9 +51,8 @@ public final class GaugeHistory {
     /**
      * The buckets oldest first, the last one being the current minute so far.
      *
-     * @param bucketMillis each bucket's width
-     * @param peaks the highest value in each bucket
-     * @param current the value now
+     * <p>{@code bucketMillis}: each bucket's width. {@code peaks}: the highest value in each
+     * bucket. {@code current}: the value now.
      */
     public record Snapshot(
             long bucketMillis,
@@ -64,6 +63,8 @@ public final class GaugeHistory {
 
     public GaugeHistory(
             final long now) {
+        peaks_ = new long[TrafficHistory.BUCKETS];
+
         newest_ = Math.floorDiv(now, TrafficHistory.BUCKET_MILLIS);
     }
 
@@ -83,6 +84,7 @@ public final class GaugeHistory {
         for (int i = 0; i < TrafficHistory.BUCKETS; i++) {
             ordered[i] = peaks_[slot(newest_ - TrafficHistory.BUCKETS + 1 + i)];
         }
+
         return new Snapshot(TrafficHistory.BUCKET_MILLIS, ImmutableList.copyOf(Longs.asList(ordered)), current_);
     }
 
@@ -109,10 +111,12 @@ public final class GaugeHistory {
         if (bucket <= newest_) {
             return;
         }
+
         final long skipped = Math.min(bucket - newest_, TrafficHistory.BUCKETS);
         for (long b = bucket - skipped + 1; b <= bucket; b++) {
             peaks_[slot(b)] = current_;
         }
+
         newest_ = bucket;
     }
 

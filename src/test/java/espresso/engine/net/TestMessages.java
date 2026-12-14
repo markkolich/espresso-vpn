@@ -59,6 +59,7 @@ public final class TestMessages {
         u16(body, 0x1302);
         body.write(1);
         body.write(0);
+
         final ByteArrayOutputStream extensions = new ByteArrayOutputStream();
         // Padding (RFC 7685) first, so the server name comes late.
         u16(extensions, 0x0015);
@@ -68,6 +69,7 @@ public final class TestMessages {
         u16(extensions, 0x0000);
         u16(extensions, name.length + 5);
         u16(extensions, name.length + 3);
+
         extensions.write(0);
         u16(extensions, name.length);
         extensions.writeBytes(name);
@@ -81,7 +83,9 @@ public final class TestMessages {
         record.write(0x01);
         record.write(body.size() >>> 16);
         u16(record, body.size() & 0xFFFF);
+
         record.writeBytes(body.toByteArray());
+
         return record.toByteArray();
     }
 
@@ -110,6 +114,7 @@ public final class TestMessages {
         final ByteArrayOutputStream target = new ByteArrayOutputStream();
         labels(target, "edge.example.net");
         u16(out, target.size());
+
         final int targetAt = out.size();
         out.writeBytes(target.toByteArray());
         for (final int address : addresses) {
@@ -121,6 +126,7 @@ public final class TestMessages {
             u16(out, address >>> 16);
             u16(out, address & 0xFFFF);
         }
+
         return out.toByteArray();
     }
 
@@ -131,6 +137,7 @@ public final class TestMessages {
             out.write(label.length());
             out.writeBytes(label.getBytes(StandardCharsets.US_ASCII));
         }
+
         out.write(0);
     }
 

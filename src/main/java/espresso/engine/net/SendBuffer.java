@@ -63,7 +63,7 @@ final class SendBuffer {
     private final BufferBudget.Device device_;
     private final int maxBytes_;
 
-    private byte[] array_ = EMPTY;
+    private byte[] array_;
     // Where the first unacknowledged byte is, and how many there are from there, wrapping around.
     private int head_;
     private int size_;
@@ -73,12 +73,14 @@ final class SendBuffer {
     /**
      * Creates an empty buffer.
      *
-     * @param maxBytes the most unacknowledged data it holds
+     * <p>{@code maxBytes}: the most unacknowledged data it holds.
      */
     /* package */ SendBuffer(
             final BufferBudget budget,
             final BufferBudget.Device device,
             final int maxBytes) {
+        array_ = EMPTY;
+
         budget_ = budget;
         device_ = device;
         maxBytes_ = maxBytes;
@@ -125,6 +127,7 @@ final class SendBuffer {
         if (length == 0) {
             return;
         }
+
         final int start = (head_ + offset) % array_.length;
         final int first = Math.min(length, array_.length - start);
         System.arraycopy(array_, start, destination, destinationOffset, first);
@@ -142,6 +145,7 @@ final class SendBuffer {
         if (incoming == 0) {
             return;
         }
+
         if (size_ + incoming > array_.length) {
             final int grown = grownCapacity();
             final long limit = Math.min(maxBytes_, grown);
@@ -160,6 +164,7 @@ final class SendBuffer {
                 resize((int) Math.max(size_ + incoming, 2L * array_.length));
             }
         }
+
         final int tail = (head_ + size_) % array_.length;
         final int first = Math.min(incoming, array_.length - tail);
         data.readBytes(array_, tail, first);
@@ -218,6 +223,7 @@ final class SendBuffer {
         if (target - capacity <= left) {
             return target;
         }
+
         return capacity < FLOOR ? (int) (capacity + left) : capacity;
     }
 
@@ -232,6 +238,7 @@ final class SendBuffer {
             getBytes(0, resized, 0, size_);
             bytesCopied_ += size_;
         }
+
         final int previous = array_.length;
         array_ = resized;
         head_ = 0;

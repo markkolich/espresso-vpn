@@ -50,9 +50,8 @@ public final class CounterHistory {
     /**
      * The buckets oldest first, the last one being the current minute so far.
      *
-     * @param bucketMillis each bucket's width
-     * @param series each series' count in each bucket
-     * @param totals each series' count since startup
+     * <p>{@code bucketMillis}: each bucket's width. {@code series}: each series' count in each
+     * bucket. {@code totals}: each series' count since startup.
      */
     public record Snapshot(
             long bucketMillis,
@@ -103,8 +102,10 @@ public final class CounterHistory {
             for (int i = 0; i < TrafficHistory.BUCKETS; i++) {
                 ordered[i] = counts[slot(newest_ - TrafficHistory.BUCKETS + 1 + i)];
             }
+
             series.add(ImmutableList.copyOf(Longs.asList(ordered)));
         }
+
         return new Snapshot(TrafficHistory.BUCKET_MILLIS, series.build(),
                 ImmutableList.copyOf(Longs.asList(totals_)));
     }
@@ -122,9 +123,11 @@ public final class CounterHistory {
         if (saved.series() == null || saved.series().size() != counts_.length) {
             return;
         }
+
         for (int i = 0; i < counts_.length; i++) {
             TrafficHistory.restoreInto(counts_[i], newest_, saved.series().get(i), elapsedMinutes);
         }
+
         if (saved.totals() != null && saved.totals().size() == totals_.length) {
             for (int i = 0; i < totals_.length; i++) {
                 totals_[i] = saved.totals().get(i);
@@ -141,12 +144,14 @@ public final class CounterHistory {
         if (bucket <= newest_) {
             return;
         }
+
         final long skipped = Math.min(bucket - newest_, TrafficHistory.BUCKETS);
         for (final long[] counts : counts_) {
             for (long b = bucket - skipped + 1; b <= bucket; b++) {
                 counts[slot(b)] = 0L;
             }
         }
+
         newest_ = bucket;
     }
 

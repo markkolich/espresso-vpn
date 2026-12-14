@@ -59,14 +59,16 @@ public final class MetricsEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void tracksTrafficConnectionsAndFailures() throws Exception {
+    public void tracksTrafficConnectionsAndFailuresTest() throws Exception {
         try (TestIkeInitiator wrong = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             final IkeMessage response = wrong.connect("alice", "not-alices-key");
             assertTrue(response.findNotify(NotifyType.AUTHENTICATION_FAILED).isPresent());
         }
+
         try (TestIkeInitiator stranger = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             stranger.connect("mallory", "whatever");
         }
+
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("alice", "alice-test-key-0123456789abcdef");
             for (int i = 0; i < 3; i++) {
@@ -122,6 +124,7 @@ public final class MetricsEndToEndTest extends AbstractEndToEndTest {
         assertEquals(200, response.statusCode());
         assertTrue(response.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("")
                 .startsWith("text/plain; version=0.0.4"));
+
         return response.body();
     }
 
@@ -129,6 +132,7 @@ public final class MetricsEndToEndTest extends AbstractEndToEndTest {
             final JsonNode events) {
         final ImmutableList.Builder<String> kinds = ImmutableList.builder();
         events.forEach(event -> kinds.add(event.path("kind").asText()));
+
         return kinds.build();
     }
 

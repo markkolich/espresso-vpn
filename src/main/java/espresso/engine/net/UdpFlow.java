@@ -61,7 +61,7 @@ final class UdpFlow {
      */
     private static final int MAX_TAGGED = 64;
 
-    private final NetStack stack_;
+    private final FlowManager stack_;
     private final FlowKey key_;
     private final BufferBudget.Device device_;
     private final InetSocketAddress upstream_;
@@ -69,8 +69,8 @@ final class UdpFlow {
     // Whether to name the device in its DNS queries (ClientSubnet), and the IDs of those that got
     // an OPT record they didn't have, whose answers lose it again.
     private final boolean clientSubnet_;
-    private final Set<Integer> optAdded_ = Sets.newLinkedHashSet();
-    private final List<byte[]> pending_ = Lists.newArrayList();
+    private final Set<Integer> optAdded_;
+    private final List<byte[]> pending_;
 
     private Channel channel_;
     private boolean bound_;
@@ -80,12 +80,15 @@ final class UdpFlow {
     private long bytesToClient_;
 
     /* package */ UdpFlow(
-            final NetStack stack,
+            final FlowManager stack,
             final FlowKey key,
             final BufferBudget.Device device,
             final InetSocketAddress upstream,
             final long idleTimeoutMillis,
             final boolean clientSubnet) {
+        optAdded_ = Sets.newLinkedHashSet();
+        pending_ = Lists.newArrayList();
+
         stack_ = stack;
         key_ = key;
         device_ = device;
@@ -123,10 +126,12 @@ final class UdpFlow {
                 close();
                 return;
             }
+
             bound_ = true;
             for (final byte[] payload : pending_) {
                 write(payload);
             }
+
             pending_.clear();
         });
     }
@@ -146,36 +151,6 @@ final class UdpFlow {
         }
     }
 
-    /**
-     * A DNS query with the device named in it, remembering its ID if it got an OPT record.
-     */
-    private byte[] tag(
-            final byte[] query) {
-        final ClientSubnet.Tagged tagged = ClientSubnet.tag(query, key_.clientIp());
-        if (tagged == null) {
-            return query;
-        }
-        if (tagged.optAdded()) {
-            if (optAdded_.size() >= MAX_TAGGED) {
-                optAdded_.remove(optAdded_.iterator().next());
-            }
-            optAdded_.add(id(query));
-        }
-        return tagged.query();
-    }
-
-    private static int id(
-            final byte[] message) {
-        return (message[0] & 0xFF) << 8 | message[1] & 0xFF;
-    }
-
-    private void write(
-            final byte[] payload) {
-        if (channel_.isWritable()) {
-            channel_.writeAndFlush(new DatagramPacket(Unpooled.wrappedBuffer(payload), upstream_));
-        }
-    }
-
     /* package */ boolean isDns() {
         return key_.remotePort() == DNS_PORT;
     }
@@ -183,8 +158,8 @@ final class UdpFlow {
     /**
      * What this flow is doing, for the live connections view.
      *
-     * @param now the event loop's time
-     * @param resolvedName the name the client looked up for this flow's address, or null
+     * <p>{@code now}: the event loop's time. {@code resolvedName}: the name the client looked up
+     * for this flow's address, or null.
      */
     /* package */ NetStack.Connection connection(
             final long now,
@@ -199,6 +174,7 @@ final class UdpFlow {
         if (channel_ != null && channel_.isOpen()) {
             channel_.close();
         }
+
         stack_.removeUdp(this);
     }
 
@@ -228,10 +204,45 @@ final class UdpFlow {
             // RFC 768: a computed zero is sent as all ones; zero means "no checksum".
             checksum = 0xFFFF;
         }
+
         packet[udpOffset + 6] = (byte) (checksum >>> 8);
         packet[udpOffset + 7] = (byte) checksum;
         Ipv4.writeHeader(packet, Ipv4.PROTOCOL_UDP, source, destination, identification);
+
         return packet;
+    }
+
+    /**
+     * A DNS query with the device named in it, remembering its ID if it got an OPT record.
+     */
+    private byte[] tag(
+            final byte[] query) {
+        final ClientSubnet.Tagged tagged = ClientSubnet.tag(query, key_.clientIp());
+        if (tagged == null) {
+            return query;
+        }
+
+        if (tagged.optAdded()) {
+            if (optAdded_.size() >= MAX_TAGGED) {
+                optAdded_.remove(optAdded_.iterator().next());
+            }
+
+            optAdded_.add(id(query));
+        }
+
+        return tagged.query();
+    }
+
+    private static int id(
+            final byte[] message) {
+        return (message[0] & 0xFF) << 8 | message[1] & 0xFF;
+    }
+
+    private void write(
+            final byte[] payload) {
+        if (channel_.isWritable()) {
+            channel_.writeAndFlush(new DatagramPacket(Unpooled.wrappedBuffer(payload), upstream_));
+        }
     }
 
     private final class UpstreamHandler extends SimpleChannelInboundHandler<DatagramPacket> {
@@ -243,6 +254,7 @@ final class UdpFlow {
             if (!upstream_.equals(packet.sender())) {
                 return;
             }
+
             lastActivity_ = stack_.now();
             final byte[] received = ByteBufUtil.getBytes(packet.content());
             // An answer to a query that got an OPT record from us loses it again.
@@ -252,6 +264,7 @@ final class UdpFlow {
             if (isDns()) {
                 stack_.learnHostnames(key_.clientIp(), payload);
             }
+
             stack_.toClient(key_.clientIp(), buildPacket(key_.remoteIp(), key_.remotePort(), key_.clientIp(),
                     key_.clientPort(), payload, stack_.nextIpId()));
         }

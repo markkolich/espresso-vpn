@@ -37,10 +37,9 @@ import java.util.List;
 /**
  * The algorithms negotiated for one ESP Child SA. Extended sequence numbers are never used.
  *
- * @param encryption the encryption algorithm
- * @param keyBits the encryption key length
- * @param integrity the integrity algorithm; {@link IntegrityAlgorithm#NONE} with AES-GCM
- * @param dhGroup the PFS Diffie-Hellman group, or 0 for none
+ * <p>{@code encryption}: the encryption algorithm. {@code keyBits}: the encryption key length.
+ * {@code integrity}: the integrity algorithm; {@link IntegrityAlgorithm#NONE} with AES-GCM.
+ * {@code dhGroup}: the PFS Diffie-Hellman group, or 0 for none.
  */
 public record ChildSuite(
         EncryptionAlgorithm encryption,
@@ -62,9 +61,11 @@ public record ChildSuite(
         if (integrity != IntegrityAlgorithm.NONE) {
             transforms.add(Transform.of(SaPayload.TRANSFORM_INTEG, integrity.getId()));
         }
+
         if (dhGroup != 0) {
             transforms.add(Transform.of(SaPayload.TRANSFORM_DH, dhGroup));
         }
+
         transforms.add(Transform.of(SaPayload.TRANSFORM_ESN, ESN_NONE));
         return transforms.build();
     }

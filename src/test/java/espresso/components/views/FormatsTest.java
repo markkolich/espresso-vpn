@@ -37,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 public final class FormatsTest {
 
     @Test
-    public void formatsBytes() {
+    public void formatsBytesTest() {
         assertEquals("0 B", Formats.bytes(0L));
         assertEquals("1023 B", Formats.bytes(1023L));
         assertEquals("1.0 KiB", Formats.bytes(1024L));
@@ -46,13 +46,13 @@ public final class FormatsTest {
     }
 
     @Test
-    public void formatsAddresses() {
+    public void formatsAddressesTest() {
         assertEquals("192.168.0.53:53", Formats.address(new InetSocketAddress("192.168.0.53", 53)));
         assertEquals("[::]:500", Formats.address(new InetSocketAddress("::", 500)));
     }
 
     @Test
-    public void formatsDurations() {
+    public void formatsDurationsTest() {
         assertEquals("0s", Formats.duration(Duration.ZERO));
         assertEquals("45s", Formats.duration(Duration.ofSeconds(45)));
         assertEquals("3m 07s", Formats.duration(Duration.ofSeconds(187)));
@@ -62,7 +62,7 @@ public final class FormatsTest {
     }
 
     @Test
-    public void latencyIsInMillisecondsWithADecimalWhenSmall() {
+    public void latencyIsInMillisecondsWithADecimalWhenSmallTest() {
         assertEquals("0.8 ms", Formats.milliseconds(800L));
         assertEquals("4.2 ms", Formats.milliseconds(4_200L));
         assertEquals("38 ms", Formats.milliseconds(38_499L));
@@ -70,7 +70,7 @@ public final class FormatsTest {
     }
 
     @Test
-    public void percentagesStayReadable() {
+    public void percentagesStayReadableTest() {
         assertEquals("0%", Formats.percent(0.0));
         assertEquals("<0.1%", Formats.percent(0.0005));
         assertEquals("0.4%", Formats.percent(0.004));
@@ -80,7 +80,7 @@ public final class FormatsTest {
     }
 
     @Test
-    public void ratesAreInBitsPerSecond() {
+    public void ratesAreInBitsPerSecondTest() {
         // 150 MB in 15 minutes is 1.33 Mbit/s; 10 MB a second is 80 Mbit/s.
         assertEquals("1.3 Mbit/s", Formats.rate(150_000_000L, 15));
         assertEquals("80.0 Mbit/s", Formats.rate(10_000_000L * 60, 1));
@@ -89,7 +89,7 @@ public final class FormatsTest {
     }
 
     @Test
-    public void bitRatesSplitIntoNumberAndUnit() {
+    public void bitRatesSplitIntoNumberAndUnitTest() {
         assertArrayEquals(new String[] {"148.2", "Mbit/s"}, Formats.bitRate(148_200_000L));
         assertArrayEquals(new String[] {"512", "kbit/s"}, Formats.bitRate(512_000L));
         assertArrayEquals(new String[] {"0", "bit/s"}, Formats.bitRate(0L));

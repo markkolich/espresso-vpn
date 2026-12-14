@@ -42,7 +42,6 @@ import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.Deque;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -82,9 +81,9 @@ public final class Activity implements IkeResponder.Listener {
 
     private final Scheduler scheduler_;
     private final LongSupplier wallClock_;
-    private final Map<String, Client> clients_;
+    private final Map<String, ClientActivity> clients_;
     private final ThroughputMeter throughput_;
-    private final Deque<Event> unknown_ = new ArrayDeque<>(MAX_EVENTS);
+    private final Deque<Event> unknown_;
     private long unknownAuthFailures_;
 
     /**
@@ -104,11 +103,10 @@ public final class Activity implements IkeResponder.Listener {
     /**
      * One entry in a client's log.
      *
-     * @param time when it happened
-     * @param client the client identity, made safe to display if it is not a configured one
-     * @param kind what happened
-     * @param peer the client's address, as {@code host:port}
-     * @param detail more about it, e.g. the virtual IP; may be empty
+     * <p>{@code time}: when it happened. {@code client}: the client identity, made safe to display
+     * if it is not a configured one. {@code kind}: what happened. {@code peer}: the client's
+     * address, as {@code host:port}. {@code detail}: more about it, e.g. the virtual IP; may be
+     * empty.
      */
     public record Event(
             Instant time,
@@ -123,10 +121,8 @@ public final class Activity implements IkeResponder.Listener {
      * Packets of one kind that a client sent and Espresso didn't relay: the same protocol,
      * destination, port and reason.
      *
-     * @param refusal the newest one
-     * @param first when the first was refused
-     * @param last when the newest was
-     * @param count how many
+     * <p>{@code refusal}: the newest one. {@code first}: when the first was refused. {@code last}:
+     * when the newest was. {@code count}: how many.
      */
     public record Refused(
             NetStack.Refusal refusal,
@@ -134,7 +130,7 @@ public final class Activity implements IkeResponder.Listener {
             Instant last,
             long count) {
 
-        private boolean sameAs(
+        /* package */ boolean sameAs(
                 final NetStack.Refusal other) {
             return refusal.destination() == other.destination() && refusal.port() == other.port()
                     && refusal.protocol().equals(other.protocol()) && refusal.reason().equals(other.reason());
@@ -145,24 +141,20 @@ public final class Activity implements IkeResponder.Listener {
     /**
      * One client's activity, copied out of the event loop.
      *
-     * @param id the client identity
-     * @param bytesReceived inner bytes received from the client since startup
-     * @param bytesSent inner bytes sent to the client since startup
-     * @param packetsReceived packets received from the client since startup
-     * @param packetsSent packets sent to the client since startup
-     * @param connections successful connections since startup
-     * @param authFailures failed authentications with this identity since startup
-     * @param events the log, newest first
-     * @param traffic the last 24 hours of traffic
-     * @param latency the last 24 hours of round-trip times to the device
-     * @param internetLatency the last 24 hours of round-trip times from this server to the
-     *     internet, timed by the TCP connects made for the device
-     * @param segments the last 24 hours of TCP data segments sent to the device: series
-     *     {@link #SEGMENTS} and {@link #RETRANSMITTED}
-     * @param connectionsOpened the last 24 hours of TCP connections the device opened
-     * @param connectionsOpen the last 24 hours of the device's open TCP connections
-     * @param mix the last 24 hours of the device's traffic, both ways, by {@link Protocol}
-     *     (its ordinal is the series)
+     * <p>{@code id}: the client identity. {@code bytesReceived}: inner bytes received from the
+     * client since startup. {@code bytesSent}: inner bytes sent to the client since startup.
+     * {@code packetsReceived}: packets received from the client since startup. {@code packetsSent}:
+     * packets sent to the client since startup. {@code connections}: successful connections since
+     * startup. {@code authFailures}: failed authentications with this identity since startup.
+     * {@code events}: the log, newest first. {@code traffic}: the last 24 hours of traffic.
+     * {@code latency}: the last 24 hours of round-trip times to the device.
+     * {@code internetLatency}: the last 24 hours of round-trip times from this server to the
+     * internet, timed by the TCP connects made for the device. {@code segments}: the last 24 hours
+     * of TCP data segments sent to the device: series {@link #SEGMENTS} and {@link #RETRANSMITTED}.
+     * {@code connectionsOpened}: the last 24 hours of TCP connections the device opened.
+     * {@code connectionsOpen}: the last 24 hours of the device's open TCP connections. {@code mix}:
+     * the last 24 hours of the device's traffic, both ways, by {@link Protocol} (its ordinal is the
+     * series).
      */
     public record ClientSnapshot(
             String id,
@@ -186,11 +178,11 @@ public final class Activity implements IkeResponder.Listener {
     /**
      * Everything kept here, for saving across a restart and {@link #restore} after it.
      *
-     * @param clients each configured client's activity, as {@link #snapshot()} gives it
-     * @param refused each client's refused packets, newest first, by client identity
-     * @param unknown the log of identities that aren't configured, oldest first
-     * @param unknownAuthFailures failed authentications with those identities
-     * @param peaks the last 24 hours' peak rates, every client together
+     * <p>{@code clients}: each configured client's activity, as {@link #snapshot()} gives it.
+     * {@code refused}: each client's refused packets, newest first, by client identity.
+     * {@code unknown}: the log of identities that aren't configured, oldest first.
+     * {@code unknownAuthFailures}: failed authentications with those identities. {@code peaks}: the
+     * last 24 hours' peak rates, every client together.
      */
     public record Saved(
             List<ClientSnapshot> clients,
@@ -201,119 +193,19 @@ public final class Activity implements IkeResponder.Listener {
 
     }
 
-    /**
-     * Per-client state; the totals are kept here because Child SAs (and their counters) come
-     * and go with every rekey and reconnection.
-     */
-    private final class Client implements NetStack.Meter {
-
-        private final String id_;
-        private final TrafficHistory traffic_;
-        private final LatencyHistory latency_;
-        private final LatencyHistory internetLatency_;
-        private final CounterHistory segments_;
-        private final CounterHistory connectionsOpened_;
-        private final GaugeHistory connectionsOpen_;
-        private final CounterHistory mix_;
-        private final Deque<Event> events_ = new ArrayDeque<>(MAX_EVENTS);
-        private final Deque<Refused> refused_ = new ArrayDeque<>(MAX_REFUSED);
-        private long bytesReceived_;
-        private long bytesSent_;
-        private long packetsReceived_;
-        private long packetsSent_;
-        private long connections_;
-        private long authFailures_;
-        private long open_;
-
-        private Client(
-                final String id,
-                final long now) {
-            id_ = id;
-            traffic_ = new TrafficHistory(now);
-            latency_ = new LatencyHistory(now);
-            internetLatency_ = new LatencyHistory(now);
-            segments_ = new CounterHistory(2, now);
-            connectionsOpened_ = new CounterHistory(1, now);
-            connectionsOpen_ = new GaugeHistory(now);
-            mix_ = new CounterHistory(Protocol.values().length, now);
-        }
-
-        // NetStack.Meter
-
-        @Override
-        public void roundTrip(
-                final long micros) {
-            latency_.add(scheduler_.now(), micros);
-        }
-
-        @Override
-        public void internetRoundTrip(
-                final long micros) {
-            internetLatency_.add(scheduler_.now(), micros);
-        }
-
-        @Override
-        public void segments(
-                final int segments,
-                final int retransmitted) {
-            final long now = scheduler_.now();
-            segments_.add(now, SEGMENTS, segments);
-            if (retransmitted > 0) {
-                segments_.add(now, RETRANSMITTED, retransmitted);
-            }
-        }
-
-        @Override
-        public void opened() {
-            final long now = scheduler_.now();
-            connectionsOpened_.add(now, 0, 1L);
-            connectionsOpen_.set(now, ++open_);
-        }
-
-        @Override
-        public void closed() {
-            open_ = Math.max(0L, open_ - 1);
-            connectionsOpen_.set(scheduler_.now(), open_);
-        }
-
-        /**
-         * Newest first. A repeat moves to the front with its count raised (keeping a name the
-         * newer one lacks), so a device that keeps sending one thing doesn't push out the rest.
-         */
-        @Override
-        public void refused(
-                final NetStack.Refusal refusal) {
-            final Instant now = Instant.ofEpochMilli(wallClock_.getAsLong());
-            final Iterator<Refused> it = refused_.iterator();
-            while (it.hasNext()) {
-                final Refused seen = it.next();
-                if (seen.sameAs(refusal)) {
-                    it.remove();
-                    final String host = refusal.host() != null ? refusal.host() : seen.refusal().host();
-                    final NetStack.Refusal newest = new NetStack.Refusal(refusal.protocol(), refusal.destination(),
-                            refusal.port(), host, refusal.reason());
-                    refused_.addFirst(new Refused(newest, seen.first(), now, seen.count() + 1));
-                    return;
-                }
-            }
-            if (refused_.size() == MAX_REFUSED) {
-                refused_.removeLast();
-            }
-            refused_.addFirst(new Refused(refusal, now, now, 1));
-        }
-
-    }
-
     public Activity(
             final Collection<String> clientIds,
             final Scheduler scheduler,
             final LongSupplier wallClock) {
+        unknown_ = new ArrayDeque<>(MAX_EVENTS);
+
         scheduler_ = scheduler;
         wallClock_ = wallClock;
         final long now = scheduler.now();
         throughput_ = new ThroughputMeter(now);
-        final ImmutableMap.Builder<String, Client> clients = ImmutableMap.builder();
-        clientIds.forEach(id -> clients.put(id, new Client(id, now)));
+        final ImmutableMap.Builder<String, ClientActivity> clients = ImmutableMap.builder();
+        clientIds.forEach(id -> clients.put(id, new ClientActivity(id, now, scheduler, wallClock)));
+
         clients_ = clients.buildKeepingLast();
     }
 
@@ -323,13 +215,10 @@ public final class Activity implements IkeResponder.Listener {
             final String identity,
             final int bytes,
             final Protocol protocol) {
-        final Client client = identity != null ? clients_.get(identity) : null;
+        final ClientActivity client = identity != null ? clients_.get(identity) : null;
         if (client != null) {
             final long now = scheduler_.now();
-            client.bytesReceived_ += bytes;
-            client.packetsReceived_++;
-            client.traffic_.add(now, bytes, 0L);
-            client.mix_.add(now, protocol.ordinal(), bytes);
+            client.received(now, bytes, protocol);
             throughput_.add(now, 0L, bytes);
         }
     }
@@ -338,13 +227,10 @@ public final class Activity implements IkeResponder.Listener {
             final String identity,
             final int bytes,
             final Protocol protocol) {
-        final Client client = identity != null ? clients_.get(identity) : null;
+        final ClientActivity client = identity != null ? clients_.get(identity) : null;
         if (client != null) {
             final long now = scheduler_.now();
-            client.bytesSent_ += bytes;
-            client.packetsSent_++;
-            client.traffic_.add(now, 0L, bytes);
-            client.mix_.add(now, protocol.ordinal(), bytes);
+            client.sent(now, bytes, protocol);
             throughput_.add(now, bytes, 0L);
         }
     }
@@ -352,11 +238,11 @@ public final class Activity implements IkeResponder.Listener {
     /**
      * What a client's TCP flows measure goes here: round trips, retransmissions, connections.
      *
-     * @param identity the client's identity; null or not a configured client for none
+     * <p>{@code identity}: the client's identity; null or not a configured client for none.
      */
     public NetStack.Meter meter(
             final String identity) {
-        final Client client = identity != null ? clients_.get(identity) : null;
+        final ClientActivity client = identity != null ? clients_.get(identity) : null;
         return client != null ? client : NetStack.Meter.NONE;
     }
 
@@ -365,11 +251,11 @@ public final class Activity implements IkeResponder.Listener {
     @Override
     public void connected(
             final IkeSa sa) {
-        final Client client = clients_.get(sa.getIdentity());
+        final ClientActivity client = clients_.get(sa.getIdentity());
         if (client != null) {
-            client.connections_++;
+            client.connected();
             final String address = sa.getVirtualIp() != 0 ? "virtual IP " + Ipv4.format(sa.getVirtualIp()) : "";
-            log(client.events_, client.id_, Kind.CONNECTED, sa.getPeer(),
+            log(client.getEvents(), client.getId(), Kind.CONNECTED, sa.getPeer(),
                     address + (sa.isPpk() ? ", post-quantum PPK" : ""));
         }
     }
@@ -378,12 +264,12 @@ public final class Activity implements IkeResponder.Listener {
     public void authenticationFailed(
             final String identity,
             final InetSocketAddress peer) {
-        final Client client = clients_.get(identity);
+        final ClientActivity client = clients_.get(identity);
         if (client != null) {
             // Logged even while it is disabled: a wrong key is usually someone else, not the device's
             // own retries (those are refused before they get here), and worth seeing.
-            client.authFailures_++;
-            log(client.events_, client.id_, Kind.AUTH_FAILED, peer, "wrong key");
+            client.authenticationFailed();
+            log(client.getEvents(), client.getId(), Kind.AUTH_FAILED, peer, "wrong key");
         } else {
             unknownAuthFailures_++;
             log(unknown_, Logs.safe(identity), Kind.AUTH_FAILED, peer, "unknown identity");
@@ -394,7 +280,7 @@ public final class Activity implements IkeResponder.Listener {
     public void closed(
             final IkeSa sa,
             final IkeResponder.Closed reason) {
-        final Client client = clients_.get(sa.getIdentity());
+        final ClientActivity client = clients_.get(sa.getIdentity());
         if (client != null) {
             final Kind kind = switch (reason) {
                 case DISCONNECTED -> Kind.DISCONNECTED;
@@ -404,7 +290,7 @@ public final class Activity implements IkeResponder.Listener {
                 case DISABLED -> null;
             };
             if (kind != null) {
-                log(client.events_, client.id_, kind, sa.getPeer(), "");
+                log(client.getEvents(), client.getId(), kind, sa.getPeer(), "");
             }
         }
     }
@@ -414,14 +300,14 @@ public final class Activity implements IkeResponder.Listener {
      * is disabled are refused before they reach here, so they log nothing; failed logins with its
      * identity (a wrong key) are logged as ever.
      *
-     * @param disconnected how many of its IKE SAs disabling it closed
+     * <p>{@code disconnected}: how many of its IKE SAs disabling it closed.
      */
     public void disabled(
             final String identity,
             final int disconnected) {
-        final Client client = clients_.get(identity);
+        final ClientActivity client = clients_.get(identity);
         if (client != null) {
-            log(client.events_, client.id_, Kind.DISABLED, null, disconnected > 0 ? "disconnected" : "");
+            log(client.getEvents(), client.getId(), Kind.DISABLED, null, disconnected > 0 ? "disconnected" : "");
         }
     }
 
@@ -430,9 +316,9 @@ public final class Activity implements IkeResponder.Listener {
      */
     public void enabled(
             final String identity) {
-        final Client client = clients_.get(identity);
+        final ClientActivity client = clients_.get(identity);
         if (client != null) {
-            log(client.events_, client.id_, Kind.ENABLED, null, "");
+            log(client.getEvents(), client.getId(), Kind.ENABLED, null, "");
         }
     }
 
@@ -440,9 +326,9 @@ public final class Activity implements IkeResponder.Listener {
     public void moved(
             final IkeSa sa,
             final InetSocketAddress from) {
-        final Client client = clients_.get(sa.getIdentity());
+        final ClientActivity client = clients_.get(sa.getIdentity());
         if (client != null) {
-            log(client.events_, client.id_, Kind.MOVED, sa.getPeer(), "from " + address(from));
+            log(client.getEvents(), client.getId(), Kind.MOVED, sa.getPeer(), "from " + address(from));
         }
     }
 
@@ -450,7 +336,8 @@ public final class Activity implements IkeResponder.Listener {
 
     public Saved save() {
         final ImmutableMap.Builder<String, List<Refused>> refused = ImmutableMap.builder();
-        clients_.values().forEach(client -> refused.put(client.id_, ImmutableList.copyOf(client.refused_)));
+        clients_.values().forEach(client -> refused.put(client.getId(), client.getRefused()));
+
         return new Saved(snapshot(), refused.build(), ImmutableList.copyOf(unknown_), unknownAuthFailures_,
                 throughput_.peaks(scheduler_.now()));
     }
@@ -460,7 +347,7 @@ public final class Activity implements IkeResponder.Listener {
      * logs and refusals as they were, the 24-hour histories moved on by that much. Clients no
      * longer configured are left out; none has connections open, since a restart closes them.
      *
-     * @return how many clients were put back
+     * <p>Returns how many clients were put back.
      */
     public int restore(
             final Saved saved,
@@ -468,47 +355,16 @@ public final class Activity implements IkeResponder.Listener {
         final long now = scheduler_.now();
         int restored = 0;
         for (final ClientSnapshot snapshot : orEmpty(saved.clients())) {
-            final Client client = clients_.get(snapshot.id());
+            final ClientActivity client = clients_.get(snapshot.id());
             if (client == null) {
                 continue;
             }
-            client.bytesReceived_ = snapshot.bytesReceived();
-            client.bytesSent_ = snapshot.bytesSent();
-            client.packetsReceived_ = snapshot.packetsReceived();
-            client.packetsSent_ = snapshot.packetsSent();
-            client.connections_ = snapshot.connections();
-            client.authFailures_ = snapshot.authFailures();
-            client.events_.clear();
-            // Newest first in a snapshot; the log keeps the oldest first.
-            orEmpty(snapshot.events()).reversed().stream()
-                    .skip(Math.max(0, orEmpty(snapshot.events()).size() - MAX_EVENTS))
-                    .forEach(client.events_::addLast);
-            if (snapshot.traffic() != null) {
-                client.traffic_.restore(snapshot.traffic(), now, elapsedMinutes);
-            }
-            if (snapshot.latency() != null) {
-                client.latency_.restore(snapshot.latency(), now, elapsedMinutes);
-            }
-            if (snapshot.internetLatency() != null) {
-                client.internetLatency_.restore(snapshot.internetLatency(), now, elapsedMinutes);
-            }
-            if (snapshot.segments() != null) {
-                client.segments_.restore(snapshot.segments(), now, elapsedMinutes);
-            }
-            if (snapshot.connectionsOpened() != null) {
-                client.connectionsOpened_.restore(snapshot.connectionsOpened(), now, elapsedMinutes);
-            }
-            if (snapshot.connectionsOpen() != null) {
-                client.connectionsOpen_.restore(snapshot.connectionsOpen(), now, elapsedMinutes);
-            }
-            if (snapshot.mix() != null) {
-                client.mix_.restore(snapshot.mix(), now, elapsedMinutes);
-            }
-            client.refused_.clear();
+
             final List<Refused> refused = saved.refused() != null ? saved.refused().get(snapshot.id()) : null;
-            orEmpty(refused).stream().limit(MAX_REFUSED).forEach(client.refused_::addLast);
+            client.restore(snapshot, refused, now, elapsedMinutes);
             restored++;
         }
+
         unknown_.clear();
         final List<Event> unknown = orEmpty(saved.unknown());
         unknown.stream().skip(Math.max(0, unknown.size() - MAX_EVENTS)).forEach(unknown_::addLast);
@@ -516,12 +372,8 @@ public final class Activity implements IkeResponder.Listener {
         if (saved.peaks() != null) {
             throughput_.restore(saved.peaks(), now, elapsedMinutes);
         }
-        return restored;
-    }
 
-    private static <T> List<T> orEmpty(
-            final List<T> values) {
-        return values != null ? values : ImmutableList.of();
+        return restored;
     }
 
     // Reading
@@ -542,8 +394,8 @@ public final class Activity implements IkeResponder.Listener {
      */
     public List<Refused> refused(
             final String id) {
-        final Client client = clients_.get(id);
-        return client != null ? ImmutableList.copyOf(client.refused_) : ImmutableList.of();
+        final ClientActivity client = clients_.get(id);
+        return client != null ? client.getRefused() : ImmutableList.of();
     }
 
     /**
@@ -573,22 +425,25 @@ public final class Activity implements IkeResponder.Listener {
     public List<Event> recentEvents(
             final int limit) {
         final List<Event> all = Lists.newArrayList(unknown_);
-        clients_.values().forEach(client -> all.addAll(client.events_));
+        clients_.values().forEach(client -> all.addAll(client.getEvents()));
+
         return all.stream()
                 .sorted(Comparator.comparing(Event::time).reversed())
                 .limit(limit)
                 .collect(ImmutableList.toImmutableList());
     }
 
+    /**
+     * {@code values}, or empty for null: what was saved may lack any of its parts.
+     */
+    /* package */ static <T> List<T> orEmpty(
+            final List<T> values) {
+        return values != null ? values : ImmutableList.of();
+    }
+
     private ClientSnapshot toSnapshot(
-            final Client client) {
-        final long now = scheduler_.now();
-        return new ClientSnapshot(client.id_, client.bytesReceived_, client.bytesSent_, client.packetsReceived_,
-                client.packetsSent_, client.connections_, client.authFailures_,
-                ImmutableList.copyOf(client.events_).reverse(), client.traffic_.snapshot(now),
-                client.latency_.snapshot(now), client.internetLatency_.snapshot(now), client.segments_.snapshot(now),
-                client.connectionsOpened_.snapshot(now), client.connectionsOpen_.snapshot(now),
-                client.mix_.snapshot(now));
+            final ClientActivity client) {
+        return client.snapshot(scheduler_.now());
     }
 
     private void log(
@@ -600,6 +455,7 @@ public final class Activity implements IkeResponder.Listener {
         if (events.size() == MAX_EVENTS) {
             events.removeFirst();
         }
+
         events.addLast(new Event(Instant.ofEpochMilli(wallClock_.getAsLong()), client, kind, address(peer), detail));
     }
 
@@ -608,6 +464,7 @@ public final class Activity implements IkeResponder.Listener {
         if (address == null) {
             return "-";
         }
+
         final String host = address.getAddress() != null
                 ? address.getAddress().getHostAddress() : address.getHostString();
         return host + ":" + address.getPort();

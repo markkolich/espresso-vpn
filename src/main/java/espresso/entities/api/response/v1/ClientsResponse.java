@@ -31,9 +31,8 @@ import java.util.List;
 /**
  * The configured clients (ids only; never keys) and where their profiles point.
  *
- * @param clients the configured client ids
- * @param serverId the server's IKE identity
- * @param remoteAddress where profiles tell devices to connect
+ * <p>{@code clients}: the configured client ids. {@code serverId}: the server's IKE identity.
+ * {@code remoteAddress}: where profiles tell devices to connect.
  */
 public record ClientsResponse(
         List<String> clients,
@@ -48,8 +47,7 @@ public record ClientsResponse(
     /**
      * A client disabled or enabled.
      *
-     * @param id the client identity
-     * @param enabled whether it may connect now
+     * <p>{@code id}: the client identity. {@code enabled}: whether it may connect now.
      */
     public record Enabled(
             String id,

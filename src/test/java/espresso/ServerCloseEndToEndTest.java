@@ -77,6 +77,7 @@ public final class ServerCloseEndToEndTest extends AbstractEndToEndTest {
     protected Map<String, String> systemProperties() throws IOException {
         server_ = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
         Thread.ofPlatform().daemon().start(this::serve);
+
         return ImmutableMap.of(
                 "espresso.network.dns", "127.0.0.1:" + server_.getLocalPort(),
                 "espresso.network.max-buffered-bytes-per-device", String.valueOf(BUDGET_PER_DEVICE));
@@ -88,7 +89,7 @@ public final class ServerCloseEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void serverClosingOnAFullBufferKeepsTheLoopResponsive() throws Exception {
+    public void serverClosingOnAFullBufferKeepsTheLoopResponsiveTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("alice", "alice-test-key-0123456789abcdef");
             phone.setTimeout(RECEIVE_TIMEOUT_MILLIS);
@@ -106,6 +107,7 @@ public final class ServerCloseEndToEndTest extends AbstractEndToEndTest {
                 done.set(true);
                 watcher.join();
             }
+
             assertArrayEquals(CONTENT, received, "every byte, in order");
             assertTrue(slowestStatus.get() < MAX_STATUS_MILLIS,
                     "the status API took " + slowestStatus.get() + " ms: the loop was busy");
@@ -115,6 +117,7 @@ public final class ServerCloseEndToEndTest extends AbstractEndToEndTest {
             while (stats().path("tcpFlows").asInt() > 0 && System.currentTimeMillis() < deadline) {
                 Thread.sleep(25L);
             }
+
             assertEquals(0, stats().path("tcpFlows").asInt());
             assertEquals(0L, stats().path("bufferedBytes").asLong());
         }
@@ -135,6 +138,7 @@ public final class ServerCloseEndToEndTest extends AbstractEndToEndTest {
             } catch (final Exception e) {
                 millis = Long.MAX_VALUE;
             }
+
             slowest.accumulateAndGet(millis, Math::max);
             try {
                 Thread.sleep(STATUS_POLL_MILLIS);
@@ -175,6 +179,7 @@ public final class ServerCloseEndToEndTest extends AbstractEndToEndTest {
         for (int i = 0; i < length; i++) {
             bytes[i] = (byte) (i ^ (i >>> 8) ^ (i >>> 16) * 31);
         }
+
         return bytes;
     }
 

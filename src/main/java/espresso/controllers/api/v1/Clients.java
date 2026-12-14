@@ -41,14 +41,14 @@ import curacao.entities.CuracaoEntity;
 import espresso.components.EspressoJacksonObjectMapper;
 import espresso.components.clients.ClientsConfig;
 import espresso.components.ike.IkeConfig;
+import espresso.components.profile.MobileConfig;
 import espresso.components.profile.ProfileConfig;
 import espresso.components.vpn.VpnServer;
 import espresso.controllers.api.AbstractApiController;
+import espresso.engine.metrics.Activity;
 import espresso.entities.api.response.ApiResponseEntity;
 import espresso.entities.api.response.MobileConfigEntity;
 import espresso.entities.api.response.v1.ClientsResponse;
-import espresso.engine.metrics.Activity;
-import espresso.components.profile.MobileConfig;
 import espresso.util.PathSegments;
 
 import java.util.List;
@@ -130,6 +130,7 @@ public final class Clients extends AbstractApiController {
         if (activity.isEmpty()) {
             return status(SC_NOT_FOUND, new ClientsResponse.Error("No client '" + id + "' in espresso.clients"));
         }
+
         return ok(activity.get());
     }
 
@@ -161,23 +162,6 @@ public final class Clients extends AbstractApiController {
         return setEnabled(encodedId, true, request);
     }
 
-    private CuracaoEntity setEnabled(
-            final String encodedId,
-            final boolean enabled,
-            final HttpRequest request) throws Exception {
-        if (!isAddressedByIp(request.getHeader(HttpHeaders.HOST))) {
-            return status(SC_FORBIDDEN, new ClientsResponse.Error(
-                    "Disable and enable devices from a page opened at an IP address or localhost"));
-        }
-        final String id = PathSegments.decode(encodedId);
-        final Optional<ClientsConfig.Client> client = clientsConfig_.find(id);
-        if (client.isEmpty()) {
-            return status(SC_NOT_FOUND, new ClientsResponse.Error("No client '" + id + "' in espresso.clients"));
-        }
-        return ok(new ClientsResponse.Enabled(client.get().id(),
-                vpnServer_.setEnabled(client.get().id(), enabled)));
-    }
-
     /**
      * Whether a Host header names an IP address or localhost, with or without a port.
      */
@@ -186,6 +170,7 @@ public final class Clients extends AbstractApiController {
         if (host == null) {
             return false;
         }
+
         try {
             final String name = HostAndPort.fromString(host).getHost();
             return "localhost".equalsIgnoreCase(name) || InetAddresses.isInetAddress(name);
@@ -208,6 +193,7 @@ public final class Clients extends AbstractApiController {
         if (client.isEmpty()) {
             return status(SC_NOT_FOUND, new ClientsResponse.Error("No client '" + id + "' in espresso.clients"));
         }
+
         final MobileConfig profile = new MobileConfig(
                 profileConfig_.getDisplayName(),
                 profileConfig_.getRemoteAddress(),
@@ -223,7 +209,27 @@ public final class Clients extends AbstractApiController {
                 client.get().ppkRequired());
         // Saved as <id>.mobileconfig, not as the URL's last segment ("mobileconfig").
         response.setHeader(HttpHeaders.CONTENT_DISPOSITION, MobileConfigEntity.contentDisposition(client.get().id()));
+
         return new MobileConfigEntity(profile.toXml());
+    }
+
+    private CuracaoEntity setEnabled(
+            final String encodedId,
+            final boolean enabled,
+            final HttpRequest request) throws Exception {
+        if (!isAddressedByIp(request.getHeader(HttpHeaders.HOST))) {
+            return status(SC_FORBIDDEN, new ClientsResponse.Error(
+                    "Disable and enable devices from a page opened at an IP address or localhost"));
+        }
+
+        final String id = PathSegments.decode(encodedId);
+        final Optional<ClientsConfig.Client> client = clientsConfig_.find(id);
+        if (client.isEmpty()) {
+            return status(SC_NOT_FOUND, new ClientsResponse.Error("No client '" + id + "' in espresso.clients"));
+        }
+
+        return ok(new ClientsResponse.Enabled(client.get().id(),
+                vpnServer_.setEnabled(client.get().id(), enabled)));
     }
 
 }

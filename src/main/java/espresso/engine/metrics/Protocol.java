@@ -49,9 +49,9 @@ public enum Protocol {
     /**
      * Classifies a packet by its IPv4 header and, for UDP, its server's port.
      *
-     * @param packet an IPv4 packet; anything too short to tell is {@link #OTHER}
-     * @param fromClient true if the client sent it (the server's port is the destination), false
-     *     if it goes to the client (the server's port is the source)
+     * <p>{@code packet}: an IPv4 packet; anything too short to tell is {@link #OTHER}.
+     * {@code fromClient}: true if the client sent it (the server's port is the destination), false
+     * if it goes to the client (the server's port is the source).
      */
     public static Protocol of(
             final byte[] packet,
@@ -59,6 +59,7 @@ public enum Protocol {
         if (packet.length < Ipv4.MIN_HEADER_LENGTH) {
             return OTHER;
         }
+
         return switch (Byte.toUnsignedInt(packet[PROTOCOL_OFFSET])) {
             case Ipv4.PROTOCOL_TCP -> TCP;
             case Ipv4.PROTOCOL_UDP -> {
@@ -66,6 +67,7 @@ public enum Protocol {
                 if (packet.length < ports + PORTS_LENGTH) {
                     yield UDP;
                 }
+
                 final int at = fromClient ? ports + 2 : ports;
                 final int port = (Byte.toUnsignedInt(packet[at]) << Byte.SIZE) | Byte.toUnsignedInt(packet[at + 1]);
                 yield port == QUIC_PORT ? QUIC : UDP;

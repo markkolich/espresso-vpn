@@ -82,11 +82,10 @@ public final class ProposalSelector {
     /**
      * The outcome of selection.
      *
-     * @param proposal the selected proposal, or null
-     * @param suite the selected algorithms, or null
-     * @param invalidKeGroup when no proposal matched only because of the KE group, the group
-     *     the initiator should retry with (for INVALID_KE_PAYLOAD), else 0
-     * @param <T> {@link IkeSuite} or {@link ChildSuite}
+     * <p>{@code proposal}: the selected proposal, or null. {@code suite}: the selected algorithms,
+     * or null. {@code invalidKeGroup}: when no proposal matched only because of the KE group, the
+     * group the initiator should retry with (for INVALID_KE_PAYLOAD), else 0. {@code T}:
+     * {@link IkeSuite} or {@link ChildSuite}.
      */
     public record Selection<T>(
             Proposal proposal,
@@ -102,8 +101,8 @@ public final class ProposalSelector {
     /**
      * Selects an IKE SA proposal, for IKE_SA_INIT or an IKE SA rekey.
      *
-     * @param keGroup the group of the initiator's KE payload
-     * @param rekey true for a CREATE_CHILD_SA IKE rekey, where proposals carry an 8 byte SPI
+     * <p>{@code keGroup}: the group of the initiator's KE payload. {@code rekey}: true for a
+     * CREATE_CHILD_SA IKE rekey, where proposals carry an 8 byte SPI.
      */
     public static Selection<IkeSuite> selectIke(
             final SaPayload sa,
@@ -116,6 +115,7 @@ public final class ProposalSelector {
                     || (rekey && ByteBuffer.wrap(proposal.spi()).getLong() == 0L)) {
                 continue;
             }
+
             final Optional<Transform> encr = selectEncryption(proposal);
             final Optional<PrfAlgorithm> prf = proposal.ofType(SaPayload.TRANSFORM_PRF).stream()
                     .filter(t -> !t.unknownAttributes())
@@ -125,32 +125,37 @@ public final class ProposalSelector {
             if (encr.isEmpty() || prf.isEmpty()) {
                 continue;
             }
+
             final EncryptionAlgorithm encryption = EncryptionAlgorithm.of(encr.get().id()).orElseThrow();
             final Optional<IntegrityAlgorithm> integ = selectIntegrity(proposal, encryption);
             if (integ.isEmpty()) {
                 continue;
             }
+
             final List<Integer> groups = supportedGroups(proposal);
             if (groups.isEmpty()) {
                 continue;
             }
+
             if (groups.contains(keGroup)) {
                 return new Selection<>(proposal, new IkeSuite(encryption, encryption.keyBits(encr.get().keyLength()),
                         integ.get(),
                         prf.get(), keGroup), 0);
             }
+
             if (fallbackGroup == 0) {
                 fallbackGroup = groups.get(0);
             }
         }
+
         return new Selection<>(null, null, fallbackGroup);
     }
 
     /**
      * Selects an ESP Child SA proposal.
      *
-     * @param dhMode how to treat DH transforms
-     * @param keGroup the KE payload's group when {@code dhMode} is {@link DhMode#REQUIRED}
+     * <p>{@code dhMode}: how to treat DH transforms. {@code keGroup}: the KE payload's group when
+     * {@code dhMode} is {@link DhMode#REQUIRED}.
      */
     public static Selection<ChildSuite> selectEsp(
             final SaPayload sa,
@@ -162,25 +167,30 @@ public final class ProposalSelector {
                     || Integer.compareUnsigned(ByteBuffer.wrap(proposal.spi()).getInt(), MIN_ESP_SPI) < 0) {
                 continue;
             }
+
             final Optional<Transform> encr = selectEncryption(proposal);
             if (encr.isEmpty() || !acceptsNoEsn(proposal)) {
                 continue;
             }
+
             final EncryptionAlgorithm encryption = EncryptionAlgorithm.of(encr.get().id()).orElseThrow();
             final Optional<IntegrityAlgorithm> integ = selectIntegrity(proposal, encryption);
             if (integ.isEmpty()) {
                 continue;
             }
+
             final OptionalInt group = selectChildGroup(proposal, dhMode, keGroup);
             if (group.isPresent()) {
                 return new Selection<>(proposal, new ChildSuite(encryption, encryption.keyBits(encr.get().keyLength()),
                         integ.get(),
                         group.getAsInt()), 0);
             }
+
             if (dhMode == DhMode.REQUIRED && fallbackGroup == 0) {
                 fallbackGroup = supportedGroups(proposal).stream().findFirst().orElse(0);
             }
         }
+
         return new Selection<>(null, null, fallbackGroup);
     }
 
@@ -216,6 +226,7 @@ public final class ProposalSelector {
             return (integ.isEmpty() || integ.stream().anyMatch(t -> t.id() == INTEG_NONE))
                     ? Optional.of(IntegrityAlgorithm.NONE) : Optional.empty();
         }
+
         return integ.stream()
                 .filter(t -> !t.unknownAttributes() && t.id() != INTEG_NONE)
                 .map(t -> IntegrityAlgorithm.of(t.id()))

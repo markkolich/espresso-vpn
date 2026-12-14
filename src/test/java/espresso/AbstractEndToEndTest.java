@@ -32,19 +32,20 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.net.HostAndPort;
 import com.typesafe.config.ConfigFactory;
 import espresso.engine.net.Ipv4;
-import java.io.IOException;
-import java.nio.ByteBuffer;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.TestInstance;
 
+import javax.annotation.Nullable;
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -112,21 +113,13 @@ public abstract class AbstractEndToEndTest {
         if (server_ != null) {
             server_.stop();
         }
+
         System.clearProperty("config.resource");
         if (systemProperties_ != null) {
             systemProperties_.keySet().forEach(System::clearProperty);
         }
-        ConfigFactory.invalidateCaches();
-    }
 
-    /**
-     * Parses {@link InetSocketAddress#toString()}, which is "hostname/literal:port" (the
-     * hostname part may be empty).
-     */
-    private static InetSocketAddress toAddress(
-            final String address) {
-        final HostAndPort hostAndPort = HostAndPort.fromString(address.substring(address.indexOf('/') + 1));
-        return new InetSocketAddress(hostAndPort.getHost(), hostAndPort.getPort());
+        ConfigFactory.invalidateCaches();
     }
 
     /**
@@ -149,6 +142,7 @@ public abstract class AbstractEndToEndTest {
             final String path) throws Exception {
         final HttpResponse<String> response = get(path);
         assertEquals(200, response.statusCode(), response.body());
+
         return MAPPER.readTree(response.body());
     }
 
@@ -168,13 +162,17 @@ public abstract class AbstractEndToEndTest {
             final TestIkeInitiator phone,
             final int sequence) {
         final byte[] icmp = ByteBuffer.allocate(16)
-                .put((byte) 8).put((byte) 0).putShort((short) 0)
-                .putShort((short) 0x1234).putShort((short) sequence)
+                .put((byte) 8)
+                .put((byte) 0)
+                .putShort((short) 0)
+                .putShort((short) 0x1234)
+                .putShort((short) sequence)
                 .putLong(0x0102030405060708L)
                 .array();
         final int checksum = Ipv4.checksum(icmp, 0, icmp.length, 0);
         icmp[2] = (byte) (checksum >>> 8);
         icmp[3] = (byte) checksum;
+
         return Ipv4.build(Ipv4.PROTOCOL_ICMP, phone.getVirtualIp(), GATEWAY, sequence, icmp);
     }
 
@@ -182,9 +180,11 @@ public abstract class AbstractEndToEndTest {
             final String identity) throws Exception {
         final JsonNode sa = findSaOrNull(identity);
         assertTrue(sa != null, "no SA for " + identity);
+
         return sa;
     }
 
+    @Nullable
     protected JsonNode findSaOrNull(
             final String identity) throws Exception {
         for (final JsonNode sa : getJson("/sas").path("sas")) {
@@ -192,7 +192,18 @@ public abstract class AbstractEndToEndTest {
                 return sa;
             }
         }
+
         return null;
+    }
+
+    /**
+     * Parses {@link InetSocketAddress#toString()}, which is "hostname/literal:port" (the
+     * hostname part may be empty).
+     */
+    private static InetSocketAddress toAddress(
+            final String address) {
+        final HostAndPort hostAndPort = HostAndPort.fromString(address.substring(address.indexOf('/') + 1));
+        return new InetSocketAddress(hostAndPort.getHost(), hostAndPort.getPort());
     }
 
 }

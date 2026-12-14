@@ -56,10 +56,10 @@ public final class ThroughputMeter {
     private static final int MINUTES = TrafficHistory.BUCKETS;
     private static final long BITS_PER_BYTE = 8L;
 
-    private final long[] secondDown_ = new long[SECONDS];
-    private final long[] secondUp_ = new long[SECONDS];
-    private final long[] minutePeakDown_ = new long[MINUTES];
-    private final long[] minutePeakUp_ = new long[MINUTES];
+    private final long[] secondDown_;
+    private final long[] secondUp_;
+    private final long[] minutePeakDown_;
+    private final long[] minutePeakUp_;
 
     /**
      * The absolute second ({@code now / 1000}) still being counted, and the absolute minute the
@@ -71,10 +71,9 @@ public final class ThroughputMeter {
     /**
      * Rates in bits per second.
      *
-     * @param down to the devices, over the last {@link #WINDOW_SECONDS} complete seconds
-     * @param up from the devices, likewise
-     * @param peakDown the highest down rate over any such window in the last 24 hours
-     * @param peakUp the highest up rate, likewise
+     * <p>{@code down}: to the devices, over the last {@link #WINDOW_SECONDS} complete seconds.
+     * {@code up}: from the devices, likewise. {@code peakDown}: the highest down rate over any such
+     * window in the last 24 hours. {@code peakUp}: the highest up rate, likewise.
      */
     public record Snapshot(
             long down,
@@ -88,8 +87,7 @@ public final class ThroughputMeter {
      * Each minute's peak rate of the last 24 hours, oldest first, the minute under way last: what
      * {@link Snapshot#peakDown()} and {@link Snapshot#peakUp()} are the highest of.
      *
-     * @param down each minute's peak, bits per second down
-     * @param up each minute's peak up
+     * <p>{@code down}: each minute's peak, bits per second down. {@code up}: each minute's peak up.
      */
     public record Peaks(
             List<Long> down,
@@ -100,10 +98,9 @@ public final class ThroughputMeter {
     /**
      * Each of the last {@link #LIVE_SECONDS} complete seconds, oldest first, in bits per second.
      *
-     * @param second the newest one's number, which goes up by one every second: how far the chart
-     *     has moved since the last time
-     * @param down to the devices
-     * @param up from the devices
+     * <p>{@code second}: the newest one's number, which goes up by one every second: how far the
+     * chart has moved since the last time. {@code down}: to the devices. {@code up}: from the
+     * devices.
      */
     public record Live(
             long second,
@@ -114,6 +111,11 @@ public final class ThroughputMeter {
 
     public ThroughputMeter(
             final long now) {
+        secondDown_ = new long[SECONDS];
+        secondUp_ = new long[SECONDS];
+        minutePeakDown_ = new long[MINUTES];
+        minutePeakUp_ = new long[MINUTES];
+
         second_ = Math.floorDiv(now, SECOND_MILLIS);
         minute_ = Math.floorDiv(second_, MINUTE_SECONDS);
     }
@@ -137,6 +139,7 @@ public final class ThroughputMeter {
             peakDown = Math.max(peakDown, minutePeakDown_[i]);
             peakUp = Math.max(peakUp, minutePeakUp_[i]);
         }
+
         return new Snapshot(windowRate(secondDown_, second_ - 1), windowRate(secondUp_, second_ - 1), peakDown,
                 peakUp);
     }
@@ -150,6 +153,7 @@ public final class ThroughputMeter {
             down.add(secondDown_[secondSlot(s)] * BITS_PER_BYTE);
             up.add(secondUp_[secondSlot(s)] * BITS_PER_BYTE);
         }
+
         return new Live(second_ - 1, down.build(), up.build());
     }
 
@@ -166,6 +170,7 @@ public final class ThroughputMeter {
             down.add(minutePeakDown_[minuteSlot(m)]);
             up.add(minutePeakUp_[minuteSlot(m)]);
         }
+
         return new Peaks(down.build(), up.build());
     }
 
@@ -188,6 +193,7 @@ public final class ThroughputMeter {
         if (second <= second_) {
             return;
         }
+
         if (second - second_ > SECONDS) {
             // Quiet for longer than the ring: no window ending in the gap can beat zero.
             completeSecond(second_);
@@ -197,6 +203,7 @@ public final class ThroughputMeter {
             advanceMinutes(Math.floorDiv(second, MINUTE_SECONDS));
             return;
         }
+
         while (second_ < second) {
             completeSecond(second_);
             second_++;
@@ -219,11 +226,13 @@ public final class ThroughputMeter {
         if (minute <= minute_) {
             return;
         }
+
         final long skipped = Math.min(minute - minute_, MINUTES);
         for (long m = minute - skipped + 1; m <= minute; m++) {
             minutePeakDown_[minuteSlot(m)] = 0L;
             minutePeakUp_[minuteSlot(m)] = 0L;
         }
+
         minute_ = minute;
     }
 
@@ -238,6 +247,7 @@ public final class ThroughputMeter {
         for (long s = last - WINDOW_SECONDS + 1; s <= last; s++) {
             bytes += seconds[secondSlot(s)];
         }
+
         return bytes * BITS_PER_BYTE / WINDOW_SECONDS;
     }
 

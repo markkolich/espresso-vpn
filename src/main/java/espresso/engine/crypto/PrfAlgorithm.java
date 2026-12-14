@@ -99,16 +99,6 @@ public enum PrfAlgorithm {
         return signer(key, data).verify(expected);
     }
 
-    private HmacSigner signer(
-            final byte[] key,
-            final byte[]... data) {
-        return new HmacSigner.Builder()
-                .setAlgorithm(hmac_)
-                .setSecret(key)
-                .setMessage(Bytes.concat(data))
-                .build();
-    }
-
     /**
      * Returns the first {@code length} bytes of
      * {@code prf+(K, S) = T1 | T2 | ...}, where {@code T1 = prf(K, S | 0x01)} and
@@ -125,11 +115,23 @@ public enum PrfAlgorithm {
             if (counter > MAX_PRF_PLUS_ITERATIONS) {
                 throw new IllegalArgumentException("prf+ cannot produce " + length + " bytes");
             }
+
             previous = apply(key, previous, seed, new byte[] {(byte) counter});
             out.writeBytes(previous);
             counter++;
         }
+
         return Arrays.copyOf(out.toByteArray(), length);
+    }
+
+    private HmacSigner signer(
+            final byte[] key,
+            final byte[]... data) {
+        return new HmacSigner.Builder()
+                .setAlgorithm(hmac_)
+                .setSecret(key)
+                .setMessage(Bytes.concat(data))
+                .build();
     }
 
 }

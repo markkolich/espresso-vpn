@@ -70,7 +70,7 @@ public final class PacketCipher {
     private final Mac mac_;
 
     // Scratch for the AEAD nonce (salt | IV); the parameter specs copy it.
-    private final byte[] nonce_ = new byte[NONCE_LENGTH];
+    private final byte[] nonce_;
 
     private PacketCipher(
             final EncryptionAlgorithm encryption,
@@ -78,12 +78,15 @@ public final class PacketCipher {
             final byte[] encryptionKeyMaterial,
             final IntegrityAlgorithm integrity,
             final byte[] integrityKey) {
+        nonce_ = new byte[NONCE_LENGTH];
+
         encryption_ = encryption;
         integrity_ = integrity;
         final int keyLength = keyBits / Byte.SIZE;
         if (encryptionKeyMaterial.length != encryption.keyMaterialLength(keyBits)) {
             throw new IllegalArgumentException("Wrong key material length: " + encryptionKeyMaterial.length);
         }
+
         final String keyAlgorithm = encryption == EncryptionAlgorithm.CHACHA20_POLY1305 ? "ChaCha20" : "AES";
         encryptionKey_ = new SecretKeySpec(encryptionKeyMaterial, 0, keyLength, keyAlgorithm);
         salt_ = Arrays.copyOfRange(encryptionKeyMaterial, keyLength, encryptionKeyMaterial.length);
@@ -102,6 +105,7 @@ public final class PacketCipher {
                     if (integrity == IntegrityAlgorithm.NONE || integrityKey.length != integrity.getKeyLength()) {
                         throw new IllegalArgumentException("AES-CBC needs an integrity key");
                     }
+
                     cipher_ = Cipher.getInstance("AES/CBC/NoPadding");
                     mac_ = Mac.getInstance(integrity.getJcaName());
                     mac_.init(new SecretKeySpec(integrityKey, integrity.getJcaName()));
@@ -147,31 +151,31 @@ public final class PacketCipher {
     /**
      * Encrypts {@code plaintext}, which must already be padded to {@link #getAlignment()}.
      *
-     * @param associatedData the bytes that precede the IV on the wire and must be authenticated
-     * @param iv a fresh IV of {@link #getIvLength()} bytes: unique per key for the AEADs, random
-     *     for CBC
-     * @param plaintext the padded plaintext
-     * @return {@code IV | ciphertext | ICV}
+     * <p>{@code associatedData}: the bytes that precede the IV on the wire and must be
+     * authenticated. {@code iv}: a fresh IV of {@link #getIvLength()} bytes: unique per key for the
+     * AEADs, random for CBC. {@code plaintext}: the padded plaintext. Returns {@code IV |
+     * ciphertext | ICV}.
      */
     public byte[] seal(
             final byte[] associatedData,
             final byte[] iv,
             final byte[] plaintext) {
         final byte[] out = new byte[getOverhead() + plaintext.length];
-        sealInto(associatedData, 0, associatedData.length, iv, plaintext, 0, plaintext.length, out, 0);
+        sealInto(associatedData, associatedData.length, iv, plaintext, 0, plaintext.length, out, 0);
+
         return out;
     }
 
     /**
      * Encrypts {@code in[inOffset, inOffset + inLength)} into {@code out} at {@code outOffset} as
      * {@code IV | ciphertext | ICV}, which needs {@link #getOverhead()} more bytes than the input.
-     * The associated data may live in {@code out} itself (an ESP header just before the IV).
+     * The associated data is {@code associatedData[0, associatedDataLength)}, and may live in
+     * {@code out} itself (an ESP header just before the IV).
      *
-     * @return the number of bytes written
+     * <p>Returns the number of bytes written.
      */
     public int sealInto(
             final byte[] associatedData,
-            final int associatedDataOffset,
             final int associatedDataLength,
             final byte[] iv,
             final byte[] in,
@@ -183,21 +187,24 @@ public final class PacketCipher {
         if (iv.length != ivLength) {
             throw new IllegalArgumentException("Wrong IV length: " + iv.length);
         }
+
         System.arraycopy(iv, 0, out, outOffset, ivLength);
         final int ciphertextOffset = outOffset + ivLength;
         try {
             if (encryption_.isAead()) {
                 cipher_.init(Cipher.ENCRYPT_MODE, encryptionKey_, aeadParameters(iv, 0));
-                cipher_.updateAAD(associatedData, associatedDataOffset, associatedDataLength);
+                cipher_.updateAAD(associatedData, 0, associatedDataLength);
                 return ivLength + cipher_.doFinal(in, inOffset, inLength, out, ciphertextOffset);
             }
+
             cipher_.init(Cipher.ENCRYPT_MODE, encryptionKey_, new IvParameterSpec(iv));
             final int ciphertextLength = cipher_.doFinal(in, inOffset, inLength, out, ciphertextOffset);
-            mac_.update(associatedData, associatedDataOffset, associatedDataLength);
+            mac_.update(associatedData, 0, associatedDataLength);
             mac_.update(out, outOffset, ivLength + ciphertextLength);
             final byte[] mac = mac_.doFinal();
             final int icvLength = integrity_.getIcvLength();
             System.arraycopy(mac, 0, out, ciphertextOffset + ciphertextLength, icvLength);
+
             return ivLength + ciphertextLength + icvLength;
         } catch (final ShortBufferException e) {
             throw new IllegalArgumentException("Output buffer too small", e);
@@ -209,7 +216,8 @@ public final class PacketCipher {
     /**
      * Verifies and decrypts {@code IV | ciphertext | ICV}.
      *
-     * @return the padded plaintext
+     * <p>Returns the padded plaintext.
+     *
      * @throws CryptoException if the input is malformed or fails authentication
      */
     public byte[] open(
@@ -219,6 +227,7 @@ public final class PacketCipher {
             final int length) {
         final byte[] out = new byte[Math.max(0, length - getOverhead())];
         final int written = openInto(associatedData, 0, associatedData.length, sealed, offset, length, out, 0);
+
         return written == out.length ? out : Arrays.copyOf(out, written);
     }
 
@@ -233,7 +242,8 @@ public final class PacketCipher {
      * needs room for {@code length - getOverhead()} bytes. Nothing is written unless the input
      * authenticates.
      *
-     * @return the length of the padded plaintext
+     * <p>Returns the length of the padded plaintext.
+     *
      * @throws CryptoException if the input is malformed or fails authentication
      */
     public int openInto(
@@ -253,12 +263,14 @@ public final class PacketCipher {
         if (ciphertextLength < 0 || (!encryption_.isAead() && ciphertextLength % getAlignment() != 0)) {
             throw new CryptoException("Encrypted data has an invalid length: " + length);
         }
+
         try {
             if (encryption_.isAead()) {
                 cipher_.init(Cipher.DECRYPT_MODE, encryptionKey_, aeadParameters(in, offset));
                 cipher_.updateAAD(associatedData, associatedDataOffset, associatedDataLength);
                 return cipher_.doFinal(in, offset + ivLength, ciphertextLength + icvLength, out, outOffset);
             }
+
             // Encrypt-then-MAC: verify before decrypting anything.
             mac_.update(associatedData, associatedDataOffset, associatedDataLength);
             mac_.update(in, offset, ivLength + ciphertextLength);
@@ -266,6 +278,7 @@ public final class PacketCipher {
             if (!constantTimeEquals(mac, in, offset + ivLength + ciphertextLength, icvLength)) {
                 throw new CryptoException("Integrity check failed");
             }
+
             cipher_.init(Cipher.DECRYPT_MODE, encryptionKey_, new IvParameterSpec(in, offset, ivLength));
             return cipher_.doFinal(in, offset + ivLength, ciphertextLength, out, outOffset);
         } catch (final AEADBadTagException e) {
@@ -302,6 +315,7 @@ public final class PacketCipher {
         for (int i = 0; i < length; i++) {
             difference |= expected[i] ^ actual[offset + i];
         }
+
         return difference == 0;
     }
 

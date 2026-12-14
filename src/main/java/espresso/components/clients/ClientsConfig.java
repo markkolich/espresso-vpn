@@ -49,15 +49,13 @@ public interface ClientsConfig {
     /**
      * One allowed device.
      *
-     * @param id the device's IKE identity
-     * @param psk its pre-shared key, as configured (the UTF-8 bytes are the key)
-     * @param ppk its post-quantum preshared key (RFC 8784), base64 as configured, or null for
-     *     none; the decoded bytes are the key
-     * @param ppkRequired whether, having a PPK, the device must use it to connect
-     * @param onDemand whether this device's profile turns on Connect On Demand, overriding
-     *     {@code espresso.profile.on-demand}; null to follow it
-     * @param killSwitch whether this device's profile has the kill switch, overriding
-     *     {@code espresso.profile.kill-switch}; null to follow it
+     * <p>{@code id}: the device's IKE identity. {@code psk}: its pre-shared key, as configured (the
+     * UTF-8 bytes are the key). {@code ppk}: its post-quantum preshared key (RFC 8784), base64 as
+     * configured, or null for none; the decoded bytes are the key. {@code ppkRequired}: whether,
+     * having a PPK, the device must use it to connect. {@code onDemand}: whether this device's
+     * profile turns on Connect On Demand, overriding {@code espresso.profile.on-demand}; null to
+     * follow it. {@code killSwitch}: whether this device's profile has the kill switch, overriding
+     * {@code espresso.profile.kill-switch}; null to follow it.
      */
     record Client(
             String id,
@@ -71,20 +69,20 @@ public interface ClientsConfig {
          * A device with only a pre-shared key.
          */
         public Client(
-                final String id,
-                final String psk) {
-            this(id, psk, null, false, null, null);
+                final String clientId,
+                final String clientPsk) {
+            this(clientId, clientPsk, null, false, null, null);
         }
 
         /**
          * A device with a pre-shared key and a post-quantum preshared key.
          */
         public Client(
-                final String id,
-                final String psk,
-                final String ppk,
-                final boolean ppkRequired) {
-            this(id, psk, ppk, ppkRequired, null, null);
+                final String clientId,
+                final String clientPsk,
+                final String clientPpk,
+                final boolean clientPpkRequired) {
+            this(clientId, clientPsk, clientPpk, clientPpkRequired, null, null);
         }
 
         /**
@@ -123,6 +121,6 @@ public interface ClientsConfig {
     List<Client> getClients();
 
     Optional<Client> find(
-            String id);
+            final String id);
 
 }

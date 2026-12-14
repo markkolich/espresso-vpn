@@ -30,10 +30,8 @@ package espresso.engine.net;
  * Identifies a TCP or UDP flow by the client's virtual address and port and the remote address
  * and port the client sent to.
  *
- * @param clientIp the client's virtual IP
- * @param clientPort the client's port
- * @param remoteIp the destination the client addressed
- * @param remotePort the destination port
+ * <p>{@code clientIp}: the client's virtual IP. {@code clientPort}: the client's port.
+ * {@code remoteIp}: the destination the client addressed. {@code remotePort}: the destination port.
  */
 public record FlowKey(
         int clientIp,

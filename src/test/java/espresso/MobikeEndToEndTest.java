@@ -52,7 +52,7 @@ public final class MobikeEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void updateSaAddressesMovesTheTunnel() throws Exception {
+    public void updateSaAddressesMovesTheTunnelTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             final IkeMessage auth = phone.connect("alice", "alice-test-key-0123456789abcdef");
             assertTrue(auth.findNotify(NotifyType.MOBIKE_SUPPORTED).isPresent(), "MOBIKE must be negotiated");
@@ -77,7 +77,7 @@ public final class MobikeEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void natRebindingFollowsAuthenticatedEsp() throws Exception {
+    public void natRebindingFollowsAuthenticatedEspTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("bob@example.com", "bob-test-key-0123456789abcdef");
             assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 1)).source());
@@ -92,7 +92,7 @@ public final class MobikeEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void forgedPacketsDoNotRedirectTheTunnel() throws Exception {
+    public void forgedPacketsDoNotRedirectTheTunnelTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("carol", "carol-test-key-0123456789abcdef");
             assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 1)).source());
@@ -116,7 +116,7 @@ public final class MobikeEndToEndTest extends AbstractEndToEndTest {
      * window, but does not move the tunnel: only the newest packet says where the client is.
      */
     @Test
-    public void lateEspFromElsewhereDoesNotMoveTheTunnel() throws Exception {
+    public void lateEspFromElsewhereDoesNotMoveTheTunnelTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("dave", "dave-test-key-0123456789abcdef");
             final byte[] late = phone.seal(echoRequest(phone, 1));

@@ -38,14 +38,14 @@ public final class EspressoClientsConfigTest {
     private static final String PSK = "foobar-test-key-0123456789abcdef";
 
     @Test
-    public void acceptsA256BitPpk() {
+    public void acceptsA256BitPpkTest() {
         EspressoClientsConfig.checkPpk(new ClientsConfig.Client("foobar", PSK,
                 "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", true));
         EspressoClientsConfig.checkPpk(new ClientsConfig.Client("foobar", PSK));
     }
 
     @Test
-    public void refusesWeakOrMalformedPpks() {
+    public void refusesWeakOrMalformedPpksTest() {
         // 128 bits.
         assertThrows(EspressoException.class, () -> EspressoClientsConfig.checkPpk(
                 new ClientsConfig.Client("foobar", PSK, "AAECAwQFBgcICQoLDA0ODw==", true)));
@@ -54,7 +54,7 @@ public final class EspressoClientsConfigTest {
     }
 
     @Test
-    public void onDemandFollowsTheDefaultUnlessSet() {
+    public void onDemandFollowsTheDefaultUnlessSetTest() {
         assertTrue(new ClientsConfig.Client("foobar", PSK).isOnDemand(true));
         assertFalse(new ClientsConfig.Client("foobar", PSK).isOnDemand(false));
         assertTrue(new ClientsConfig.Client("foobar", PSK, null, false, true, null).isOnDemand(false));
@@ -62,7 +62,7 @@ public final class EspressoClientsConfigTest {
     }
 
     @Test
-    public void killSwitchFollowsTheDefaultUnlessSet() {
+    public void killSwitchFollowsTheDefaultUnlessSetTest() {
         assertTrue(new ClientsConfig.Client("foobar", PSK).isKillSwitch(true));
         assertFalse(new ClientsConfig.Client("foobar", PSK).isKillSwitch(false));
         assertTrue(new ClientsConfig.Client("foobar", PSK, null, false, null, true).isKillSwitch(false));

@@ -58,13 +58,16 @@ public final class KeyExchangeLimiter {
     private final int perSecond_;
     private final int perAddressPerSecond_;
 
-    private final Map<InetAddress, Integer> perAddress_ = Maps.newHashMap();
-    private long windowStart_ = Long.MIN_VALUE;
+    private final Map<InetAddress, Integer> perAddress_;
+    private long windowStart_;
     private int inWindow_;
 
     public KeyExchangeLimiter(
             final int perSecond,
             final int perAddressPerSecond) {
+        perAddress_ = Maps.newHashMap();
+        windowStart_ = Long.MIN_VALUE;
+
         perSecond_ = perSecond;
         perAddressPerSecond_ = perAddressPerSecond;
     }
@@ -95,11 +98,14 @@ public final class KeyExchangeLimiter {
             if (count >= perAddressPerSecond_) {
                 return false;
             }
+
             if (perAddress_.size() >= MAX_ADDRESSES && count == 0) {
                 perAddress_.clear();
             }
+
             perAddress_.put(address, count + 1);
         }
+
         inWindow_++;
         return true;
     }

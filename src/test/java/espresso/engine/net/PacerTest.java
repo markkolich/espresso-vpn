@@ -37,14 +37,14 @@ public final class PacerTest {
     private static final long NANOS_PER_MILLI = 1_000_000L;
 
     @Test
-    public void sendsUnpacedBeforeTheFirstRoundTrip() {
+    public void sendsUnpacedBeforeTheFirstRoundTripTest() {
         final Pacer pacer = new Pacer();
         assertEquals(Long.MAX_VALUE, pacer.available(0L, 10 * MSS, Integer.MAX_VALUE, -1L, MSS));
         assertEquals(0L, pacer.delayNanos(MSS));
     }
 
     @Test
-    public void spreadsTheWindowOverTheRoundTripInSlowStart() {
+    public void spreadsTheWindowOverTheRoundTripInSlowStartTest() {
         final Pacer pacer = new Pacer();
         // 100 segments over 4 ms, doubled in slow start: 68 bytes a microsecond, in bursts of
         // at most 2 ms (136,000 bytes), not the whole window at once and then nothing.
@@ -61,25 +61,25 @@ public final class PacerTest {
     }
 
     @Test
-    public void pacesCloserToTheWindowInCongestionAvoidance() {
+    public void pacesCloserToTheWindowInCongestionAvoidanceTest() {
         final Pacer pacer = new Pacer();
         // 100,000 bytes over 1 ms, times 1.2: 120 bytes a microsecond, so 2 ms is 240,000.
         assertAbout(240_000L, pacer.available(0L, 100_000, 50_000, 1_000L, MSS));
     }
 
     @Test
-    public void alwaysAllowsTwoSegments() {
+    public void alwaysAllowsTwoSegmentsTest() {
         final Pacer pacer = new Pacer();
         // Two segments over 100 ms is far less than two segments per 2 ms.
         assertEquals(2L * MSS, pacer.available(0L, 2 * MSS, Integer.MAX_VALUE, 100_000L, MSS));
     }
 
     @Test
-    public void restartsTheWindowAfterAnIdleSpellLongerThanTheRto() {
+    public void restartsTheWindowAfterAnIdleSpellLongerThanTheRtoTest() {
         final int initial = 10 * MSS;
-        assertEquals(initial, TcpFlow.restartWindow(500 * MSS, initial, 1_000L, 200L));
-        assertEquals(500 * MSS, TcpFlow.restartWindow(500 * MSS, initial, 150L, 200L));
-        assertEquals(4 * MSS, TcpFlow.restartWindow(4 * MSS, initial, 1_000L, 200L));
+        assertEquals(initial, CongestionControl.restartWindow(500 * MSS, initial, 1_000L, 200L));
+        assertEquals(500 * MSS, CongestionControl.restartWindow(500 * MSS, initial, 150L, 200L));
+        assertEquals(4 * MSS, CongestionControl.restartWindow(4 * MSS, initial, 1_000L, 200L));
     }
 
     private static void assertAbout(

@@ -33,13 +33,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 public final class MobileConfigEntityTest {
 
     @Test
-    public void savesAsTheDeviceName() {
+    public void savesAsTheDeviceNameTest() {
         assertEquals("attachment; filename=\"foo-bar_1.mobileconfig\"",
                 MobileConfigEntity.contentDisposition("foo-bar_1"));
     }
 
     @Test
-    public void replacesAnythingElseWithUnderscores() {
+    public void replacesAnythingElseWithUnderscoresTest() {
         assertEquals("attachment; filename=\"foo_example_com.mobileconfig\"",
                 MobileConfigEntity.contentDisposition("foo@example.com"));
         // Quotes can't break out of the quoted file name.

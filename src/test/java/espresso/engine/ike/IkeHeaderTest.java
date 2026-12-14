@@ -52,7 +52,7 @@ public final class IkeHeaderTest {
     };
 
     @Test
-    public void parsesIkeSaInitRequest() {
+    public void parsesIkeSaInitRequestTest() {
         final IkeHeader header = IkeHeader.parse(ByteBuffer.wrap(IKE_SA_INIT_REQUEST));
 
         assertEquals(0x8a1b2c3d4e5f6071L, header.initiatorSpi());
@@ -68,7 +68,7 @@ public final class IkeHeaderTest {
     }
 
     @Test
-    public void readsUnsignedMessageId() {
+    public void readsUnsignedMessageIdTest() {
         final byte[] bytes = IKE_SA_INIT_REQUEST.clone();
         bytes[20] = (byte) 0xff;
         bytes[21] = (byte) 0xff;
@@ -79,7 +79,7 @@ public final class IkeHeaderTest {
     }
 
     @Test
-    public void advancesPastHeader() {
+    public void advancesPastHeaderTest() {
         final ByteBuffer buffer = ByteBuffer.wrap(IKE_SA_INIT_REQUEST);
         IkeHeader.parse(buffer);
 
@@ -87,7 +87,7 @@ public final class IkeHeaderTest {
     }
 
     @Test
-    public void roundTrips() {
+    public void roundTripsTest() {
         final IkeHeader header = IkeHeader.parse(ByteBuffer.wrap(IKE_SA_INIT_REQUEST));
         final ByteBuffer out = ByteBuffer.allocate(IkeHeader.LENGTH);
         header.writeTo(out);
@@ -96,14 +96,14 @@ public final class IkeHeaderTest {
     }
 
     @Test
-    public void rejectsTruncatedHeader() {
+    public void rejectsTruncatedHeaderTest() {
         final ByteBuffer buffer = ByteBuffer.wrap(IKE_SA_INIT_REQUEST, 0, IkeHeader.LENGTH - 1);
 
         assertThrows(IkeParseException.class, () -> IkeHeader.parse(buffer));
     }
 
     @Test
-    public void rejectsLengthLongerThanDatagram() {
+    public void rejectsLengthLongerThanDatagramTest() {
         final byte[] bytes = IKE_SA_INIT_REQUEST.clone();
         bytes[27] = 0x40;
 
@@ -111,7 +111,7 @@ public final class IkeHeaderTest {
     }
 
     @Test
-    public void rejectsTrailingBytesBeyondLength() {
+    public void rejectsTrailingBytesBeyondLengthTest() {
         final ByteBuffer buffer = ByteBuffer.allocate(IkeHeader.LENGTH + 4);
         buffer.put(IKE_SA_INIT_REQUEST).flip();
         buffer.limit(IkeHeader.LENGTH + 4);
@@ -120,7 +120,7 @@ public final class IkeHeaderTest {
     }
 
     @Test
-    public void rejectsLengthWithHighBitSet() {
+    public void rejectsLengthWithHighBitSetTest() {
         final byte[] bytes = IKE_SA_INIT_REQUEST.clone();
         bytes[24] = (byte) 0x80;
 
@@ -128,7 +128,7 @@ public final class IkeHeaderTest {
     }
 
     @Test
-    public void unknownExchangeTypeIsEmpty() {
+    public void unknownExchangeTypeIsEmptyTest() {
         final byte[] bytes = IKE_SA_INIT_REQUEST.clone();
         bytes[18] = 99;
 

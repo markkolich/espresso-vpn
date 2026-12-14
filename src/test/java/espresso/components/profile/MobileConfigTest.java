@@ -46,19 +46,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public final class MobileConfigTest {
 
     @Test
-    public void onDemandConnectsAlways() throws Exception {
+    public void onDemandConnectsAlwaysTest() throws Exception {
         final Element ikev2 = ikev2(profile(true, "High"));
         assertEquals("1", value(ikev2, "OnDemandEnabled").orElseThrow().getTextContent());
         assertEquals("High", value(ikev2, "DeadPeerDetectionRate").orElseThrow().getTextContent());
         final Element rules = (Element) value(ikev2, "OnDemandRules").orElseThrow();
         assertEquals("array", rules.getTagName());
         final NodeList rule = rules.getElementsByTagName("dict");
+
         assertEquals(1, rule.getLength());
         assertEquals("Connect", value((Element) rule.item(0), "Action").orElseThrow().getTextContent());
     }
 
     @Test
-    public void withoutOnDemandThereAreNoRules() throws Exception {
+    public void withoutOnDemandThereAreNoRulesTest() throws Exception {
         final Element ikev2 = ikev2(profile(false, "Medium"));
         assertEquals("0", value(ikev2, "OnDemandEnabled").orElseThrow().getTextContent());
         assertFalse(value(ikev2, "OnDemandRules").isPresent());
@@ -68,7 +69,7 @@ public final class MobileConfigTest {
     }
 
     @Test
-    public void killSwitchIncludesAllNetworks() throws Exception {
+    public void killSwitchIncludesAllNetworksTest() throws Exception {
         final Element lenient = ikev2(killSwitch(true));
         assertEquals("1", value(lenient, "IncludeAllNetworks").orElseThrow().getTextContent());
         assertEquals("1", value(lenient, "ExcludeLocalNetworks").orElseThrow().getTextContent());
@@ -81,11 +82,12 @@ public final class MobileConfigTest {
     }
 
     @Test
-    public void carriesThePostQuantumKey() throws Exception {
+    public void carriesThePostQuantumKeyTest() throws Exception {
         final byte[] ppk = new byte[32];
         for (int i = 0; i < ppk.length; i++) {
             ppk[i] = (byte) i;
         }
+
         final Element ikev2 = ikev2(new MobileConfig("Espresso VPN", "vpn.example.com", "vpn.example.com", "foobar",
                 "secret", "ChaCha20Poly1305", false, "Medium", false, true, ppk, true).toXml());
         final Node data = value(ikev2, "PPK").orElseThrow();
@@ -99,7 +101,7 @@ public final class MobileConfigTest {
     }
 
     @Test
-    public void escapesValues() throws Exception {
+    public void escapesValuesTest() throws Exception {
         final String xml = new MobileConfig("Foo & <Bar>", "vpn.example.com", "vpn.example.com", "foobar",
                 "secret", "ChaCha20Poly1305", false, "Low", false, true, null, false).toXml();
         assertTrue(xml.contains("Foo &amp; &lt;Bar&gt;"));
@@ -125,6 +127,7 @@ public final class MobileConfigTest {
         // Well formed is all that matters here; don't fetch Apple's DTD.
         factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
         factory.setIgnoringElementContentWhitespace(true);
+
         return factory.newDocumentBuilder().parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
     }
 
@@ -142,7 +145,8 @@ public final class MobileConfigTest {
     private static Element ikev2(
             final String xml) throws Exception {
         final Element payload = (Element) ((Element) value(top(xml), "PayloadContent").orElseThrow())
-                .getElementsByTagName("dict").item(0);
+                .getElementsByTagName("dict")
+                .item(0);
         return (Element) value(payload, "IKEv2").orElseThrow();
     }
 
@@ -158,9 +162,11 @@ public final class MobileConfigTest {
                 while (next != null && !(next instanceof Element)) {
                     next = next.getNextSibling();
                 }
+
                 return Optional.ofNullable(next);
             }
         }
+
         return Optional.empty();
     }
 

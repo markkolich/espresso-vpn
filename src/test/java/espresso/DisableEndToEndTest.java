@@ -61,7 +61,7 @@ public final class DisableEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void disablingDisconnectsAndRefusesUntilEnabled() throws Exception {
+    public void disablingDisconnectsAndRefusesUntilEnabledTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
                 TestIkeInitiator other = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("alice", ALICE_KEY);
@@ -90,6 +90,7 @@ public final class DisableEndToEndTest extends AbstractEndToEndTest {
             assertTrue(response.first(PayloadType.AUTH).isEmpty());
             assertNull(findSaOrNull("alice"));
         }
+
         // One event for disabling it, and nothing for its tries since.
         final JsonNode newest = getJson("/devices/alice").path("events").get(0);
         assertEquals("disabled", newest.path("what").asText());
@@ -112,13 +113,14 @@ public final class DisableEndToEndTest extends AbstractEndToEndTest {
      * counted and logged even while disabled, so only the device itself can tell it's disabled.
      */
     @Test
-    public void wrongKeyWhileDisabledIsAFailedLogin() throws Exception {
+    public void wrongKeyWhileDisabledIsAFailedLoginTest() throws Exception {
         assertEquals(200, send("PUT", "/clients/carol/disabled").statusCode());
         final long failuresBefore = device("carol").path("authFailures").asLong();
         try (TestIkeInitiator guesser = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             final IkeMessage response = guesser.connect("carol", "not-carols-key-0123456789abcdef");
             assertTrue(response.findNotify(NotifyType.AUTHENTICATION_FAILED).isPresent());
         }
+
         assertEquals(failuresBefore + 1, device("carol").path("authFailures").asLong());
         assertEquals(ImmutableList.of("authentication failed", "disabled"), whats("carol").subList(0, 2));
         assertEquals(200, send("DELETE", "/clients/carol/disabled").statusCode());
@@ -129,19 +131,20 @@ public final class DisableEndToEndTest extends AbstractEndToEndTest {
      * disabled ahead of time.
      */
     @Test
-    public void disablingOrEnablingTwiceIsHarmless() throws Exception {
+    public void disablingOrEnablingTwiceIsHarmlessTest() throws Exception {
         assertFalse(json(send("PUT", "/clients/dave/disabled")).path("enabled").asBoolean());
         assertFalse(json(send("PUT", "/clients/dave/disabled")).path("enabled").asBoolean());
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             assertTrue(phone.connect("dave", DAVE_KEY).findNotify(NotifyType.AUTHENTICATION_FAILED).isPresent());
         }
+
         assertTrue(json(send("DELETE", "/clients/dave/disabled")).path("enabled").asBoolean());
         assertTrue(json(send("DELETE", "/clients/dave/disabled")).path("enabled").asBoolean());
         assertTrue(device("dave").path("enabled").asBoolean());
     }
 
     @Test
-    public void unknownDeviceIsNotFound() throws Exception {
+    public void unknownDeviceIsNotFoundTest() throws Exception {
         assertEquals(404, send("PUT", "/clients/mallory/disabled").statusCode());
         assertEquals(404, send("DELETE", "/clients/mallory/disabled").statusCode());
     }
@@ -151,7 +154,7 @@ public final class DisableEndToEndTest extends AbstractEndToEndTest {
      * nothing.
      */
     @Test
-    public void getAndPostChangeNothing() throws Exception {
+    public void getAndPostChangeNothingTest() throws Exception {
         assertTrue(send("GET", "/clients/erin/disabled").statusCode() >= 400);
         assertTrue(send("POST", "/clients/erin/disabled").statusCode() >= 400);
         assertTrue(device("erin").path("enabled").asBoolean());
@@ -185,6 +188,7 @@ public final class DisableEndToEndTest extends AbstractEndToEndTest {
         for (final JsonNode event : getJson("/devices/" + id).path("events")) {
             whats.add(event.path("what").asText());
         }
+
         return ImmutableList.copyOf(whats);
     }
 

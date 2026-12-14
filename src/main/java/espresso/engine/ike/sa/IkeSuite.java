@@ -38,11 +38,9 @@ import java.util.List;
 /**
  * The algorithms negotiated for one IKE SA.
  *
- * @param encryption the encryption algorithm
- * @param keyBits the encryption key length
- * @param integrity the integrity algorithm; {@link IntegrityAlgorithm#NONE} with AES-GCM
- * @param prf the PRF
- * @param dhGroup the Diffie-Hellman group
+ * <p>{@code encryption}: the encryption algorithm. {@code keyBits}: the encryption key length.
+ * {@code integrity}: the integrity algorithm; {@link IntegrityAlgorithm#NONE} with AES-GCM.
+ * {@code dhGroup}: the Diffie-Hellman group.
  */
 public record IkeSuite(
         EncryptionAlgorithm encryption,
@@ -67,6 +65,7 @@ public record IkeSuite(
         if (integrity != IntegrityAlgorithm.NONE) {
             transforms.add(Transform.of(SaPayload.TRANSFORM_INTEG, integrity.getId()));
         }
+
         transforms.add(Transform.of(SaPayload.TRANSFORM_DH, dhGroup));
         return transforms.build();
     }

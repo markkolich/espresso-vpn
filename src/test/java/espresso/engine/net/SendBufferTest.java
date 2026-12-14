@@ -41,9 +41,15 @@ public final class SendBufferTest {
     private static final int MAX = 1024 * 1024;
     private static final int READ = 64 * 1024;
 
-    private final BufferBudget budget_ = new BufferBudget(32L * MAX, 16L * MAX, 1024);
-    private final BufferBudget.Device device_ = budget_.device("alice");
-    private final SendBuffer buffer_ = new SendBuffer(budget_, device_, MAX);
+    private final BufferBudget budget_;
+    private final BufferBudget.Device device_;
+    private final SendBuffer buffer_;
+
+    public SendBufferTest() {
+        budget_ = new BufferBudget(32L * MAX, 16L * MAX, 1024);
+        device_ = budget_.device("alice");
+        buffer_ = new SendBuffer(budget_, device_, MAX);
+    }
 
     /**
      * The bug: after a 1 MiB download the client had acknowledged, the flow still held a 1 MiB
@@ -51,7 +57,7 @@ public final class SendBufferTest {
      * floor while the flow is in use, and goes once the reaper trims it.
      */
     @Test
-    public void drainedBufferKeepsTheFloorUntilTrimmed() {
+    public void drainedBufferKeepsTheFloorUntilTrimmedTest() {
         fill(MAX);
         assertEquals(MAX, buffer_.readableBytes());
         assertEquals(buffer_.capacity(), device_.getBuffered(), "charged for its capacity");
@@ -70,7 +76,7 @@ public final class SendBufferTest {
      * A client acknowledging all but one byte used to keep the whole array charged at one byte.
      */
     @Test
-    public void acknowledgingAllButOneByteFreesTheRest() {
+    public void acknowledgingAllButOneByteFreesTheRestTest() {
         fill(MAX);
         buffer_.acknowledge(MAX - 1);
         assertEquals(1, buffer_.readableBytes());
@@ -85,12 +91,13 @@ public final class SendBufferTest {
      * after every ACK.
      */
     @Test
-    public void busyFlowKeepsItsFloor() {
+    public void busyFlowKeepsItsFloorTest() {
         for (int i = 0; i < 10; i++) {
             fill(READ);
             buffer_.acknowledge(READ);
             assertEquals(SendBuffer.FLOOR, buffer_.capacity());
         }
+
         // A trimmed one grows straight back to the floor, not a few bytes at a time.
         buffer_.trim();
         assertEquals(SendBuffer.FLOOR, buffer_.allowance());
@@ -101,12 +108,13 @@ public final class SendBufferTest {
      * every ACK.
      */
     @Test
-    public void keepsItsCapacityUntilAtMostAQuarterFull() {
+    public void keepsItsCapacityUntilAtMostAQuarterFullTest() {
         fill(MAX);
         final int capacity = buffer_.capacity();
         buffer_.acknowledge(MAX / 2);
         assertEquals(capacity, buffer_.capacity());
         buffer_.acknowledge(MAX / 4);
+
         assertEquals(MAX / 2, buffer_.capacity(), "shrunk to twice what is left");
         assertEquals(buffer_.capacity(), device_.getBuffered());
     }
@@ -116,7 +124,7 @@ public final class SendBufferTest {
      * by doubling: never a copy of the whole array to gain what little budget is left.
      */
     @Test
-    public void growsOnlyByDoublingWithinTheBudget() {
+    public void growsOnlyByDoublingWithinTheBudgetTest() {
         final BufferBudget small = new BufferBudget(MAX, 300_000L, 1024);
         final BufferBudget.Device device = small.device("bob");
         final SendBuffer buffer = new SendBuffer(small, device, MAX);
@@ -127,6 +135,7 @@ public final class SendBufferTest {
             assertTrue(Integer.bitCount(buffer.capacity() / SendBuffer.FLOOR) == 1
                     && buffer.capacity() % SendBuffer.FLOOR == 0, "capacity " + buffer.capacity());
         }
+
         // 64, 128, 256 KiB: doubling again to 512 KiB would pass the budget, so it waits instead.
         assertEquals(256 * 1024, buffer.capacity());
         assertEquals(256 * 1024, buffer.readableBytes());
@@ -137,13 +146,14 @@ public final class SendBufferTest {
      * array is cheap, and the flow isn't stalled for want of a whole 64 KiB.
      */
     @Test
-    public void startsSmallerWhenTheBudgetIsAlmostUsedUp() {
+    public void startsSmallerWhenTheBudgetIsAlmostUsedUpTest() {
         final BufferBudget small = new BufferBudget(MAX, 100_000L, 1024);
         final BufferBudget.Device device = small.device("carol");
         small.reserve(device, 90_000L);
         final SendBuffer buffer = new SendBuffer(small, device, MAX);
         assertEquals(10_000L, buffer.allowance());
         buffer.write(Unpooled.wrappedBuffer(new byte[10_000]));
+
         assertEquals(10_000, buffer.capacity());
         assertEquals(0L, buffer.allowance());
     }
@@ -152,7 +162,7 @@ public final class SendBufferTest {
      * Room it already has costs nothing more, so a buffer can refill it with the budget used up.
      */
     @Test
-    public void mayRefillItsOwnRoomWithTheBudgetUsedUp() {
+    public void mayRefillItsOwnRoomWithTheBudgetUsedUpTest() {
         fill(MAX);
         budget_.reserve(device_, budget_.remaining(device_));
         assertEquals(0L, buffer_.allowance(), "full, and nothing left to grow into");
@@ -161,7 +171,7 @@ public final class SendBufferTest {
     }
 
     @Test
-    public void neverHoldsMoreThanItsLimit() {
+    public void neverHoldsMoreThanItsLimitTest() {
         fill(MAX);
         assertEquals(0L, buffer_.allowance());
         assertTrue(buffer_.capacity() <= MAX);
@@ -171,11 +181,12 @@ public final class SendBufferTest {
      * Data stays in order through acknowledgements, shrinking and growing.
      */
     @Test
-    public void keepsTheUnacknowledgedDataInOrder() {
+    public void keepsTheUnacknowledgedDataInOrderTest() {
         final byte[] data = new byte[300_000];
         for (int i = 0; i < data.length; i++) {
             data[i] = (byte) (i * 31);
         }
+
         buffer_.write(Unpooled.wrappedBuffer(data, 0, 200_000));
         buffer_.acknowledge(180_000);
         buffer_.write(Unpooled.wrappedBuffer(data, 200_000, 100_000));
@@ -183,6 +194,7 @@ public final class SendBufferTest {
         buffer_.getBytes(500, out, 0, out.length);
         assertArrayEquals(Arrays.copyOfRange(data, 180_500, 181_500), out);
         buffer_.getBytes(119_000, out, 0, out.length);
+
         assertArrayEquals(Arrays.copyOfRange(data, 299_000, 300_000), out);
     }
 
@@ -190,11 +202,12 @@ public final class SendBufferTest {
      * Data that wraps around the end of the array reads back in order, and survives a resize.
      */
     @Test
-    public void readsAcrossTheWrap() {
+    public void readsAcrossTheWrapTest() {
         final byte[] data = new byte[100_000];
         for (int i = 0; i < data.length; i++) {
             data[i] = (byte) (i * 7 + 3);
         }
+
         buffer_.write(Unpooled.wrappedBuffer(data, 0, 60_000));
         buffer_.acknowledge(50_000);
         // 10,000 bytes held from offset 50,000 of a 64 KiB array: the next 30,000 wrap around.
@@ -219,13 +232,14 @@ public final class SendBufferTest {
      * a megabyte per read, about 190 times slower than this with 2,920-byte ACKs.
      */
     @Test
-    public void heldFullMovesNothing() {
+    public void heldFullMovesNothingTest() {
         fill(MAX);
         final long copied = buffer_.bytesCopied();
         for (int i = 0; i < 10_000; i++) {
             buffer_.acknowledge(2_920);
             buffer_.write(Unpooled.wrappedBuffer(new byte[(int) Math.min(2_920L, buffer_.allowance())]));
         }
+
         assertEquals(MAX, buffer_.readableBytes());
         assertEquals(MAX, buffer_.capacity());
         assertEquals(copied, buffer_.bytesCopied(), "bytes moved to make room");
@@ -239,13 +253,14 @@ public final class SendBufferTest {
      * back once acknowledged.
      */
     @Test
-    public void bytesPastTheAllowanceCopyLittle() {
+    public void bytesPastTheAllowanceCopyLittleTest() {
         fill(MAX);
         assertEquals(0L, buffer_.allowance());
         final long copied = buffer_.bytesCopied();
         for (int i = 0; i < 1_000; i++) {
             buffer_.write(Unpooled.wrappedBuffer(new byte[] {(byte) i}));
         }
+
         assertEquals(MAX + 1_000, buffer_.readableBytes());
         assertTrue(buffer_.bytesCopied() - copied <= 2L * MAX + 1, "copied " + (buffer_.bytesCopied() - copied));
         assertEquals(2 * (MAX + 1), buffer_.capacity(), "grown by a byte, then doubled");
@@ -255,6 +270,7 @@ public final class SendBufferTest {
         for (int i = 0; i < tail.length; i++) {
             assertEquals((byte) i, tail[i], "in order");
         }
+
         buffer_.acknowledge(MAX + 1_000);
         assertEquals(SendBuffer.FLOOR, buffer_.capacity());
     }
@@ -265,13 +281,14 @@ public final class SendBufferTest {
      * the buffer. Doubling it instead, an empty one to 64 KiB, overshot each device's share.
      */
     @Test
-    public void byteLostToARaceOvershootsByOnlyThatByte() {
+    public void byteLostToARaceOvershootsByOnlyThatByteTest() {
         budget_.reserve(device_, 16L * MAX);
         assertEquals(0L, buffer_.allowance(), "the device's share is used up");
         buffer_.write(Unpooled.wrappedBuffer(new byte[1]));
         assertEquals(1, buffer_.capacity());
         assertEquals(16L * MAX + 1, device_.getBuffered());
         buffer_.acknowledge(1);
+
         budget_.release(device_, 16L * MAX);
 
         fill(MAX);
@@ -285,18 +302,19 @@ public final class SendBufferTest {
      * about 1.4 bytes for each byte that passes through, a constant, never a megabyte per read.
      */
     @Test
-    public void fillingAndDrainingCopiesLittle() {
+    public void fillingAndDrainingCopiesLittleTest() {
         for (int i = 0; i < 10; i++) {
             fill(MAX);
             while (buffer_.readableBytes() > 0) {
                 buffer_.acknowledge(2_920);
             }
         }
+
         assertTrue(buffer_.bytesCopied() <= 2L * 10L * MAX, "copied " + buffer_.bytesCopied());
     }
 
     @Test
-    public void releaseGivesBackEverythingOnce() {
+    public void releaseGivesBackEverythingOnceTest() {
         fill(READ * 3);
         buffer_.release();
         buffer_.trim();

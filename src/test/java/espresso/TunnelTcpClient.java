@@ -51,9 +51,9 @@ final class TunnelTcpClient {
     private final int serverPort_;
 
     private final int windowScale_;
-    private int mss_ = 1360;
+    private int mss_;
 
-    private int sndNxt_ = Bytes.randomInt();
+    private int sndNxt_;
     private TcpSegment synAck_;
     private int rcvNxt_;
     private boolean finReceived_;
@@ -77,6 +77,9 @@ final class TunnelTcpClient {
             final int server,
             final int serverPort,
             final int windowScale) {
+        mss_ = 1360;
+        sndNxt_ = Bytes.randomInt();
+
         phone_ = phone;
         client_ = client;
         clientPort_ = clientPort;
@@ -101,6 +104,7 @@ final class TunnelTcpClient {
         if (synAck.has(TcpSegment.RST) || !synAck.has(TcpSegment.SYN) || synAck.acknowledgment() != sndNxt_) {
             throw new IOException("Connection refused");
         }
+
         assertTrue(synAck.mss() > 0, "SYN-ACK must carry an MSS option");
         rcvNxt_ = synAck.sequence() + 1;
         synAck_ = synAck;
@@ -125,14 +129,17 @@ final class TunnelTcpClient {
                 received.writeBytes(segment.payload());
                 rcvNxt_ += segment.payload().length;
             }
+
             if (segment.has(TcpSegment.FIN) && segment.sequence() + segment.payload().length == rcvNxt_) {
                 rcvNxt_++;
                 finReceived_ = true;
             }
+
             if (segment.payload().length > 0 || segment.has(TcpSegment.FIN)) {
                 sendSegment(TcpSegment.ACK, new byte[0], -1);
             }
         }
+
         return received.toByteArray();
     }
 
@@ -142,8 +149,8 @@ final class TunnelTcpClient {
     /* package */ interface Loss {
 
         boolean lost(
-                int arrival,
-                int sequence);
+                final int arrival,
+                final int sequence);
 
     }
 
@@ -165,6 +172,7 @@ final class TunnelTcpClient {
             if (segment.payload().length == 0 || lost.lost(arrivals++, segment.sequence())) {
                 continue;
             }
+
             held.put(segment.sequence(), segment.payload());
             boolean progressed = true;
             while (progressed) {
@@ -183,8 +191,10 @@ final class TunnelTcpClient {
                     }
                 }
             }
+
             sendSegment(TcpSegment.ACK, new byte[0], -1);
         }
+
         return received.toByteArray();
     }
 
@@ -225,24 +235,18 @@ final class TunnelTcpClient {
                     pause();
                 }
             }
+
             if (segment.has(TcpSegment.FIN) && segment.sequence() + segment.payload().length == rcvNxt_) {
                 rcvNxt_++;
                 finReceived_ = true;
             }
+
             if (segment.payload().length > 0 || segment.has(TcpSegment.FIN)) {
                 sendSegment(TcpSegment.ACK, new byte[0], -1);
             }
         }
-        return received.toByteArray();
-    }
 
-    private static void pause() throws IOException {
-        try {
-            Thread.sleep(1L);
-        } catch (final InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("Interrupted", e);
-        }
+        return received.toByteArray();
     }
 
     /* package */ boolean awaitFin() throws IOException {
@@ -254,6 +258,7 @@ final class TunnelTcpClient {
                 sendSegment(TcpSegment.ACK, new byte[0], -1);
             }
         }
+
         return true;
     }
 
@@ -265,8 +270,7 @@ final class TunnelTcpClient {
             final int offset,
             final int flags,
             final byte[] payload) throws IOException {
-        phone_.sendPacket(TcpSegment.build(client_, clientPort_, server_, serverPort_, sndNxt_ + offset, rcvNxt_,
-                flags, 65_535, -1, payload, 1));
+        phone_.sendPacket(TcpSegment.build(toServer(-1, -1), sndNxt_ + offset, rcvNxt_, flags, 65_535, payload, 1));
     }
 
     /**
@@ -283,18 +287,6 @@ final class TunnelTcpClient {
 
     /* package */ TcpSegment getSynAck() {
         return synAck_;
-    }
-
-    /**
-     * What {@link #collect} saw.
-     *
-     * @param bytes the in-order bytes received
-     * @param last the last segment seen, or null
-     */
-    /* package */ record Collected(
-            long bytes,
-            TcpSegment last) {
-
     }
 
     /**
@@ -319,6 +311,7 @@ final class TunnelTcpClient {
         } finally {
             phone_.setTimeout(5_000);
         }
+
         return new Collected(bytes, last);
     }
 
@@ -328,13 +321,33 @@ final class TunnelTcpClient {
      */
     /* package */ void ackWithWindow(
             final int windowField) throws IOException {
-        phone_.sendPacket(TcpSegment.build(client_, clientPort_, server_, serverPort_, sndNxt_, rcvNxt_,
-                TcpSegment.ACK, windowField, -1, new byte[0], 1));
+        phone_.sendPacket(TcpSegment.build(toServer(-1, -1), sndNxt_, rcvNxt_, TcpSegment.ACK, windowField, new byte[0],
+                1));
+    }
+
+    private static void pause() throws IOException {
+        try {
+            Thread.sleep(1L);
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted", e);
+        }
+    }
+
+    /**
+     * What {@link #collect} saw.
+     *
+     * <p>{@code bytes}: the in-order bytes received. {@code last}: the last segment seen, or null.
+     */
+    /* package */ record Collected(
+            long bytes,
+            TcpSegment last) {
+
     }
 
     private void sendSyn() throws IOException {
-        phone_.sendPacket(TcpSegment.build(client_, clientPort_, server_, serverPort_, sndNxt_, 0, TcpSegment.SYN,
-                65_535, mss_, windowScale_, 0, null, 1));
+        phone_.sendPacket(TcpSegment.build(toServer(mss_, windowScale_), sndNxt_, 0, TcpSegment.SYN, 65_535, 0, null,
+                1));
     }
 
     private TcpSegment next() throws IOException {
@@ -344,6 +357,7 @@ final class TunnelTcpClient {
             if (ip.protocol() != Ipv4.PROTOCOL_TCP) {
                 continue;
             }
+
             final TcpSegment segment = TcpSegment.parse(packet, ip);
             if (segment.destinationPort() == clientPort_) {
                 return segment;
@@ -355,8 +369,13 @@ final class TunnelTcpClient {
             final int flags,
             final byte[] payload,
             final int mss) throws IOException {
-        phone_.sendPacket(TcpSegment.build(client_, clientPort_, server_, serverPort_, sndNxt_, rcvNxt_, flags,
-                65_535, mss, payload, 1));
+        phone_.sendPacket(TcpSegment.build(toServer(mss, -1), sndNxt_, rcvNxt_, flags, 65_535, payload, 1));
+    }
+
+    private TcpSegment.Template toServer(
+            final int mss,
+            final int windowScale) {
+        return new TcpSegment.Template(client_, clientPort_, server_, serverPort_, mss, windowScale);
     }
 
 }

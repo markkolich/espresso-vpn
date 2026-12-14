@@ -48,11 +48,13 @@ public final class RekeyLimiter {
     // How far ahead of now an identity's next allowance may be and still let it rekey.
     private final long toleranceMillis_;
     // When each identity has its next allowance: each rekey moves it on by one interval.
-    private final Map<String, Long> next_ = Maps.newHashMap();
+    private final Map<String, Long> next_;
 
     public RekeyLimiter(
             final int burst,
             final long intervalMillis) {
+        next_ = Maps.newHashMap();
+
         intervalMillis_ = intervalMillis;
         toleranceMillis_ = (burst - 1L) * intervalMillis;
     }
@@ -67,6 +69,7 @@ public final class RekeyLimiter {
         if (next - now > toleranceMillis_) {
             return false;
         }
+
         next_.put(identity, next + intervalMillis_);
         return true;
     }

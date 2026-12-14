@@ -65,7 +65,7 @@ public final class WindowScalingEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void windowsAreScaledBothWays() throws Exception {
+    public void windowsAreScaledBothWaysTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("alice", "alice-test-key-0123456789abcdef");
             final TunnelTcpClient flow = new TunnelTcpClient(phone, phone.getVirtualIp(), 45000, GATEWAY, 53,
@@ -90,7 +90,7 @@ public final class WindowScalingEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void clientsWithoutTheOptionAreNotScaled() throws Exception {
+    public void clientsWithoutTheOptionAreNotScaledTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("bob@example.com", "bob-test-key-0123456789abcdef");
             final TunnelTcpClient flow = new TunnelTcpClient(phone, phone.getVirtualIp(), 45001, GATEWAY, 53);

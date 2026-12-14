@@ -41,8 +41,8 @@ public final class TrafficHistory {
     public static final long BUCKET_MILLIS = 60_000L;
     public static final int BUCKETS = 24 * 60;
 
-    private final long[] received_ = new long[BUCKETS];
-    private final long[] sent_ = new long[BUCKETS];
+    private final long[] received_;
+    private final long[] sent_;
 
     /**
      * The absolute bucket ({@code now / BUCKET_MILLIS}) the newest slot holds.
@@ -52,9 +52,8 @@ public final class TrafficHistory {
     /**
      * The buckets oldest first, the last one being the current minute so far.
      *
-     * @param bucketMillis each bucket's width
-     * @param received bytes received from the client in each bucket
-     * @param sent bytes sent to the client in each bucket
+     * <p>{@code bucketMillis}: each bucket's width. {@code received}: bytes received from the
+     * client in each bucket. {@code sent}: bytes sent to the client in each bucket.
      */
     public record Snapshot(
             long bucketMillis,
@@ -65,6 +64,9 @@ public final class TrafficHistory {
 
     public TrafficHistory(
             final long now) {
+        received_ = new long[BUCKETS];
+        sent_ = new long[BUCKETS];
+
         newest_ = Math.floorDiv(now, BUCKET_MILLIS);
     }
 
@@ -87,6 +89,7 @@ public final class TrafficHistory {
             received.add(received_[slot(bucket)]);
             sent.add(sent_[slot(bucket)]);
         }
+
         return new Snapshot(BUCKET_MILLIS, received.build(), sent.build());
     }
 
@@ -117,6 +120,7 @@ public final class TrafficHistory {
         if (values == null || values.size() != BUCKETS || ring.length != BUCKETS) {
             return;
         }
+
         for (int i = 0; i < BUCKETS; i++) {
             final long bucket = newest - elapsedBuckets - (BUCKETS - 1 - i);
             if (bucket > newest - BUCKETS && bucket <= newest) {
@@ -134,11 +138,13 @@ public final class TrafficHistory {
         if (bucket <= newest_) {
             return;
         }
+
         final long skipped = Math.min(bucket - newest_, BUCKETS);
         for (long b = bucket - skipped + 1; b <= bucket; b++) {
             received_[slot(b)] = 0L;
             sent_[slot(b)] = 0L;
         }
+
         newest_ = bucket;
     }
 

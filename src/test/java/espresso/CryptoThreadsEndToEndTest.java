@@ -71,7 +71,7 @@ public final class CryptoThreadsEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void twoDevicesStreamThroughCryptoThreads() throws Exception {
+    public void twoDevicesStreamThroughCryptoThreadsTest() throws Exception {
         try (TestIkeInitiator alice = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
                 TestIkeInitiator bob = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             alice.connect("alice", "alice-test-key-0123456789abcdef");
@@ -89,6 +89,7 @@ public final class CryptoThreadsEndToEndTest extends AbstractEndToEndTest {
             // Both in flight together, then each echoed back whole and in order.
             aliceTcp.send(aliceData);
             bobTcp.send(bobData);
+
             assertArrayEquals(aliceData, aliceTcp.read(aliceData.length));
             assertArrayEquals(bobData, bobTcp.read(bobData.length));
             aliceTcp.close();
@@ -115,6 +116,7 @@ public final class CryptoThreadsEndToEndTest extends AbstractEndToEndTest {
         for (int i = 0; i < data.length; i++) {
             data[i] = (byte) (i * seed + (i >>> 8));
         }
+
         return data;
     }
 

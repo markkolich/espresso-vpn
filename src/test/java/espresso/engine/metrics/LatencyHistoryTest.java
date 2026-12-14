@@ -39,7 +39,7 @@ public final class LatencyHistoryTest {
     private static final long MINUTE = TrafficHistory.BUCKET_MILLIS;
 
     @Test
-    public void keepsEachMinutesLowestRoundTrip() {
+    public void keepsEachMinutesLowestRoundTripTest() {
         final LatencyHistory history = new LatencyHistory(0L);
         history.add(1_000L, 42_000L);
         history.add(2_000L, 38_500L);
@@ -50,7 +50,7 @@ public final class LatencyHistoryTest {
     }
 
     @Test
-    public void minutesWithoutTrafficHaveNone() {
+    public void minutesWithoutTrafficHaveNoneTest() {
         final LatencyHistory history = new LatencyHistory(0L);
         history.add(0L, 5_000L);
         history.add(3 * MINUTE, 7_000L);
@@ -64,7 +64,7 @@ public final class LatencyHistoryTest {
     }
 
     @Test
-    public void everythingRollsOffAfterADay() {
+    public void everythingRollsOffAfterADayTest() {
         final LatencyHistory history = new LatencyHistory(0L);
         history.add(0L, 5_000L);
         final LatencyHistory.Snapshot snapshot = history.snapshot(TrafficHistory.BUCKETS * MINUTE);
@@ -73,7 +73,7 @@ public final class LatencyHistoryTest {
     }
 
     @Test
-    public void recentIsTheLowestOfTheLastFewMinutes() {
+    public void recentIsTheLowestOfTheLastFewMinutesTest() {
         final LatencyHistory history = new LatencyHistory(0L);
         history.add(0L, 1_000L);
         history.add(10 * MINUTE, 9_000L);

@@ -50,8 +50,8 @@ import java.util.Optional;
 /**
  * What Espresso keeps across restarts, in one JSON file in {@code espresso.state.dir}: each
  * device's activity (totals, the 24-hour histories, its log and refused packets), the log of
- * unknown identities, and the last 24 hours' peak rates, as of {@link Snapshot#savedAt}. As
- * Kona's: readable with cat, less or jq, times ISO 8601; {@link Activity.Saved} as Jackson writes
+ * unknown identities, and the last 24 hours' peak rates, as of {@link Snapshot#savedAt}.
+ * Readable with cat, less or jq, times ISO 8601; {@link Activity.Saved} as Jackson writes
  * it (the same as {@code /api/v1/clients/{id}/activity} writes each device's). Objects are
  * indented; arrays (1,440 minutes each) stay on one line each.
  *
@@ -90,8 +90,8 @@ public final class StateFile {
     /**
      * Everything kept, as it was when saved.
      *
-     * @param savedAt when, by the wall clock: what's restored is moved on by the time since
-     * @param activity the devices' activity
+     * <p>{@code savedAt}: when, by the wall clock: what's restored is moved on by the time since.
+     * {@code activity}: the devices' activity.
      */
     public record Snapshot(
             Instant savedAt,
@@ -122,6 +122,7 @@ public final class StateFile {
                 Files.createDirectories(dir);
             }
         }
+
         final Path temp = dir.resolve(TEMP_NAME);
         Files.deleteIfExists(temp);
         if (posix) {
@@ -129,6 +130,7 @@ public final class StateFile {
         } else {
             Files.createFile(temp);
         }
+
         final FileJson json = new FileJson(FORMAT, VERSION, snapshot.savedAt(), snapshot.activity());
         Files.write(temp, WRITER.writeValueAsBytes(json), StandardOpenOption.WRITE,
                 StandardOpenOption.TRUNCATE_EXISTING);
@@ -147,20 +149,25 @@ public final class StateFile {
         if (!Files.isRegularFile(file)) {
             return Optional.empty();
         }
+
         final long size = Files.size(file);
         if (size > MAX_BYTES) {
             throw new IOException("A state file of " + size + " bytes");
         }
+
         final FileJson json = MAPPER.readValue(file.toFile(), FileJson.class);
         if (!FORMAT.equals(json.format())) {
             throw new IOException("Not an Espresso state file");
         }
+
         if (json.version() != VERSION) {
             throw new IOException("A state file of version " + json.version() + ", not " + VERSION);
         }
+
         if (json.savedAt() == null || json.activity() == null) {
             throw new IOException("A state file with nothing in it");
         }
+
         return Optional.of(new Snapshot(json.savedAt(), json.activity()));
     }
 

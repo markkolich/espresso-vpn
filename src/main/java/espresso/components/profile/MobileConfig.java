@@ -49,19 +49,17 @@ import java.util.UUID;
  *
  * <p>The profile contains the key in clear text: treat the file like a password.
  *
- * @param displayName the VPN's name in Settings
- * @param remoteAddress the DNS name or address the device connects to
- * @param serverId the server's IKE identity (RemoteIdentifier)
- * @param clientId the device's IKE identity (LocalIdentifier)
- * @param psk the device's pre-shared key
- * @param encryption the EncryptionAlgorithm for the IKE and Child SAs, "ChaCha20Poly1305" or "AES-256-GCM"
- * @param onDemand whether to turn on Connect On Demand, connecting always
- * @param deadPeerDetectionRate the DeadPeerDetectionRate: "None", "Low", "Medium" or "High"
- * @param killSwitch whether all traffic must go through the tunnel, or nowhere
- * @param killSwitchAllowLan with the kill switch, whether local network traffic may bypass it
- * @param ppk the device's post-quantum preshared key (RFC 8784, iOS 18+), or null for none;
- *     its identifier is the client id
- * @param ppkMandatory with a PPK, whether the device must use it (PPKMandatory)
+ * <p>{@code displayName}: the VPN's name in Settings. {@code remoteAddress}: the DNS name or
+ * address the device connects to. {@code serverId}: the server's IKE identity (RemoteIdentifier).
+ * {@code clientId}: the device's IKE identity (LocalIdentifier). {@code psk}: the device's
+ * pre-shared key. {@code encryption}: the EncryptionAlgorithm for the IKE and Child SAs,
+ * "ChaCha20Poly1305" or "AES-256-GCM". {@code onDemand}: whether to turn on Connect On Demand,
+ * connecting always. {@code deadPeerDetectionRate}: the DeadPeerDetectionRate: "None", "Low",
+ * "Medium" or "High". {@code killSwitch}: whether all traffic must go through the tunnel, or
+ * nowhere. {@code killSwitchAllowLan}: with the kill switch, whether local network traffic may
+ * bypass it. {@code ppk}: the device's post-quantum preshared key (RFC 8784, iOS 18+), or null for
+ * none; its identifier is the client id. {@code ppkMandatory}: with a PPK, whether the device must
+ * use it (PPKMandatory).
  */
 public record MobileConfig(
         String displayName,
@@ -114,12 +112,14 @@ public record MobileConfig(
                   </array>"""
                 : """
                   <key>OnDemandEnabled</key><integer>0</integer>""";
+        final int excludeLocalNetworks = killSwitchAllowLan ? 1 : 0;
         final String killSwitchKeys = killSwitch
                 ? """
                   <key>IncludeAllNetworks</key><integer>1</integer>
-                  <key>ExcludeLocalNetworks</key><integer>%d</integer>""".formatted(killSwitchAllowLan ? 1 : 0)
+                  <key>ExcludeLocalNetworks</key><integer>%d</integer>""".formatted(excludeLocalNetworks)
                 : """
                   <key>IncludeAllNetworks</key><integer>0</integer>""";
+
         return """
                 <?xml version="1.0" encoding="UTF-8"?>
                 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -189,6 +189,7 @@ public record MobileConfig(
         if (ppk == null) {
             return "";
         }
+
         return """
 
                 <key>PPK</key><data>%s</data>

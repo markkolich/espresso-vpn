@@ -87,6 +87,9 @@ public final class Charts {
      */
     private static final double LATENCY_HEADROOM = 1.25;
 
+    private Charts() {
+    }
+
     /**
      * Traffic down (to the device) and up over the last 24 hours.
      */
@@ -113,8 +116,8 @@ public final class Charts {
      * to the device and to the internet, both on one scale of their own: where the two lines part
      * shows which half of the path is slow.
      *
-     * @param latency the device's round trips, or null for no latency lines
-     * @param internet the round trips to the internet, or null for no such line
+     * <p>{@code latency}: the device's round trips, or null for no latency lines. {@code internet}:
+     * the round trips to the internet, or null for no such line.
      */
     /* package */ static View.Sparkline chart(
             final TrafficHistory.Snapshot traffic,
@@ -131,6 +134,7 @@ public final class Charts {
             totalDown += down[i];
             totalUp += up[i];
         }
+
         // The peak rate comes from the per-minute history, the finest there is: averaged over a whole
         // chart point, a minute's burst would read as a fraction of what it was.
         final long busiestMinute = Math.max(max(traffic.sent()), max(traffic.received()));
@@ -146,6 +150,7 @@ public final class Charts {
         final long[] lowest = latency != null ? lowestPerPoint(latency, chart.points()) : new long[0];
         final long[] lowestInternet = internet != null ? lowestPerPoint(internet, chart.points()) : new long[0];
         final long highest = Math.max(highest(lowest), highest(lowestInternet));
+
         return new View.Sparkline(points(down, peak, chart), points(up, peak, chart),
                 latencyLine(lowest, highest, chart), latencyLine(lowestInternet, highest, chart), summary, peakRate);
     }
@@ -170,6 +175,7 @@ public final class Charts {
         if (total == 0L) {
             return ImmutableList.of();
         }
+
         return Arrays.stream(Protocol.values())
                 .filter(p -> mix.day(p.ordinal()) > 0L)
                 .sorted(Comparator.comparingLong((Protocol p) -> mix.day(p.ordinal())).reversed())
@@ -199,6 +205,7 @@ public final class Charts {
                 worst = Math.max(worst, (double) resent[i] / sent[i]);
             }
         }
+
         final double scale = Math.max(worst, MIN_LOSS_SCALE);
         final double height = chart.height() - 2.0;
         final double step = (double) chart.width() / (chart.points() - 1);
@@ -209,9 +216,11 @@ public final class Charts {
                 if (!bars.isEmpty()) {
                     bars.append(' ');
                 }
+
                 bars.append(String.format(Locale.US, "M%.1f,%.1f V%.1f", i * step, 1.0 + height, y));
             }
         }
+
         final long daySent = segments.day(Activity.SEGMENTS);
         final long dayResent = segments.day(Activity.RETRANSMITTED);
         final String summary;
@@ -224,6 +233,7 @@ public final class Charts {
             summary = retransmitted(daySent, dayResent) + " resent in the last 24 hours; worst " + minutes
                     + " minutes " + Formats.percent(worst);
         }
+
         return new View.LossChart(bars.toString(), summary);
     }
 
@@ -243,6 +253,7 @@ public final class Charts {
             final int point = Math.min(chart.points() - 1, i / perPoint);
             mostOpen[point] = Math.max(mostOpen[point], open.peaks().get(i));
         }
+
         final double[] openedPerMinute = Arrays.stream(openedPerPoint).mapToDouble(n -> (double) n / perPoint)
                 .toArray();
         final double scale = Math.max(1.0, Math.max(Arrays.stream(mostOpen).max().orElse(0L),
@@ -255,20 +266,24 @@ public final class Charts {
             if (i > 0) {
                 line.append(' ');
             }
+
             line.append(String.format(Locale.US, "%.1f,%.1f", i * step, 1.0 + height - mostOpen[i] * height / scale));
             if (openedPerMinute[i] > 0.0) {
                 if (!bars.isEmpty()) {
                     bars.append(' ');
                 }
+
                 bars.append(String.format(Locale.US, "M%.1f,%.1f V%.1f", i * step, 1.0 + height,
                         1.0 + height - openedPerMinute[i] * height / scale));
             }
         }
+
         final long peakOpen = open.peaks().stream().mapToLong(Long::longValue).max().orElse(0L);
         final long busiest = max(openedMinutes);
         final long day = opened.day(0);
         final String summary = open.current() + " open now, at most " + peakOpen + " at once; " + day
                 + " opened in the last 24 hours" + (busiest > 0 ? ", " + busiest + " in the busiest minute" : "");
+
         return new View.ConnectionsChart(line.toString(), bars.toString(), summary);
     }
 
@@ -280,6 +295,36 @@ public final class Charts {
             final View.Chart chart) {
         final long[] lowest = lowestPerPoint(latency, chart.points());
         return latencyLine(lowest, highest(lowest), chart);
+    }
+
+    /**
+     * The median of the per-minute lowest round trips: what the device's latency usually is.
+     */
+    /* package */ static OptionalLong typical(
+            final LatencyHistory.Snapshot latency) {
+        final long[] measured = latency.lowestMicros().stream()
+                .mapToLong(Long::longValue)
+                .filter(micros -> micros != LatencyHistory.NONE)
+                .sorted()
+                .toArray();
+        return measured.length == 0 ? OptionalLong.empty() : OptionalLong.of(measured[measured.length / 2]);
+    }
+
+    /**
+     * Every device's traffic together, minute by minute.
+     */
+    /* package */ static TrafficHistory.Snapshot combine(
+            final List<TrafficHistory.Snapshot> snapshots) {
+        final long[] sent = new long[TrafficHistory.BUCKETS];
+        final long[] received = new long[TrafficHistory.BUCKETS];
+        for (final TrafficHistory.Snapshot snapshot : snapshots) {
+            for (int i = 0; i < TrafficHistory.BUCKETS; i++) {
+                sent[i] += snapshot.sent().get(i);
+                received[i] += snapshot.received().get(i);
+            }
+        }
+
+        return new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, Longs.asList(received), Longs.asList(sent));
     }
 
     /**
@@ -299,6 +344,7 @@ public final class Charts {
                 lowest[point] = micros;
             }
         }
+
         return lowest;
     }
 
@@ -318,6 +364,7 @@ public final class Charts {
         if (highest == LatencyHistory.NONE || Arrays.stream(lowest).allMatch(micros -> micros == LatencyHistory.NONE)) {
             return "";
         }
+
         final double height = chart.height() - 2.0;
         final double scale = Math.max(1L, highest) * LATENCY_HEADROOM;
         final double step = (double) chart.width() / (lowest.length - 1);
@@ -328,50 +375,24 @@ public final class Charts {
                 drawing = false;
                 continue;
             }
+
             final double y = 1.0 + height - lowest[i] * height / scale;
             final String xy = String.format(Locale.US, "%.1f,%.1f", i * step, y);
             if (!sb.isEmpty()) {
                 sb.append(' ');
             }
+
             // A point on its own is a zero-length segment, which the round line cap draws as a dot.
             sb.append(drawing ? "L" : "M").append(xy).append(drawing ? "" : " L" + xy);
             drawing = true;
         }
-        return sb.toString();
-    }
 
-    /**
-     * The median of the per-minute lowest round trips: what the device's latency usually is.
-     */
-    /* package */ static OptionalLong typical(
-            final LatencyHistory.Snapshot latency) {
-        final long[] measured = latency.lowestMicros().stream()
-                .mapToLong(Long::longValue)
-                .filter(micros -> micros != LatencyHistory.NONE)
-                .sorted()
-                .toArray();
-        return measured.length == 0 ? OptionalLong.empty() : OptionalLong.of(measured[measured.length / 2]);
+        return sb.toString();
     }
 
     private static long max(
             final List<Long> values) {
         return values.stream().mapToLong(Long::longValue).max().orElse(0L);
-    }
-
-    /**
-     * Every device's traffic together, minute by minute.
-     */
-    /* package */ static TrafficHistory.Snapshot combine(
-            final List<TrafficHistory.Snapshot> snapshots) {
-        final long[] sent = new long[TrafficHistory.BUCKETS];
-        final long[] received = new long[TrafficHistory.BUCKETS];
-        for (final TrafficHistory.Snapshot snapshot : snapshots) {
-            for (int i = 0; i < TrafficHistory.BUCKETS; i++) {
-                sent[i] += snapshot.sent().get(i);
-                received[i] += snapshot.received().get(i);
-            }
-        }
-        return new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, Longs.asList(received), Longs.asList(sent));
     }
 
     private static long[] downsample(
@@ -382,6 +403,7 @@ public final class Charts {
         for (int i = 0; i < buckets.size(); i++) {
             points[Math.min(count - 1, i / perPoint)] += buckets.get(i);
         }
+
         return points;
     }
 
@@ -398,12 +420,11 @@ public final class Charts {
             if (i > 0) {
                 sb.append(' ');
             }
+
             sb.append(String.format(Locale.US, "%.1f,%.1f", i * step, y));
         }
-        return sb.toString();
-    }
 
-    private Charts() {
+        return sb.toString();
     }
 
 }

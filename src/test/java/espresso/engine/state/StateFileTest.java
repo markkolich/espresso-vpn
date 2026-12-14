@@ -51,6 +51,72 @@ public final class StateFileTest {
 
     private static final Instant SAVED = Instant.parse("2026-11-29T23:00:00Z");
 
+    @Test
+    public void readsBackWhatItWroteTest(
+            @TempDir final Path dir) throws Exception {
+        final StateFile.Snapshot written = snapshot();
+        final Path state = dir.resolve("espresso");
+        StateFile.write(state, written);
+        final StateFile.Snapshot read = StateFile.read(state).orElseThrow();
+        assertEquals(SAVED, read.savedAt());
+        assertEquals(written.activity(), read.activity());
+    }
+
+    @Test
+    public void writesJsonToReadWithCatOrJqTest(
+            @TempDir final Path dir) throws Exception {
+        StateFile.write(dir, snapshot());
+        final String json = Files.readString(dir.resolve(StateFile.FILE_NAME));
+        assertTrue(json.startsWith("{\n  \"format\" : \"espresso-state\",\n  \"version\" : 1,"), json);
+        assertTrue(json.contains("\"savedAt\" : \"2026-11-29T23:00:00Z\""));
+        assertTrue(json.contains("\"id\" : \"foo\""));
+        assertTrue(json.contains("\"kind\" : \"AUTH_FAILED\""));
+    }
+
+    @Test
+    public void keepsWhereDevicesConnectedFromToItselfTest(
+            @TempDir final Path dir) throws Exception {
+        final Path state = dir.resolve("espresso");
+        StateFile.write(state, snapshot());
+        if (Files.getFileStore(dir).supportsFileAttributeView("posix")) {
+            assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(state)));
+            assertEquals("rw-------", PosixFilePermissions.toString(
+                    Files.getPosixFilePermissions(state.resolve(StateFile.FILE_NAME))));
+        }
+
+        StateFile.write(state, snapshot());
+        try (var files = Files.list(state)) {
+            assertEquals(1L, files.count(), "no temporary file left behind");
+        }
+    }
+
+    @Test
+    public void findsNothingWhereNothingWasSavedTest(
+            @TempDir final Path dir) throws Exception {
+        assertFalse(StateFile.read(dir).isPresent());
+        assertFalse(StateFile.read(dir.resolve("missing")).isPresent());
+    }
+
+    @Test
+    public void refusesAFileItDidntWriteOrOfAnotherVersionTest(
+            @TempDir final Path dir) throws Exception {
+        final Path file = dir.resolve(StateFile.FILE_NAME);
+        Files.writeString(file, "foobar");
+        assertThrows(IOException.class, () -> StateFile.read(dir));
+        Files.writeString(file, "{\"format\": \"foobar-state\", \"version\": 1}");
+        assertThrows(IOException.class, () -> StateFile.read(dir));
+
+        StateFile.write(dir, snapshot());
+        Files.writeString(file, Files.readString(file).replace("\"version\" : 1", "\"version\" : 99"));
+        final IOException e = assertThrows(IOException.class, () -> StateFile.read(dir));
+        assertTrue(e.getMessage().contains("version 99"), e.getMessage());
+
+        StateFile.write(dir, snapshot());
+        final String whole = Files.readString(file);
+        Files.writeString(file, whole.substring(0, whole.length() / 2));
+        assertThrows(IOException.class, () -> StateFile.read(dir));
+    }
+
     private static StateFile.Snapshot snapshot() {
         final Activity activity = new Activity(ImmutableList.of("foo", "bar"), new Scheduler() {
             @Override
@@ -71,72 +137,8 @@ public final class StateFileTest {
                 "multicast"));
         activity.authenticationFailed("foo", new InetSocketAddress("192.0.2.7", 4500));
         activity.authenticationFailed("mallory", new InetSocketAddress("192.0.2.8", 500));
+
         return new StateFile.Snapshot(SAVED, activity.save());
-    }
-
-    @Test
-    public void readsBackWhatItWrote(
-            @TempDir final Path dir) throws Exception {
-        final StateFile.Snapshot written = snapshot();
-        final Path state = dir.resolve("espresso");
-        StateFile.write(state, written);
-        final StateFile.Snapshot read = StateFile.read(state).orElseThrow();
-        assertEquals(SAVED, read.savedAt());
-        assertEquals(written.activity(), read.activity());
-    }
-
-    @Test
-    public void writesJsonToReadWithCatOrJq(
-            @TempDir final Path dir) throws Exception {
-        StateFile.write(dir, snapshot());
-        final String json = Files.readString(dir.resolve(StateFile.FILE_NAME));
-        assertTrue(json.startsWith("{\n  \"format\" : \"espresso-state\",\n  \"version\" : 1,"), json);
-        assertTrue(json.contains("\"savedAt\" : \"2026-11-29T23:00:00Z\""));
-        assertTrue(json.contains("\"id\" : \"foo\""));
-        assertTrue(json.contains("\"kind\" : \"AUTH_FAILED\""));
-    }
-
-    @Test
-    public void keepsWhereDevicesConnectedFromToItself(
-            @TempDir final Path dir) throws Exception {
-        final Path state = dir.resolve("espresso");
-        StateFile.write(state, snapshot());
-        if (Files.getFileStore(dir).supportsFileAttributeView("posix")) {
-            assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(state)));
-            assertEquals("rw-------", PosixFilePermissions.toString(
-                    Files.getPosixFilePermissions(state.resolve(StateFile.FILE_NAME))));
-        }
-        StateFile.write(state, snapshot());
-        try (var files = Files.list(state)) {
-            assertEquals(1L, files.count(), "no temporary file left behind");
-        }
-    }
-
-    @Test
-    public void findsNothingWhereNothingWasSaved(
-            @TempDir final Path dir) throws Exception {
-        assertFalse(StateFile.read(dir).isPresent());
-        assertFalse(StateFile.read(dir.resolve("missing")).isPresent());
-    }
-
-    @Test
-    public void refusesAFileItDidntWriteOrOfAnotherVersion(
-            @TempDir final Path dir) throws Exception {
-        final Path file = dir.resolve(StateFile.FILE_NAME);
-        Files.writeString(file, "foobar");
-        assertThrows(IOException.class, () -> StateFile.read(dir));
-        Files.writeString(file, "{\"format\": \"kona-state\", \"version\": 1}");
-        assertThrows(IOException.class, () -> StateFile.read(dir));
-
-        StateFile.write(dir, snapshot());
-        Files.writeString(file, Files.readString(file).replace("\"version\" : 1", "\"version\" : 99"));
-        final IOException e = assertThrows(IOException.class, () -> StateFile.read(dir));
-        assertTrue(e.getMessage().contains("version 99"), e.getMessage());
-
-        StateFile.write(dir, snapshot());
-        final String whole = Files.readString(file);
-        Files.writeString(file, whole.substring(0, whole.length() / 2));
-        assertThrows(IOException.class, () -> StateFile.read(dir));
     }
 
 }

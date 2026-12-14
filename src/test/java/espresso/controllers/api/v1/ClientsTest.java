@@ -38,7 +38,7 @@ public final class ClientsTest {
      * points its own name at the gateway (DNS rebinding) can't.
      */
     @Test
-    public void onlyRequestsAddressedByIpOrLocalhostMayDisableDevices() {
+    public void onlyRequestsAddressedByIpOrLocalhostMayDisableDevicesTest() {
         assertTrue(Clients.isAddressedByIp("10.77.0.1:8083"));
         assertTrue(Clients.isAddressedByIp("10.77.0.1"));
         assertTrue(Clients.isAddressedByIp("127.0.0.1:8080"));

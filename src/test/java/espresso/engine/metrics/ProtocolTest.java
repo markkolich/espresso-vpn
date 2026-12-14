@@ -38,7 +38,7 @@ public final class ProtocolTest {
     private static final int CLIENT_PORT = 51_000;
 
     @Test
-    public void tellsQuicFromOtherUdpByTheServersPort() {
+    public void tellsQuicFromOtherUdpByTheServersPortTest() {
         assertEquals(Protocol.QUIC, Protocol.of(udp(CLIENT_PORT, 443), true));
         assertEquals(Protocol.QUIC, Protocol.of(udp(443, CLIENT_PORT), false));
         assertEquals(Protocol.UDP, Protocol.of(udp(CLIENT_PORT, 53), true));
@@ -47,7 +47,7 @@ public final class ProtocolTest {
     }
 
     @Test
-    public void classifiesByTheIpHeader() {
+    public void classifiesByTheIpHeaderTest() {
         assertEquals(Protocol.TCP, Protocol.of(packet(Ipv4.PROTOCOL_TCP, 20), true));
         assertEquals(Protocol.OTHER, Protocol.of(packet(Ipv4.PROTOCOL_ICMP, 8), false));
         assertEquals(Protocol.OTHER, Protocol.of(new byte[3], true));
@@ -61,6 +61,7 @@ public final class ProtocolTest {
         final byte[] packet = packet(Ipv4.PROTOCOL_UDP, 8);
         ByteBuffer.wrap(packet, Ipv4.MIN_HEADER_LENGTH, 4).putShort((short) sourcePort)
                 .putShort((short) destinationPort);
+
         return packet;
     }
 
@@ -69,6 +70,7 @@ public final class ProtocolTest {
             final int payload) {
         final byte[] packet = new byte[Ipv4.MIN_HEADER_LENGTH + payload];
         Ipv4.writeHeader(packet, protocol, Ipv4.parse("10.0.0.2"), Ipv4.parse("192.0.2.1"), 1);
+
         return packet;
     }
 

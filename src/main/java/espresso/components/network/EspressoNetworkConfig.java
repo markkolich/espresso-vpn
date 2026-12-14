@@ -34,13 +34,14 @@ import com.typesafe.config.Config;
 import curacao.annotations.Component;
 import curacao.annotations.Injectable;
 import espresso.components.config.EspressoConfig;
-import espresso.exceptions.EspressoException;
 import espresso.engine.net.Cidr;
 import espresso.engine.net.Ipv4;
 import espresso.engine.net.NetStack;
+import espresso.exceptions.EspressoException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -125,15 +126,18 @@ public final class EspressoNetworkConfig implements NetworkConfig {
         } catch (final IllegalArgumentException e) {
             throw new EspressoException("'espresso.network.pool' is not a valid IPv4 CIDR", e);
         }
+
         if (pool_.prefixLength() > 29) {
             throw new EspressoException("'espresso.network.pool' must be a /29 or larger: " + pool_);
         }
+
         dnsUpstream_ = resolveDns(config.getString(DNS_PROP));
         tcpMss_ = config.getInt(TCP_MSS_PROP);
         if (tcpMss_ < MIN_MSS || tcpMss_ > MAX_MSS) {
             throw new EspressoException("'espresso.network.tcp-mss' must be between " + MIN_MSS + " and "
                     + MAX_MSS);
         }
+
         maxFlowsPerClient_ = config.getInt(MAX_FLOWS_PER_CLIENT_PROP);
         connectTimeout_ = config.getDuration(CONNECT_TIMEOUT_PROP);
         tcpIdleTimeout_ = config.getDuration(TCP_IDLE_TIMEOUT_PROP);
@@ -151,6 +155,7 @@ public final class EspressoNetworkConfig implements NetworkConfig {
             throw new EspressoException("'espresso.network.threads' must be between 1 and " + MAX_THREADS + ": "
                     + threads_);
         }
+
         nativeTransport_ = parseTransport(config.getString(TRANSPORT_PROP));
         final int processors = Runtime.getRuntime().availableProcessors();
         if (threads_ > processors) {
@@ -176,58 +181,25 @@ public final class EspressoNetworkConfig implements NetworkConfig {
             if (!forward.hasPath(FORWARD_PORT) || !forward.hasPath(FORWARD_TO)) {
                 throw new EspressoException(where + " needs a port and a to");
             }
+
             final int port = forward.getInt(FORWARD_PORT);
             if (port < 1 || port > MAX_PORT || port == DNS_PORT || port == HTTP_PORT) {
                 throw new EspressoException(where + ": port " + port + " isn't one the gateway can forward (1-65535,"
                         + " not 53 or 80)");
             }
+
             if (!ports.add(port)) {
                 throw new EspressoException(where + ": port " + port + " is forwarded twice");
             }
+
             final Set<String> clients = forward.hasPath(FORWARD_CLIENTS)
                     ? ImmutableSet.copyOf(forward.getStringList(FORWARD_CLIENTS)) : ImmutableSet.of();
             parsed.add(new NetStack.Forward(port, forwardTarget(where, forward.getString(FORWARD_TO), pool), clients,
                     forward.hasPath(FORWARD_NAME) ? forward.getString(FORWARD_NAME) : null,
                     forwardPath(where, forward), forward.hasPath(FORWARD_HTTPS) && forward.getBoolean(FORWARD_HTTPS)));
         }
+
         return parsed.build();
-    }
-
-    private static InetSocketAddress forwardTarget(
-            final String where,
-            final String to,
-            final Cidr pool) {
-        final HostAndPort hostAndPort;
-        final int address;
-        try {
-            hostAndPort = HostAndPort.fromString(to.trim());
-            address = Ipv4.parse(hostAndPort.getHost());
-        } catch (final IllegalArgumentException e) {
-            throw new EspressoException(where + ": '" + to + "' isn't an IPv4 address and port", e);
-        }
-        if (!hostAndPort.hasPort()) {
-            throw new EspressoException(where + ": '" + to + "' has no port");
-        }
-        final boolean allowed = FORWARD_TARGETS.stream().anyMatch(range -> range.contains(address))
-                && !pool.contains(address);
-        if (!allowed) {
-            throw new EspressoException(where + ": " + to + " isn't on loopback or a private network outside the VPN"
-                    + " pool, which is all a forward may go to");
-        }
-        return new InetSocketAddress(Ipv4.toInetAddress(address), hostAndPort.getPort());
-    }
-
-    private static String forwardPath(
-            final String where,
-            final Config forward) {
-        if (!forward.hasPath(FORWARD_PATH)) {
-            return null;
-        }
-        final String path = forward.getString(FORWARD_PATH).trim();
-        if (!path.startsWith("/")) {
-            throw new EspressoException(where + ": path '" + path + "' must start with /");
-        }
-        return path;
     }
 
     /**
@@ -239,6 +211,7 @@ public final class EspressoNetworkConfig implements NetworkConfig {
             throw new EspressoException("'espresso.network.routes' must list 1 to " + MAX_ROUTES
                     + " networks, e.g. [\"0.0.0.0/0\"] for everything");
         }
+
         final ImmutableList.Builder<Cidr> routes = ImmutableList.builder();
         for (final String value : values) {
             try {
@@ -247,35 +220,8 @@ public final class EspressoNetworkConfig implements NetworkConfig {
                 throw new EspressoException("'espresso.network.routes' has an invalid IPv4 CIDR: " + value, e);
             }
         }
+
         return routes.build();
-    }
-
-    private static InetSocketAddress resolveDns(
-            final String value) {
-        if (!SYSTEM_DNS.equals(value)) {
-            final HostAndPort hostAndPort = HostAndPort.fromString(value).withDefaultPort(DNS_PORT);
-            return new InetSocketAddress(Ipv4.toInetAddress(Ipv4.parse(hostAndPort.getHost())),
-                    hostAndPort.getPort());
-        }
-        final String nameserver = systemNameserver().orElseGet(() -> {
-            LOG.warn("No IPv4 nameserver in {}; forwarding DNS to {}", RESOLV_CONF, FALLBACK_DNS);
-            return FALLBACK_DNS;
-        });
-        return new InetSocketAddress(Ipv4.toInetAddress(Ipv4.parse(nameserver)), DNS_PORT);
-    }
-
-    private static Optional<String> systemNameserver() {
-        try {
-            final List<String> lines = Files.readAllLines(RESOLV_CONF, StandardCharsets.UTF_8);
-            return lines.stream()
-                    .map(String::trim)
-                    .filter(line -> line.startsWith("nameserver"))
-                    .map(line -> line.substring("nameserver".length()).trim())
-                    .filter(address -> address.matches("\\d{1,3}(\\.\\d{1,3}){3}"))
-                    .findFirst();
-        } catch (final IOException e) {
-            return Optional.empty();
-        }
     }
 
     @Override
@@ -381,6 +327,78 @@ public final class EspressoNetworkConfig implements NetworkConfig {
     @Override
     public boolean isDnsClientSubnet() {
         return dnsClientSubnet_;
+    }
+
+    private static InetSocketAddress forwardTarget(
+            final String where,
+            final String to,
+            final Cidr pool) {
+        final HostAndPort hostAndPort;
+        final int address;
+        try {
+            hostAndPort = HostAndPort.fromString(to.trim());
+            address = Ipv4.parse(hostAndPort.getHost());
+        } catch (final IllegalArgumentException e) {
+            throw new EspressoException(where + ": '" + to + "' isn't an IPv4 address and port", e);
+        }
+
+        if (!hostAndPort.hasPort()) {
+            throw new EspressoException(where + ": '" + to + "' has no port");
+        }
+
+        final boolean allowed = FORWARD_TARGETS.stream().anyMatch(range -> range.contains(address))
+                && !pool.contains(address);
+        if (!allowed) {
+            throw new EspressoException(where + ": " + to + " isn't on loopback or a private network outside the VPN"
+                    + " pool, which is all a forward may go to");
+        }
+
+        return new InetSocketAddress(Ipv4.toInetAddress(address), hostAndPort.getPort());
+    }
+
+    @Nullable
+    private static String forwardPath(
+            final String where,
+            final Config forward) {
+        if (!forward.hasPath(FORWARD_PATH)) {
+            return null;
+        }
+
+        final String path = forward.getString(FORWARD_PATH).trim();
+        if (!path.startsWith("/")) {
+            throw new EspressoException(where + ": path '" + path + "' must start with /");
+        }
+
+        return path;
+    }
+
+    private static InetSocketAddress resolveDns(
+            final String value) {
+        if (!SYSTEM_DNS.equals(value)) {
+            final HostAndPort hostAndPort = HostAndPort.fromString(value).withDefaultPort(DNS_PORT);
+            return new InetSocketAddress(Ipv4.toInetAddress(Ipv4.parse(hostAndPort.getHost())),
+                    hostAndPort.getPort());
+        }
+
+        final String nameserver = systemNameserver().orElseGet(() -> {
+            LOG.warn("No IPv4 nameserver in {}; forwarding DNS to {}", RESOLV_CONF, FALLBACK_DNS);
+            return FALLBACK_DNS;
+        });
+        return new InetSocketAddress(Ipv4.toInetAddress(Ipv4.parse(nameserver)), DNS_PORT);
+    }
+
+    private static Optional<String> systemNameserver() {
+        try {
+            final List<String> lines = Files.readAllLines(RESOLV_CONF, StandardCharsets.UTF_8);
+            return lines.stream()
+                    .map(String::trim)
+                    .filter(line -> line.startsWith("nameserver"))
+                    .map(line -> line.substring("nameserver".length()).trim())
+                    .filter(address -> address.matches("\\d{1,3}(\\.\\d{1,3}){3}"))
+                    .findFirst();
+        } catch (final IOException e) {
+            return Optional.empty();
+        }
     }
 
 }

@@ -40,7 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 public final class ViewsTest {
 
     @Test
-    public void tilesShowNowAndThePeak() {
+    public void tilesShowNowAndThePeakTest() {
         final List<View.Tile> tiles = Views.tiles(new ThroughputMeter.Snapshot(74_300_000L, 2_100_000L,
                 148_200_000L, 6_100_000L));
         assertEquals("Down now", tiles.get(0).label());
@@ -52,7 +52,7 @@ public final class ViewsTest {
     }
 
     @Test
-    public void connectionsAreBusiestFirstWithTheirNumbers() {
+    public void connectionsAreBusiestFirstWithTheirNumbersTest() {
         final NetStack.Connection quiet = new NetStack.Connection("TCP", "open", 51_000, Ipv4.parse("17.253.144.10"),
                 443, "gateway.icloud.com", NetStack.Connection.FROM_TLS, 900L, 4_000L, 5_800L, 32_000L, 30L, 0L,
                 187_000L, 4_000L);
@@ -65,7 +65,8 @@ public final class ViewsTest {
                 new VpnServer.Connections(ImmutableList.of(quiet, busy, lossy), 2, ImmutableList.of()));
         assertEquals("3 open: 1 QUIC, 2 TCP; 2 DNS lookups in flight", open.summary());
         assertEquals(ImmutableList.of("quic-51001-142.250.72.14-443", "tcp-51002-151.101.1.140-443",
-                "tcp-51000-17.253.144.10-443"), open.connections().stream().map(View.Connection::id).toList());
+                "tcp-51000-17.253.144.10-443"), open.connections().stream().map(View.Connection::id)
+                .collect(ImmutableList.toImmutableList()));
         final View.Connection first = open.connections().get(2);
         assertEquals("gateway.icloud.com", first.host());
         assertEquals("TLS", first.hostSource());

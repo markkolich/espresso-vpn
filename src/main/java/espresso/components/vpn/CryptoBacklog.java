@@ -44,12 +44,15 @@ import java.util.concurrent.atomic.AtomicLong;
     private final int maxPackets_;
     private final long maxBytes_;
 
-    private final AtomicInteger packets_ = new AtomicInteger();
-    private final AtomicLong bytes_ = new AtomicLong();
+    private final AtomicInteger packets_;
+    private final AtomicLong bytes_;
 
     /* package */ CryptoBacklog(
             final int maxPackets,
             final long maxBytes) {
+        packets_ = new AtomicInteger();
+        bytes_ = new AtomicLong();
+
         maxPackets_ = maxPackets;
         maxBytes_ = maxBytes;
     }
@@ -62,8 +65,10 @@ import java.util.concurrent.atomic.AtomicLong;
         if (packets_.get() >= maxPackets_ || bytes_.get() + length > maxBytes_) {
             return false;
         }
+
         packets_.incrementAndGet();
         bytes_.addAndGet(length);
+
         return true;
     }
 

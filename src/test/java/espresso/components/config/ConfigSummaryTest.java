@@ -28,8 +28,8 @@ package espresso.components.config;
 
 import com.google.common.collect.ImmutableList;
 import com.typesafe.config.ConfigFactory;
-import espresso.components.clients.ClientsConfig;
 import com.typesafe.config.ConfigOriginFactory;
+import espresso.components.clients.ClientsConfig;
 import espresso.components.profile.ProfileConfig;
 import espresso.engine.net.Cidr;
 import org.junit.jupiter.api.Test;
@@ -39,37 +39,39 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 public final class ConfigSummaryTest {
 
     @Test
-    public void namesWhereAValueCameFrom() {
+    public void namesWhereAValueCameFromTest() {
         assertEquals("default", ConfigSummary.source(ConfigFactory.parseResources("application.conf")
-                .getValue("espresso.dev-mode").origin()));
+                .getValue("espresso.dev-mode")
+                .origin()));
         assertEquals("espresso-test.conf", ConfigSummary.source(ConfigFactory.parseResources("espresso-test.conf")
-                .getValue("espresso.dev-mode").origin()));
+                .getValue("espresso.dev-mode")
+                .origin()));
         assertEquals("espresso.conf", ConfigSummary.source(ConfigOriginFactory.newFile("/opt/foobar/espresso.conf")));
         assertEquals("system properties", ConfigSummary.source(ConfigOriginFactory.newSimple("system properties")));
     }
 
     @Test
-    public void describesRoutes() {
+    public void describesRoutesTest() {
         assertEquals("full tunnel (0.0.0.0/0)", ConfigSummary.routes(ImmutableList.of(Cidr.parse("0.0.0.0/0"))));
         assertEquals("split tunnel: 192.168.1.0/24, 10.0.0.0/8, plus the pool", ConfigSummary.routes(
                 ImmutableList.of(Cidr.parse("192.168.1.0/24"), Cidr.parse("10.0.0.0/8"))));
     }
 
     @Test
-    public void describesDeadPeerDetection() {
+    public void describesDeadPeerDetectionTest() {
         assertEquals("High (every minute)", ConfigSummary.deadPeerDetection(ProfileConfig.DeadPeerDetection.HIGH));
         assertEquals("Low (every 30 minutes)", ConfigSummary.deadPeerDetection(ProfileConfig.DeadPeerDetection.LOW));
         assertEquals("None (never checks)", ConfigSummary.deadPeerDetection(ProfileConfig.DeadPeerDetection.NONE));
     }
 
     @Test
-    public void describesThreads() {
+    public void describesThreadsTest() {
         assertEquals("1 (everything on one thread)", ConfigSummary.threads(1));
         assertEquals("2 (1 main, 1 encrypting)", ConfigSummary.threads(2));
     }
 
     @Test
-    public void describesPpks() {
+    public void describesPpksTest() {
         final ClientsConfig.Client none = new ClientsConfig.Client("foo", "foo-test-key-0123456789abcdef");
         final ClientsConfig.Client required = new ClientsConfig.Client("bar", "bar-test-key-0123456789abcdef",
                 "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", true);
@@ -78,7 +80,7 @@ public final class ConfigSummaryTest {
     }
 
     @Test
-    public void describesOnDemandPerDevice() {
+    public void describesOnDemandPerDeviceTest() {
         final ClientsConfig.Client foo = new ClientsConfig.Client("foo", "foo-test-key-0123456789abcdef");
         final ClientsConfig.Client bar = new ClientsConfig.Client("bar", "bar-test-key-0123456789abcdef", null,
                 false, true, null);
@@ -90,7 +92,7 @@ public final class ConfigSummaryTest {
     }
 
     @Test
-    public void describesTheKillSwitchPerDevice() {
+    public void describesTheKillSwitchPerDeviceTest() {
         final ClientsConfig.Client foo = new ClientsConfig.Client("foo", "foo-test-key-0123456789abcdef");
         final ClientsConfig.Client bar = new ClientsConfig.Client("bar", "bar-test-key-0123456789abcdef", null,
                 false, null, true);

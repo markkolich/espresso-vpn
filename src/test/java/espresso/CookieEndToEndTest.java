@@ -61,7 +61,7 @@ public final class CookieEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void cookiesAreDemandedUnderLoadAndOnlyGenuineOnesAccepted() throws Exception {
+    public void cookiesAreDemandedUnderLoadAndOnlyGenuineOnesAcceptedTest() throws Exception {
         // Below the threshold: no challenge.
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             assertTrue(phone.connect("alice", "alice-test-key-0123456789abcdef").first(PayloadType.AUTH).isPresent());
@@ -75,6 +75,7 @@ public final class CookieEndToEndTest extends AbstractEndToEndTest {
                 idle.initOnly();
             }
         }
+
         assertEquals(2, stats().path("halfOpen").asInt());
 
         // A source that never answers the challenge (as a spoofed one cannot) gets only a cookie:
@@ -86,6 +87,7 @@ public final class CookieEndToEndTest extends AbstractEndToEndTest {
             assertTrue(challenge.first(PayloadType.KE).isEmpty());
             issued = challenge.findNotify(NotifyType.COOKIE).orElseThrow().data();
         }
+
         assertEquals(2, stats().path("halfOpen").asInt());
         assertTrue(stats().path("cookiesSent").asLong() >= 1);
 
@@ -98,6 +100,7 @@ public final class CookieEndToEndTest extends AbstractEndToEndTest {
                 assertTrue(response.first(PayloadType.KE).isEmpty());
             }
         }
+
         assertEquals(2, stats().path("halfOpen").asInt());
 
         // A real client answers the challenge and connects as usual.

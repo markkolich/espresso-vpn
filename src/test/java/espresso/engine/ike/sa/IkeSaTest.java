@@ -45,7 +45,7 @@ public final class IkeSaTest {
     private static final InetSocketAddress PEER = new InetSocketAddress("192.0.2.1", 4500);
 
     @Test
-    public void onlyAnExactCopyOfTheAnsweredRequestIsARetransmission() {
+    public void onlyAnExactCopyOfTheAnsweredRequestIsARetransmissionTest() {
         final IkeSa sa = newSa();
         final byte[] request = Bytes.random(80);
         assertFalse(sa.isRetransmission(-1L, request), "nothing answered yet");
@@ -62,12 +62,13 @@ public final class IkeSaTest {
     }
 
     @Test
-    public void retransmissionIsAnsweredAtMostTenTimesPerRequest() {
+    public void retransmissionIsAnsweredAtMostTenTimesPerRequestTest() {
         final IkeSa sa = newSa();
         sa.recordResponse(1L, Bytes.random(80), Bytes.random(400));
         for (int i = 0; i < IkeSa.MAX_RETRANSMISSIONS_ANSWERED; i++) {
             assertTrue(sa.answerRetransmission(), "retransmission " + (i + 1));
         }
+
         assertFalse(sa.answerRetransmission());
         assertFalse(sa.answerRetransmission());
 
@@ -77,7 +78,7 @@ public final class IkeSaTest {
     }
 
     @Test
-    public void cancelTimersCancelsEveryTimerHoldingTheSa() {
+    public void cancelTimersCancelsEveryTimerHoldingTheSaTest() {
         final IkeSa sa = newSa();
         final AtomicInteger cancelled = new AtomicInteger();
         final Cancellable timer = cancelled::incrementAndGet;
@@ -97,7 +98,7 @@ public final class IkeSaTest {
     }
 
     @Test
-    public void forgetInitMessagesDropsThem() {
+    public void forgetInitMessagesDropsThemTest() {
         final IkeSa sa = newSa();
         sa.forgetInitMessages();
         assertNull(sa.getInitRequest());

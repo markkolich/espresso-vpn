@@ -48,13 +48,14 @@ public final class ChartsTest {
     private static final View.Chart SMALL = new View.Chart(96, 192, 28);
 
     @Test
-    public void drawsChartsScaledToTheBusierDirection() {
+    public void drawsChartsScaledToTheBusierDirectionTest() {
         final List<Long> quiet = Collections.nCopies(TrafficHistory.BUCKETS, 0L);
         final List<Long> busy = Lists.newArrayList(quiet);
         // The newest 15 minutes: 1 KiB a minute down.
         for (int i = TrafficHistory.BUCKETS - 15; i < TrafficHistory.BUCKETS; i++) {
             busy.set(i, 1024L);
         }
+
         final View.Sparkline line = Charts.chart(new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS,
                 quiet, busy), SMALL);
         final String[] down = line.down().split(" ");
@@ -68,7 +69,7 @@ public final class ChartsTest {
     }
 
     @Test
-    public void latencyLineBreaksWhereNothingWasMeasured() {
+    public void latencyLineBreaksWhereNothingWasMeasuredTest() {
         final List<Long> minutes = Lists.newArrayList(Collections.nCopies(TrafficHistory.BUCKETS,
                 LatencyHistory.NONE));
         // 15 minutes per point: point 0 at 40 ms, point 2 at 20 ms (its lowest), point 95 at 20 ms.
@@ -83,6 +84,7 @@ public final class ChartsTest {
         assertEquals(OptionalLong.of(25_000L), Charts.typical(latency));
         // Filling point 1 joins points 0 to 2 into one line.
         minutes.set(15, 40_000L);
+
         assertTrue(Charts.latencyPath(new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, minutes), SMALL)
                 .startsWith("M0.0,6.2 L0.0,6.2 L2.0,6.2 L4.0,16.6 M192.0,16.6"));
         final List<Long> quiet = Collections.nCopies(TrafficHistory.BUCKETS, 0L);
@@ -94,7 +96,7 @@ public final class ChartsTest {
     }
 
     @Test
-    public void bothLatencyLinesShareOneScale() {
+    public void bothLatencyLinesShareOneScaleTest() {
         final List<Long> device = Lists.newArrayList(Collections.nCopies(TrafficHistory.BUCKETS, LatencyHistory.NONE));
         final List<Long> internet = Lists.newArrayList(device);
         device.set(0, 10_000L);
@@ -110,7 +112,7 @@ public final class ChartsTest {
     }
 
     @Test
-    public void lossBarsSkipPointsWithTooLittleData() {
+    public void lossBarsSkipPointsWithTooLittleDataTest() {
         // Five minutes per point: point 0 resent 10 of 100, point 1 only 10 sent, the last none resent.
         final long[] sent = new long[TrafficHistory.BUCKETS];
         final long[] resent = new long[TrafficHistory.BUCKETS];
@@ -126,13 +128,14 @@ public final class ChartsTest {
         // A trace of loss is drawn against at least 5%.
         resent[0] = 1L;
         resent[5] = 0L;
+
         assertEquals("M0.0,47.0 V37.8", Charts.lossChart(counters(sent, resent), Charts.STRIP_CHART).bars());
         assertEquals("Nothing resent in the last 24 hours",
                 Charts.lossChart(counters(sent, new long[TrafficHistory.BUCKETS]), Charts.STRIP_CHART).summary());
     }
 
     @Test
-    public void connectionsShareOneScale() {
+    public void connectionsShareOneScaleTest() {
         final long[] opened = new long[TrafficHistory.BUCKETS];
         opened[0] = 10L;
         opened[1] = 5L;
@@ -141,6 +144,7 @@ public final class ChartsTest {
         peaks.set(1, 6L);
         final View.ConnectionsChart connections = Charts.connectionsChart(counters(opened),
                 new GaugeHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, peaks, 1L), Charts.STRIP_CHART);
+
         // Scaled to the 6 open: 15 opened in point 0's five minutes is 3 a minute, half way up.
         assertTrue(connections.open().startsWith("0.0,1.0 2.5,47.0 "));
         assertEquals("M0.0,47.0 V24.0", connections.opened());
@@ -149,7 +153,7 @@ public final class ChartsTest {
     }
 
     @Test
-    public void mixIsBiggestFirstWithoutWhatWasntUsed() {
+    public void mixIsBiggestFirstWithoutWhatWasntUsedTest() {
         final long[] tcp = new long[TrafficHistory.BUCKETS];
         final long[] udp = new long[TrafficHistory.BUCKETS];
         final long[] quic = new long[TrafficHistory.BUCKETS];
@@ -162,22 +166,12 @@ public final class ChartsTest {
                 new View.Share("QUIC", "quic", "40%", "39.6%", "396 B"),
                 new View.Share("UDP", "udp", "<1%", "0.4%", "4 B")), mix);
         final long[] none = new long[TrafficHistory.BUCKETS];
+
         assertTrue(Charts.mix(counters(none, none, none, none)).isEmpty());
     }
 
-    private static CounterHistory.Snapshot counters(
-            final long[]... series) {
-        final ImmutableList.Builder<List<Long>> lists = ImmutableList.builder();
-        final ImmutableList.Builder<Long> totals = ImmutableList.builder();
-        for (final long[] minutes : series) {
-            lists.add(Longs.asList(minutes));
-            totals.add(Arrays.stream(minutes).sum());
-        }
-        return new CounterHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, lists.build(), totals.build());
-    }
-
     @Test
-    public void peakRateComesFromTheBusiestMinute() {
+    public void peakRateComesFromTheBusiestMinuteTest() {
         final List<Long> busy = Collections.nCopies(TrafficHistory.BUCKETS, 1024L);
         final TrafficHistory.Snapshot day = new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, busy, busy);
         assertTrue(Charts.chart(day, Charts.OVERVIEW_CHART).summary().endsWith("busiest minute 1.0 KiB (137 bit/s)"));
@@ -186,7 +180,7 @@ public final class ChartsTest {
     }
 
     @Test
-    public void combinesEveryDevicesTraffic() {
+    public void combinesEveryDevicesTrafficTest() {
         final List<Long> one = Collections.nCopies(TrafficHistory.BUCKETS, 1L);
         final List<Long> two = Collections.nCopies(TrafficHistory.BUCKETS, 2L);
         final TrafficHistory.Snapshot total = Charts.combine(ImmutableList.of(
@@ -198,7 +192,7 @@ public final class ChartsTest {
     }
 
     @Test
-    public void burstIsNotAveragedAway() {
+    public void burstIsNotAveragedAwayTest() {
         final List<Long> burst = Lists.newArrayList(Collections.nCopies(TrafficHistory.BUCKETS, 0L));
         // 600 MB in the last minute alone: 80 Mbit/s, whatever the chart's point size.
         burst.set(TrafficHistory.BUCKETS - 1, 600_000_000L);
@@ -206,6 +200,18 @@ public final class ChartsTest {
                 Collections.nCopies(TrafficHistory.BUCKETS, 0L), burst);
         assertEquals("80.0 Mbit/s", Charts.chart(day, Charts.TOTAL_CHART).peak());
         assertEquals("80.0 Mbit/s", Charts.chart(day, Charts.DEVICE_CHART).peak());
+    }
+
+    private static CounterHistory.Snapshot counters(
+            final long[]... series) {
+        final ImmutableList.Builder<List<Long>> lists = ImmutableList.builder();
+        final ImmutableList.Builder<Long> totals = ImmutableList.builder();
+        for (final long[] minutes : series) {
+            lists.add(Longs.asList(minutes));
+            totals.add(Arrays.stream(minutes).sum());
+        }
+
+        return new CounterHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, lists.build(), totals.build());
     }
 
 }

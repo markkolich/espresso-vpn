@@ -36,38 +36,38 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 public final class UdpEncapsulationTest {
 
     @Test
-    public void natKeepalive() {
+    public void natKeepaliveTest() {
         assertEquals(Kind.NAT_KEEPALIVE, classify(new byte[] {(byte) 0xff}));
     }
 
     @Test
-    public void singleByteOtherThanKeepaliveIsInvalid() {
+    public void singleByteOtherThanKeepaliveIsInvalidTest() {
         assertEquals(Kind.INVALID, classify(new byte[] {0x00}));
     }
 
     @Test
-    public void nonEspMarkerIsIke() {
+    public void nonEspMarkerIsIkeTest() {
         assertEquals(Kind.IKE, classify(new byte[] {0, 0, 0, 0, 1, 2, 3, 4}));
     }
 
     @Test
-    public void nonZeroSpiIsEsp() {
+    public void nonZeroSpiIsEspTest() {
         assertEquals(Kind.ESP, classify(new byte[] {0, 0, 0, 1, 0, 0, 0, 1}));
     }
 
     @Test
-    public void espShorterThanHeaderIsInvalid() {
+    public void espShorterThanHeaderIsInvalidTest() {
         assertEquals(Kind.INVALID, classify(new byte[] {0, 0, 0, 1, 0}));
     }
 
     @Test
-    public void tooShortIsInvalid() {
+    public void tooShortIsInvalidTest() {
         assertEquals(Kind.INVALID, classify(new byte[] {0, 0}));
         assertEquals(Kind.INVALID, classify(new byte[0]));
     }
 
     @Test
-    public void doesNotMovePosition() {
+    public void doesNotMovePositionTest() {
         final ByteBuffer buffer = ByteBuffer.wrap(new byte[] {0, 0, 0, 0, 1, 2, 3, 4});
         UdpEncapsulation.classify(buffer);
 

@@ -71,7 +71,7 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
      * The Vue router's history-mode URLs work on reload: each gets the page, which it then draws.
      */
     @Test
-    public void everyPathOutsideTheApiGetsTheIndexPage() throws Exception {
+    public void everyPathOutsideTheApiGetsTheIndexPageTest() throws Exception {
         final String bob = URLEncoder.encode("bob@example.com", StandardCharsets.UTF_8);
         for (final String path : ImmutableList.of("/", "/devices", "/devices/dave", "/devices/" + bob,
                 "/activity", "/config", "/diagnostics", "/foobar")) {
@@ -83,6 +83,7 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
             assertTrue(page.body().contains("data-build-number=\"" + BuildVersion.getInstance().getBuildNumber()
                     + "\""), path);
         }
+
         // The API, the metrics and the static files are not the page.
         assertFalse(get("/foobar").body().contains("id=\"app\""));
         assertFalse(getPage("/metrics").body().contains("id=\"app\""));
@@ -90,24 +91,26 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void theIndexPageLoadsTheBuiltFrontEnd() throws Exception {
+    public void theIndexPageLoadsTheBuiltFrontEndTest() throws Exception {
         final String page = getPage("/").body();
         if (!Files.exists(Paths.get(VITE_MANIFEST))) {
             assertTrue(page.contains("The front end has not been built"), page);
             return;
         }
+
         final Matcher script = MODULE_SCRIPT.matcher(page);
         assertTrue(script.find(), page);
         final HttpResponse<String> bundle = getPage(script.group(1).substring("/espresso".length()));
         assertEquals(200, bundle.statusCode());
         assertTrue(bundle.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("").contains("javascript"));
         final Matcher stylesheet = STYLESHEET.matcher(page);
+
         assertTrue(stylesheet.find(), page);
         assertEquals(200, getPage(stylesheet.group(1).substring("/espresso".length())).statusCode());
     }
 
     @Test
-    public void overviewStacksEveryDeviceWithItsChart() throws Exception {
+    public void overviewStacksEveryDeviceWithItsChartTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("carol", "carol-test-key-0123456789abcdef");
             ping(phone, 1);
@@ -115,6 +118,7 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
             assertEquals(1L, overview.get("connected").asLong());
             assertEquals(5, overview.get("devices").size());
             final JsonNode first = overview.get("devices").get(0);
+
             assertEquals("carol", first.get("id").asText(), "connected devices first");
             assertEquals(Ipv4.format(phone.getVirtualIp()), first.get("virtualIp").asText());
             // Each device with its chart, drawn for the chart size the overview names.
@@ -122,6 +126,7 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
             for (final JsonNode device : overview.get("devices")) {
                 assertEquals(96, device.get("traffic").get("down").asText().split(" ").length, device.toString());
             }
+
             // Headline numbers: now, both ways, and the peak.
             final ImmutableList.Builder<String> tiles = ImmutableList.builder();
             overview.get("tiles").forEach(tile -> tiles.add(tile.get("label").asText()));
@@ -135,7 +140,7 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void eachDeviceHasItsOwnPage() throws Exception {
+    public void eachDeviceHasItsOwnPageTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("dave", "dave-test-key-0123456789abcdef");
             ping(phone, 1);
@@ -149,6 +154,7 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
             assertTrue(getJson("/devices/dave/connections").get("connected").asBoolean(), "live");
             phone.disconnect();
         }
+
         // Ids that need escaping in a URL work too, and so do their profiles.
         final String bob = URLEncoder.encode("bob@example.com", StandardCharsets.UTF_8);
         assertEquals("bob@example.com", getJson("/devices/" + bob).get("device").get("id").asText());
@@ -160,12 +166,13 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void everyOtherPageServesItsViewAsJson() throws Exception {
+    public void everyOtherPageServesItsViewAsJsonTest() throws Exception {
         assertEquals(5, getJson("/devices").get("devices").size());
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("carol", "carol-test-key-0123456789abcdef");
             phone.disconnect();
         }
+
         final JsonNode events = getJson("/activity").get("events");
         assertEquals("disconnected", events.get(0).get("what").asText(), "newest first");
         assertTrue(getJson("/config").get("sections").size() > 0);
@@ -178,7 +185,7 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void servesStaticFiles() throws Exception {
+    public void servesStaticFilesTest() throws Exception {
         final HttpResponse<String> robots = getPage("/static/robots.txt");
         assertEquals(200, robots.statusCode());
         assertEquals("public,max-age=3600", robots.headers().firstValue(HttpHeaders.CACHE_CONTROL).orElse(""));
@@ -188,6 +195,7 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
         assertFalse(directory.body().contains("robots.txt"), "no listing");
         assertEquals(404, getPage("/static/foobar.js").statusCode());
         final HttpResponse<String> outside = getPage("/static/%2e%2e/templates/index.ftl");
+
         assertTrue(outside.statusCode() >= 400, "outside: " + outside.statusCode());
         assertFalse(outside.body().contains("<#--"));
     }

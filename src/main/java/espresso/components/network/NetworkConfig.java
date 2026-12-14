@@ -126,7 +126,7 @@ public interface NetworkConfig {
 
     /**
      * Whether DNS sent to the gateway names its device, by VPN address, in an EDNS Client Subnet
-     * option, for a resolver such as Kona to tell the devices apart.
+     * option, for a resolver that reads it to tell the devices apart.
      */
     boolean isDnsClientSubnet();
 

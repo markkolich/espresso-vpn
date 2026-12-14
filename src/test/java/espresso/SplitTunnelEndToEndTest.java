@@ -58,7 +58,7 @@ public final class SplitTunnelEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void onlyTheRoutesAndThePoolGoThroughTheTunnel() throws Exception {
+    public void onlyTheRoutesAndThePoolGoThroughTheTunnelTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             final IkeMessage auth = phone.connect("alice", "alice-test-key-0123456789abcdef");
             final TsPayload tsr = TsPayload.parse(auth.first(PayloadType.TSR).orElseThrow().body());
@@ -93,6 +93,7 @@ public final class SplitTunnelEndToEndTest extends AbstractEndToEndTest {
         final byte[] packet = echoRequest(phone, 99);
         ByteBuffer.wrap(packet).putInt(16, destination);
         Ipv4.writeHeader(packet, Ipv4.PROTOCOL_ICMP, phone.getVirtualIp(), destination, 99);
+
         return packet;
     }
 

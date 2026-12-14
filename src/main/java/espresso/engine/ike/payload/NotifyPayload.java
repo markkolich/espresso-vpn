@@ -35,10 +35,9 @@ import java.util.Arrays;
 /**
  * The Notify payload (RFC 7296 3.10).
  *
- * @param protocolId the protocol the SPI belongs to, or 0
- * @param spi the SPI, usually empty
- * @param type the notify message type, see {@link NotifyType}
- * @param data the notification data
+ * <p>{@code protocolId}: the protocol the SPI belongs to, or 0. {@code spi}: the SPI, usually
+ * empty. {@code type}: the notify message type, see {@link NotifyType}. {@code data}: the
+ * notification data.
  */
 public record NotifyPayload(
         int protocolId,
@@ -64,6 +63,7 @@ public record NotifyPayload(
         if (body.length < FIXED_LENGTH) {
             throw new IkeParseException("Truncated Notify payload");
         }
+
         final ByteBuffer buffer = ByteBuffer.wrap(body);
         final int protocolId = Byte.toUnsignedInt(buffer.get());
         final int spiSize = Byte.toUnsignedInt(buffer.get());
@@ -71,6 +71,7 @@ public record NotifyPayload(
         if (FIXED_LENGTH + spiSize > body.length) {
             throw new IkeParseException("Notify SPI overruns the payload");
         }
+
         return new NotifyPayload(protocolId,
                 Arrays.copyOfRange(body, FIXED_LENGTH, FIXED_LENGTH + spiSize),
                 type,

@@ -49,13 +49,16 @@ public final class NotifyLimiter {
 
     private final long perPeerMillis_;
     private final int perSecond_;
-    private final Map<InetSocketAddress, Long> lastSent_ = Maps.newHashMap();
-    private long windowStart_ = Long.MIN_VALUE;
+    private final Map<InetSocketAddress, Long> lastSent_;
+    private long windowStart_;
     private int sentInWindow_;
 
     public NotifyLimiter(
             final long perPeerMillis,
             final int perSecond) {
+        lastSent_ = Maps.newHashMap();
+        windowStart_ = Long.MIN_VALUE;
+
         perPeerMillis_ = perPeerMillis;
         perSecond_ = perSecond;
     }
@@ -70,17 +73,21 @@ public final class NotifyLimiter {
         if (last != null && now - last < perPeerMillis_) {
             return false;
         }
+
         if (windowStart_ == Long.MIN_VALUE || now - windowStart_ >= SECOND_MILLIS) {
             windowStart_ = now;
             sentInWindow_ = 0;
         }
+
         if (sentInWindow_ >= perSecond_) {
             return false;
         }
+
         sentInWindow_++;
         if (lastSent_.size() >= MAX_PEERS) {
             lastSent_.clear();
         }
+
         lastSent_.put(peer, now);
         return true;
     }

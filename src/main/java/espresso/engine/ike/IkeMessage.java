@@ -41,8 +41,7 @@ import java.util.Optional;
  * A whole IKEv2 message: the header and its payloads. For an encrypted message the payloads
  * are the ones inside the SK payload, after decryption.
  *
- * @param header the IKE header
- * @param payloads the (decrypted) payloads, in order
+ * <p>{@code header}: the IKE header. {@code payloads}: the (decrypted) payloads, in order.
  */
 public record IkeMessage(
         IkeHeader header,
@@ -80,9 +79,8 @@ public record IkeMessage(
     /**
      * A received message before decryption.
      *
-     * @param bytes the raw message, header included
-     * @param header the parsed header
-     * @param chain the plain payloads and the SK payload, if any
+     * <p>{@code bytes}: the raw message, header included. {@code header}: the parsed header.
+     * {@code chain}: the plain payloads and the SK payload, if any.
      */
     public record Received(
             byte[] bytes,
@@ -109,21 +107,25 @@ public record IkeMessage(
             if (sk == null) {
                 throw new IkeParseException("Message has no SK payload");
             }
+
             final byte[] associatedData = Arrays.copyOfRange(bytes, 0, sk.headerOffset() + Payload.HEADER_LENGTH);
             final byte[] plaintext = cipher.open(associatedData, sk.body());
             if (plaintext.length == 0) {
                 throw new IkeParseException("Empty SK plaintext");
             }
+
             final int padLength = Byte.toUnsignedInt(plaintext[plaintext.length - 1]);
             final int innerLength = plaintext.length - 1 - padLength;
             if (innerLength < 0) {
                 throw new IkeParseException("SK pad length " + padLength + " exceeds the plaintext");
             }
+
             final Payload.Chain inner = Payload.parseChain(ByteBuffer.wrap(plaintext, 0, innerLength),
                     sk.firstInnerType());
             if (inner.encrypted() != null) {
                 throw new IkeParseException("Nested SK payload");
             }
+
             return new IkeMessage(header, inner.payloads());
         }
 
@@ -136,6 +138,7 @@ public record IkeMessage(
             final byte[] bytes) {
         final ByteBuffer buffer = ByteBuffer.wrap(bytes);
         final IkeHeader header = IkeHeader.parse(buffer);
+
         return new Received(bytes, header, Payload.parseChain(buffer, header.nextPayload()));
     }
 
@@ -150,6 +153,7 @@ public record IkeMessage(
         final ByteBuffer out = ByteBuffer.allocate(length);
         withLayout(header, payloads.isEmpty() ? PayloadType.NONE : payloads.get(0).type(), length).writeTo(out);
         Payload.encodeChain(out, payloads, PayloadType.NONE);
+
         return out.array();
     }
 

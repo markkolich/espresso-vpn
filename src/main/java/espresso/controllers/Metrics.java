@@ -86,6 +86,7 @@ public final class Metrics {
         server(out, vpnServer_.getStats(), vpnServer_.getUnknownAuthFailures());
         clients(out, vpnServer_.getActivity(), connected(vpnServer_.listSas()));
         jvm(out);
+
         return new Utf8TextEntity.Builder(PrometheusText.MEDIA_TYPE).setBody(out.toString()).build();
     }
 
@@ -164,6 +165,7 @@ public final class Metrics {
         final String roundTrip = "espresso_client_round_trip_seconds";
         out.metric(roundTrip, GAUGE, "The lowest TCP round trip to the client over the last "
                 + RECENT_LATENCY_MINUTES + " minutes; absent if it sent no TCP traffic then.");
+
         clients.forEach(c -> c.latency().recent(RECENT_LATENCY_MINUTES)
                 .ifPresent(micros -> out.sample(roundTrip, label(c), micros / MICROS_PER_SECOND)));
         final String internet = "espresso_client_internet_round_trip_seconds";
@@ -177,11 +179,13 @@ public final class Metrics {
         perClient(out, clients, "espresso_client_tcp_segments_retransmitted_total",
                 "TCP data segments sent to the client again because it didn't acknowledge them.",
                 c -> c.segments().totals().get(Activity.RETRANSMITTED));
+
         final String open = "espresso_client_tcp_connections";
         out.metric(open, GAUGE, "The client's TCP connections open right now.");
         clients.forEach(c -> out.sample(open, label(c), c.connectionsOpen().current()));
         perClient(out, clients, "espresso_client_tcp_connections_opened_total", "TCP connections the client opened.",
                 c -> c.connectionsOpened().totals().get(0));
+
         final String mix = "espresso_client_protocol_bytes_total";
         out.metric(mix, COUNTER, "Inner bytes to and from the client, by protocol (QUIC is UDP to port 443).");
         clients.forEach(c -> {
@@ -224,6 +228,7 @@ public final class Metrics {
             out.counter("process_cpu_seconds_total", "CPU time the JVM has used.",
                     sun.getProcessCpuTime() / NANOS_PER_SECOND);
         }
+
         final MemoryMXBean memory = ManagementFactory.getMemoryMXBean();
         final MemoryUsage heap = memory.getHeapMemoryUsage();
         final MemoryUsage nonHeap = memory.getNonHeapMemoryUsage();
@@ -241,6 +246,7 @@ public final class Metrics {
         out.metric("jvm_gc_collections_total", COUNTER, "Garbage collections, by collector.");
         collectors.forEach(gc -> out.sample("jvm_gc_collections_total", ImmutableMap.of("gc", gc.getName()),
                 Math.max(0L, gc.getCollectionCount())));
+
         out.metric("jvm_gc_collection_seconds_total", COUNTER, "Time spent in garbage collection, by collector.");
         collectors.forEach(gc -> out.sample("jvm_gc_collection_seconds_total", ImmutableMap.of("gc", gc.getName()),
                 Math.max(0L, gc.getCollectionTime()) / MILLIS_PER_SECOND));

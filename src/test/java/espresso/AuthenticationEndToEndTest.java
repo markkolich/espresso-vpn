@@ -27,10 +27,10 @@
 package espresso;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import espresso.engine.net.Ipv4;
 import espresso.engine.ike.IkeMessage;
 import espresso.engine.ike.NotifyType;
 import espresso.engine.ike.PayloadType;
+import espresso.engine.net.Ipv4;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -56,12 +56,12 @@ public final class AuthenticationEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void wrongKeyIsRejectedImmediatelyAndLeavesNothing() throws Exception {
+    public void wrongKeyIsRejectedImmediatelyAndLeavesNothingTest() throws Exception {
         assertRejected("alice", "not-alices-key-0123456789abcdef", true);
     }
 
     @Test
-    public void unknownClientIsRejected() throws Exception {
+    public void unknownClientIsRejectedTest() throws Exception {
         assertRejected("mallory", "mallory-key-0123456789abcdef", true);
     }
 
@@ -69,7 +69,7 @@ public final class AuthenticationEndToEndTest extends AbstractEndToEndTest {
      * Each key belongs to one identity: a valid key presented under another client's id fails.
      */
     @Test
-    public void anotherClientsKeyIsRejected() throws Exception {
+    public void anotherClientsKeyIsRejectedTest() throws Exception {
         assertRejected("bob@example.com", ALICE_KEY, true);
     }
 
@@ -77,7 +77,7 @@ public final class AuthenticationEndToEndTest extends AbstractEndToEndTest {
      * A client that sends no AUTH payload is asking for EAP, which Espresso does not offer.
      */
     @Test
-    public void eapRequestIsRejected() throws Exception {
+    public void eapRequestIsRejectedTest() throws Exception {
         assertRejected("alice", ALICE_KEY, false);
     }
 
@@ -85,7 +85,7 @@ public final class AuthenticationEndToEndTest extends AbstractEndToEndTest {
      * With no client configured with a PPK, a client offering one (USE_PPK) gets the usual IKEv2.
      */
     @Test
-    public void ppkIsNotAgreedWithoutAnyConfigured() throws Exception {
+    public void ppkIsNotAgreedWithoutAnyConfiguredTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)
                 .withPpk("alice", new byte[32], true)) {
             final IkeMessage auth = phone.connect("alice", ALICE_KEY);
@@ -97,7 +97,7 @@ public final class AuthenticationEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void failedSaCannotBeUsedAfterwards() throws Exception {
+    public void failedSaCannotBeUsedAfterwardsTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("alice", "not-alices-key-0123456789abcdef");
 
@@ -113,7 +113,7 @@ public final class AuthenticationEndToEndTest extends AbstractEndToEndTest {
      * Repeated guessing creates no lasting state: every attempt is cleaned up as it fails.
      */
     @Test
-    public void repeatedFailuresAccumulateNothing() throws Exception {
+    public void repeatedFailuresAccumulateNothingTest() throws Exception {
         final long failuresBefore = stats().path("ikeAuthFailures").asLong();
         for (int i = 0; i < 20; i++) {
             try (TestIkeInitiator guesser = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
@@ -128,10 +128,11 @@ public final class AuthenticationEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void rightKeyStillConnectsAfterFailures() throws Exception {
+    public void rightKeyStillConnectsAfterFailuresTest() throws Exception {
         try (TestIkeInitiator guesser = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             guesser.connect("carol", "not-carols-key-0123456789abcdef");
         }
+
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             final IkeMessage response = phone.connect("carol", "carol-test-key-0123456789abcdef");
             assertTrue(response.first(PayloadType.AUTH).isPresent());

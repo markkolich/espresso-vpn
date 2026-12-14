@@ -51,7 +51,7 @@ public final class BatchedFlushTest {
     private static final long TIMEOUT_MILLIS = 5_000L;
 
     @Test
-    public void flushesABurstOnceAfterTheTask() throws Exception {
+    public void flushesABurstOnceAfterTheTaskTest() throws Exception {
         final NettyLoop loop = new NettyLoop("test-flush", true);
         try (DatagramSocket receiver = new DatagramSocket(0, InetAddress.getLoopbackAddress())) {
             receiver.setSoTimeout((int) TIMEOUT_MILLIS);
@@ -71,6 +71,7 @@ public final class BatchedFlushTest {
                 for (final String text : new String[] {"one", "two", "three"}) {
                     writer.write(new DatagramPacket(Unpooled.copiedBuffer(text, StandardCharsets.UTF_8), to));
                 }
+
                 return flushes.get();
             }, TIMEOUT_MILLIS);
             assertEquals(0, duringTask);
@@ -97,6 +98,7 @@ public final class BatchedFlushTest {
             final DatagramSocket socket) throws Exception {
         final java.net.DatagramPacket packet = new java.net.DatagramPacket(new byte[64], 64);
         socket.receive(packet);
+
         return new String(packet.getData(), 0, packet.getLength(), StandardCharsets.UTF_8);
     }
 

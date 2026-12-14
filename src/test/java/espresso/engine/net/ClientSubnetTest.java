@@ -53,7 +53,7 @@ public final class ClientSubnetTest {
     private static final int OPT_OFFSET = 12 + 13 + 4;
 
     @Test
-    public void addsAnOptRecordToAQueryWithout() {
+    public void addsAnOptRecordToAQueryWithoutTest() {
         final byte[] query = query(0x1234, 0, null);
         final ClientSubnet.Tagged tagged = ClientSubnet.tag(query, DEVICE);
         assertNotNull(tagged);
@@ -63,6 +63,7 @@ public final class ClientSubnetTest {
                 "the question as it was");
         assertEquals(1, u16(sent, 10), "one additional record");
         final int opt = query.length;
+
         assertEquals(0, sent[opt], "owned by the root");
         assertEquals(OPT, u16(sent, opt + 1));
         assertEquals(512, u16(sent, opt + 3), "no more than a query without EDNS accepts");
@@ -76,7 +77,7 @@ public final class ClientSubnetTest {
      * Subnet option of the device's own is replaced, so it can't name another device.
      */
     @Test
-    public void replacesTheDevicesOwnClientSubnetInItsOptRecord() {
+    public void replacesTheDevicesOwnClientSubnetInItsOptRecordTest() {
         final byte[] query = query(7, 4096, Bytes.concat(COOKIE, ecs(10, 9, 9, 9)));
         final ClientSubnet.Tagged tagged = ClientSubnet.tag(query, DEVICE);
         assertNotNull(tagged);
@@ -90,7 +91,7 @@ public final class ClientSubnetTest {
     }
 
     @Test
-    public void leavesUnusualQueriesAsTheyAre() {
+    public void leavesUnusualQueriesAsTheyAreTest() {
         final byte[] plain = query(1, 0, null);
         assertNull(ClientSubnet.tag(withFlags(plain, 0x8180), DEVICE), "a response");
         assertNull(ClientSubnet.tag(withFlags(plain, 0x2900), DEVICE), "an UPDATE, say (opcode 5)");
@@ -103,13 +104,14 @@ public final class ClientSubnetTest {
         assertNull(ClientSubnet.tag(withCount(Bytes.concat(withOpt, tsig()), 10, 2), DEVICE),
                 "a signed query (TSIG after the OPT record): changing it would break the signature");
         final byte[] notOpt = withOpt.clone();
+
         notOpt[plain.length + 2] = (byte) 250;
         assertNull(ClientSubnet.tag(notOpt, DEVICE), "an additional record that isn't OPT");
         assertNull(ClientSubnet.tag(query(1, 1232, new byte[] {0, 8, 0, 9, 1}), DEVICE), "a malformed option");
     }
 
     @Test
-    public void takesTheOptRecordOutOfAnAnswer() {
+    public void takesTheOptRecordOutOfAnAnswerTest() {
         final byte[] answer = answer(true);
         final byte[] stripped = ClientSubnet.withoutOpt(answer);
         assertArrayEquals(withCount(answer(false), 10, 0), stripped);
@@ -117,12 +119,13 @@ public final class ClientSubnetTest {
     }
 
     @Test
-    public void leavesAnAnswerWithoutATrailingOptRecordAsItIs() {
+    public void leavesAnAnswerWithoutATrailingOptRecordAsItIsTest() {
         final byte[] noOpt = withCount(answer(false), 10, 0);
         assertSame(noOpt, ClientSubnet.withoutOpt(noOpt));
         final byte[] optNotLast = withCount(Bytes.concat(answer(true), tsig()), 10, 2);
         assertSame(optNotLast, ClientSubnet.withoutOpt(optNotLast));
         final byte[] truncated = Arrays.copyOf(answer(true), answer(true).length - 3);
+
         assertSame(truncated, ClientSubnet.withoutOpt(truncated));
         final byte[] query = query(1, 1232, null);
         assertSame(query, ClientSubnet.withoutOpt(query), "not an answer");
@@ -132,7 +135,7 @@ public final class ClientSubnetTest {
      * Whatever a device sends, or a resolver answers: never an exception.
      */
     @Test
-    public void neverThrowsOnGarbage() {
+    public void neverThrowsOnGarbageTest() {
         final Random random = new Random(42L);
         final byte[] base = answer(true);
         for (int i = 0; i < 20_000; i++) {
@@ -142,6 +145,7 @@ public final class ClientSubnetTest {
             } else {
                 bytes[random.nextInt(bytes.length)] = (byte) random.nextInt(256);
             }
+
             ClientSubnet.tag(bytes, DEVICE);
             ClientSubnet.withoutOpt(bytes);
         }
@@ -177,6 +181,7 @@ public final class ClientSubnetTest {
             u16(out, rdata.length);
             out.writeBytes(rdata);
         }
+
         return out.toByteArray();
     }
 
@@ -203,6 +208,7 @@ public final class ClientSubnetTest {
             u16(out, 0);
             u16(out, 0);
         }
+
         return out.toByteArray();
     }
 
@@ -219,6 +225,7 @@ public final class ClientSubnetTest {
         for (int i = 0; i < 4; i++) {
             option[8 + i] = (byte) address[i];
         }
+
         return option;
     }
 
@@ -228,6 +235,7 @@ public final class ClientSubnetTest {
         final byte[] changed = message.clone();
         changed[2] = (byte) (flags >>> 8);
         changed[3] = (byte) flags;
+
         return changed;
     }
 
@@ -238,6 +246,7 @@ public final class ClientSubnetTest {
         final byte[] changed = message.clone();
         changed[offset] = (byte) (count >>> 8);
         changed[offset + 1] = (byte) count;
+
         return changed;
     }
 

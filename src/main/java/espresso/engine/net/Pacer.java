@@ -57,17 +57,19 @@ final class Pacer {
 
     private double rate_;
     private double credit_;
-    private long stampNanos_ = NEVER;
+    private long stampNanos_;
+
+    /* package */ Pacer() {
+        stampNanos_ = NEVER;
+    }
 
     /**
      * What may be sent now, in bytes: zero or less to wait. Unbounded before the first
      * round-trip sample.
      *
-     * @param nowNanos the monotonic clock
-     * @param cwnd the congestion window, in bytes
-     * @param ssthresh the slow start threshold, in bytes
-     * @param srttMicros the smoothed round trip, or zero or less if not yet sampled
-     * @param mss the segment size
+     * <p>{@code nowNanos}: the monotonic clock. {@code cwnd}: the congestion window, in bytes.
+     * {@code ssthresh}: the slow start threshold, in bytes. {@code srttMicros}: the smoothed round
+     * trip, or zero or less if not yet sampled. {@code mss}: the segment size.
      */
     /* package */ long available(
             final long nowNanos,
@@ -79,11 +81,13 @@ final class Pacer {
             rate_ = 0.0;
             return Long.MAX_VALUE;
         }
+
         rate_ = (cwnd < ssthresh ? SLOW_START_GAIN : CONGESTION_AVOIDANCE_GAIN) * cwnd
                 / (srttMicros * NANOS_PER_MICRO);
         final double cap = Math.max((double) MIN_BURST_SEGMENTS * mss, rate_ * QUANTUM_NANOS);
         credit_ = stampNanos_ == NEVER ? cap : Math.min(cap, credit_ + rate_ * (nowNanos - stampNanos_));
         stampNanos_ = nowNanos;
+
         return (long) credit_;
     }
 
@@ -103,6 +107,7 @@ final class Pacer {
         if (rate_ <= 0.0 || credit_ >= mss) {
             return 0L;
         }
+
         return (long) Math.ceil((mss - credit_) / rate_);
     }
 

@@ -30,12 +30,12 @@ import com.google.common.collect.ImmutableList;
 import com.typesafe.config.Config;
 import curacao.annotations.Component;
 import curacao.annotations.Injectable;
-import espresso.components.config.EspressoConfig;
 import espresso.components.clients.ClientsConfig;
+import espresso.components.config.EspressoConfig;
 import espresso.components.ike.IkeConfig;
 import espresso.components.network.NetworkConfig;
-import espresso.exceptions.EspressoException;
 import espresso.engine.net.Cidr;
+import espresso.exceptions.EspressoException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -134,9 +134,11 @@ public final class EspressoProfileConfig implements ProfileConfig {
         if (normalized.equals(AES_256_GCM.toUpperCase(Locale.ROOT))) {
             return AES_256_GCM;
         }
+
         if (normalized.replace("-", "").equals(CHACHA20_POLY1305.toUpperCase(Locale.ROOT))) {
             return CHACHA20_POLY1305;
         }
+
         throw new EspressoException("'espresso.profile.encryption' must be \"" + AES_256_GCM
                 + "\" or \"ChaCha20-Poly1305\": " + configured);
     }

@@ -37,7 +37,7 @@ public final class HostnamesTest {
     private static final int OTHER_CLIENT = Ipv4.parse("10.77.0.3");
 
     @Test
-    public void remembersNamesPerClientUntilItIsGone() {
+    public void remembersNamesPerClientUntilItIsGoneTest() {
         final Hostnames hostnames = new Hostnames();
         final int address = Ipv4.parse("17.253.144.10");
         hostnames.learn(CLIENT, TestMessages.dnsResponse("gateway.icloud.com", address));
@@ -48,7 +48,7 @@ public final class HostnamesTest {
     }
 
     @Test
-    public void forgetsTheLeastRecentlyUsedFirst() {
+    public void forgetsTheLeastRecentlyUsedFirstTest() {
         final Hostnames hostnames = new Hostnames();
         final int first = Ipv4.parse("198.51.100.1");
         hostnames.learn(CLIENT, TestMessages.dnsResponse("first.example.com", first));
@@ -59,6 +59,7 @@ public final class HostnamesTest {
                 hostnames.lookup(CLIENT, first);
             }
         }
+
         assertEquals("first.example.com", hostnames.lookup(CLIENT, first));
         assertNull(hostnames.lookup(CLIENT, 0x0A000000), "the oldest unused one went");
         assertEquals("host1999.example.com", hostnames.lookup(CLIENT, 0x0A000000 + 1_999));

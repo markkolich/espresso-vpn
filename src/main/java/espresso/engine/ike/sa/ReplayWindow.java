@@ -40,8 +40,12 @@ public final class ReplayWindow {
 
     public static final int SIZE = 1024;
 
-    private final BitSet seen_ = new BitSet(SIZE);
+    private final BitSet seen_;
     private long highest_;
+
+    public ReplayWindow() {
+        seen_ = new BitSet(SIZE);
+    }
 
     /**
      * Whether {@code sequence} (an unsigned 32-bit value) would be accepted.
@@ -51,9 +55,11 @@ public final class ReplayWindow {
         if (sequence == 0L) {
             return false;
         }
+
         if (sequence > highest_) {
             return true;
         }
+
         final long behind = highest_ - sequence;
         return behind < SIZE && !seen_.get(index(sequence));
     }
@@ -81,8 +87,10 @@ public final class ReplayWindow {
                     seen_.clear(index(s));
                 }
             }
+
             highest_ = sequence;
         }
+
         seen_.set(index(sequence));
     }
 

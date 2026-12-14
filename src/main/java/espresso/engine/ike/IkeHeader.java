@@ -52,15 +52,13 @@ import java.util.Optional;
  *
  * <p>The message ID and length are unsigned 32-bit values on the wire, held here as longs.
  *
- * @param initiatorSpi the IKE SA initiator's SPI; never zero
- * @param responderSpi the IKE SA responder's SPI; zero in the first IKE_SA_INIT request
- * @param nextPayload the type of the first payload after the header; zero for none
- * @param majorVersion 2 for IKEv2
- * @param minorVersion 0 for IKEv2
- * @param exchangeType the exchange type, see {@link ExchangeType}
- * @param flags the {@link #FLAG_INITIATOR}, {@link #FLAG_VERSION} and {@link #FLAG_RESPONSE} bits
- * @param messageId the message ID, which orders requests and matches responses to them
- * @param length the length of the whole message, header included, in bytes
+ * <p>{@code initiatorSpi}: the IKE SA initiator's SPI; never zero. {@code responderSpi}: the IKE SA
+ * responder's SPI; zero in the first IKE_SA_INIT request. {@code nextPayload}: the type of the
+ * first payload after the header; zero for none. {@code majorVersion}: 2 for IKEv2.
+ * {@code minorVersion}: 0 for IKEv2. {@code exchangeType}: the exchange type, see
+ * {@link ExchangeType}. {@code flags}: the {@link #FLAG_INITIATOR}, {@link #FLAG_VERSION} and
+ * {@link #FLAG_RESPONSE} bits. {@code messageId}: the message ID, which orders requests and matches
+ * responses to them. {@code length}: the length of the whole message, header included, in bytes.
  */
 public record IkeHeader(
         long initiatorSpi,
@@ -104,8 +102,9 @@ public record IkeHeader(
      * with INVALID_MAJOR_VERSION to a request with a higher major version, so that decision
      * belongs to the caller.
      *
-     * @param buffer the datagram, positioned at the start of the IKE message
-     * @return the parsed header
+     * <p>{@code buffer}: the datagram, positioned at the start of the IKE message. Returns the
+     * parsed header.
+     *
      * @throws IkeParseException if the buffer is too short or the length field does not match
      */
     public static IkeHeader parse(

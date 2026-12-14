@@ -45,7 +45,7 @@ public final class CryptoTest {
      * RFC 4231 test case 2.
      */
     @Test
-    public void prfMatchesRfc4231() {
+    public void prfMatchesRfc4231Test() {
         final byte[] mac = PrfAlgorithm.HMAC_SHA2_256.apply("Jefe".getBytes(StandardCharsets.US_ASCII),
                 "what do ya want ".getBytes(StandardCharsets.US_ASCII),
                 "for nothing?".getBytes(StandardCharsets.US_ASCII));
@@ -54,7 +54,7 @@ public final class CryptoTest {
     }
 
     @Test
-    public void prfVerifyIsExact() {
+    public void prfVerifyIsExactTest() {
         final byte[] key = Bytes.random(32);
         final byte[] mac = PrfAlgorithm.HMAC_SHA2_256.apply(key, new byte[] {1, 2, 3});
         assertTrue(PrfAlgorithm.HMAC_SHA2_256.verify(mac, key, new byte[] {1, 2, 3}));
@@ -66,7 +66,7 @@ public final class CryptoTest {
      * prf+ is T1 | T2 | ..., T1 = prf(K, S | 0x01), Tn = prf(K, Tn-1 | S | n).
      */
     @Test
-    public void prfPlusChainsBlocks() {
+    public void prfPlusChainsBlocksTest() {
         final PrfAlgorithm prf = PrfAlgorithm.HMAC_SHA2_256;
         final byte[] key = Bytes.random(32);
         final byte[] seed = Bytes.random(40);
@@ -81,7 +81,7 @@ public final class CryptoTest {
     @ParameterizedTest
     @ValueSource(ints = {KeyExchange.MODP_2048, KeyExchange.ECP_256, KeyExchange.ECP_384, KeyExchange.ECP_521,
         KeyExchange.CURVE25519})
-    public void keyExchangeAgrees(
+    public void keyExchangeAgreesTest(
             final int group) {
         final KeyExchange alice = KeyExchange.generate(group);
         final KeyExchange bob = KeyExchange.generate(group);
@@ -91,7 +91,7 @@ public final class CryptoTest {
     }
 
     @Test
-    public void ecpRejectsPointNotOnCurve() {
+    public void ecpRejectsPointNotOnCurveTest() {
         final KeyExchange alice = KeyExchange.generate(KeyExchange.ECP_256);
         final byte[] bad = KeyExchange.generate(KeyExchange.ECP_256).getPublicValue();
         bad[bad.length - 1] ^= 1;
@@ -104,7 +104,7 @@ public final class CryptoTest {
      * recomputes pi (Machin's formula, in fixed point) to check the hex constant.
      */
     @Test
-    public void modp2048PrimeMatchesRfc3526Formula() {
+    public void modp2048PrimeMatchesRfc3526FormulaTest() {
         final int guard = 64;
         final BigInteger scale = BigInteger.ONE.shiftLeft(1918 + guard);
         final BigInteger pi = arctanInverse(5, scale).multiply(BigInteger.valueOf(16))
@@ -117,24 +117,8 @@ public final class CryptoTest {
         assertEquals(prime, KeyExchange.MODP_2048_PRIME);
     }
 
-    private static BigInteger arctanInverse(
-            final int x,
-            final BigInteger scale) {
-        final BigInteger x2 = BigInteger.valueOf((long) x * x);
-        BigInteger term = scale.divide(BigInteger.valueOf(x));
-        BigInteger total = term;
-        boolean subtract = true;
-        for (int n = 1; term.signum() != 0; n++) {
-            term = term.divide(x2);
-            final BigInteger next = term.divide(BigInteger.valueOf(2L * n + 1));
-            total = subtract ? total.subtract(next) : total.add(next);
-            subtract = !subtract;
-        }
-        return total;
-    }
-
     @Test
-    public void modpRejectsDegenerateValues() {
+    public void modpRejectsDegenerateValuesTest() {
         final KeyExchange alice = KeyExchange.generate(KeyExchange.MODP_2048);
         final byte[] one = Bytes.unsignedFixed(BigInteger.ONE, 256);
         final byte[] pMinusOne = Bytes.unsignedFixed(KeyExchange.MODP_2048_PRIME.subtract(BigInteger.ONE), 256);
@@ -146,7 +130,7 @@ public final class CryptoTest {
     }
 
     @Test
-    public void ecpRejectsWrongLength() {
+    public void ecpRejectsWrongLengthTest() {
         final KeyExchange alice = KeyExchange.generate(KeyExchange.ECP_256);
 
         assertThrows(CryptoException.class, () -> alice.computeSharedSecret(new byte[63]));
@@ -158,7 +142,7 @@ public final class CryptoTest {
      */
     @ParameterizedTest
     @ValueSource(strings = {"AES_GCM_16", "CHACHA20_POLY1305"})
-    public void aeadOpensUnpaddedCiphertext(
+    public void aeadOpensUnpaddedCiphertextTest(
             final String algorithm) {
         final EncryptionAlgorithm encryption = EncryptionAlgorithm.valueOf(algorithm);
         final byte[] key = Bytes.random(encryption.keyMaterialLength(256));
@@ -173,7 +157,7 @@ public final class CryptoTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"AES_GCM_16", "CHACHA20_POLY1305", "AES_CBC"})
-    public void packetCipherRoundTripsAndDetectsTampering(
+    public void packetCipherRoundTripsAndDetectsTamperingTest(
             final String algorithm) {
         final EncryptionAlgorithm encryption = EncryptionAlgorithm.valueOf(algorithm);
         final IntegrityAlgorithm integrity = encryption.isAead()
@@ -193,6 +177,23 @@ public final class CryptoTest {
         tampered[sender.getIvLength()] ^= 1;
         assertThrows(CryptoException.class, () -> receiver.open(associatedData, tampered));
         assertThrows(CryptoException.class, () -> receiver.open(new byte[] {9, 8, 7, 5}, sealed));
+    }
+
+    private static BigInteger arctanInverse(
+            final int x,
+            final BigInteger scale) {
+        final BigInteger x2 = BigInteger.valueOf((long) x * x);
+        BigInteger term = scale.divide(BigInteger.valueOf(x));
+        BigInteger total = term;
+        boolean subtract = true;
+        for (int n = 1; term.signum() != 0; n++) {
+            term = term.divide(x2);
+            final BigInteger next = term.divide(BigInteger.valueOf(2L * n + 1));
+            total = subtract ? total.subtract(next) : total.add(next);
+            subtract = !subtract;
+        }
+
+        return total;
     }
 
 }

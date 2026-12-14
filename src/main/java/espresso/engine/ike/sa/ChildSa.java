@@ -34,6 +34,7 @@ import espresso.engine.crypto.PrfAlgorithm;
 import espresso.engine.ike.payload.TsPayload;
 import espresso.engine.loop.Scheduler.Cancellable;
 
+import javax.annotation.Nullable;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.List;
@@ -79,12 +80,12 @@ public final class ChildSa {
     private final int[] destinationStarts_;
     private final int[] destinationEnds_;
     private final boolean anyDestination_;
-    private final ReplayWindow replay_ = new ReplayWindow();
+    private final ReplayWindow replay_;
     private final long createdAt_;
 
     private IkeSa owner_;
     private long outboundSequence_;
-    private byte[] scratch_ = new byte[SCRATCH_LENGTH];
+    private byte[] scratch_;
     private boolean retired_;
     // Removes this SA a while after a rekey retired it; cancelled if its IKE SA goes first.
     private Cancellable lingerTimer_;
@@ -108,10 +109,9 @@ public final class ChildSa {
     /**
      * An authentic, decrypted ESP packet.
      *
-     * @param content what it carries
-     * @param packet the inner packet, for {@link Content#IPV4}
-     * @param newest whether its sequence number is the highest yet, so its source address is
-     *     where the client is now; a late packet may come from where it used to be
+     * <p>{@code content}: what it carries. {@code packet}: the inner packet, for
+     * {@link Content#IPV4}. {@code newest}: whether its sequence number is the highest yet, so its
+     * source address is where the client is now; a late packet may come from where it used to be.
      */
     public record Opened(
             Content content,
@@ -130,6 +130,9 @@ public final class ChildSa {
             final TsPayload tsi,
             final TsPayload tsr,
             final long createdAt) {
+        replay_ = new ReplayWindow();
+        scratch_ = new byte[SCRATCH_LENGTH];
+
         owner_ = owner;
         inboundSpi_ = inboundSpi;
         outboundSpi_ = outboundSpi;
@@ -156,12 +159,14 @@ public final class ChildSa {
         if (anyDestination_) {
             return true;
         }
+
         for (int i = 0; i < destinationStarts_.length; i++) {
             if (Integer.compareUnsigned(destinationStarts_[i], destination) <= 0
                     && Integer.compareUnsigned(destination, destinationEnds_[i]) <= 0) {
                 return true;
             }
         }
+
         return false;
     }
 
@@ -169,7 +174,7 @@ public final class ChildSa {
      * Derives a Child SA's two ciphers (RFC 7296 2.17):
      * {@code KEYMAT = prf+(SK_d, [g^ir (new) |] Ni | Nr)}, initiator-to-responder keys first.
      *
-     * @return {@code [inbound, outbound]} from the responder's point of view
+     * <p>Returns {@code [inbound, outbound]} from the responder's point of view.
      */
     public static PacketCipher[] deriveCiphers(
             final PrfAlgorithm prf,
@@ -191,6 +196,7 @@ public final class ChildSa {
         final byte[] i2rInteg = Bytes.slice(keymat, offset, integLength);
         offset += integLength;
         final byte[] r2iEncr = Bytes.slice(keymat, offset, encrLength);
+
         offset += encrLength;
         final byte[] r2iInteg = Bytes.slice(keymat, offset, integLength);
 
@@ -207,11 +213,13 @@ public final class ChildSa {
      * <p>The hot path: one allocation per packet (the packet itself). The plaintext is assembled
      * in a reused buffer and encrypted straight into the output, after the header it authenticates.
      */
+    @Nullable
     public byte[] seal(
             final byte[] ipPacket) {
         if (outboundSequence_ >= MAX_SEQUENCE) {
             return null;
         }
+
         final long sequence = ++outboundSequence_;
 
         final int alignment = outbound_.getAlignment();
@@ -223,6 +231,7 @@ public final class ChildSa {
             // RFC 4303 2.4: the default padding is 1, 2, 3, ...
             plaintext[ipPacket.length + i] = (byte) (i + 1);
         }
+
         plaintext[plaintextLength - 2] = (byte) padLength;
         plaintext[plaintextLength - 1] = (byte) NEXT_HEADER_IPV4;
 
@@ -231,25 +240,29 @@ public final class ChildSa {
         final byte[] iv = outbound_.getEncryption().isAead()
                 ? Bytes.longToBytes(sequence)
                 : Bytes.random(outbound_.getIvLength());
-        outbound_.sealInto(packet, 0, HEADER_LENGTH, iv, plaintext, 0, plaintextLength, packet, HEADER_LENGTH);
+        outbound_.sealInto(packet, HEADER_LENGTH, iv, plaintext, 0, plaintextLength, packet, HEADER_LENGTH);
 
         packetsOut_++;
         bytesOut_ += ipPacket.length;
+
         return packet;
     }
 
     /**
      * Authenticates and decrypts an ESP packet addressed to this SA's inbound SPI.
      *
-     * @return the decrypted content, or null if the sequence number is a replay or too old
+     * <p>Returns the decrypted content, or null if the sequence number is a replay or too old.
+     *
      * @throws CryptoException if the packet fails authentication or is malformed
      */
+    @Nullable
     public Opened open(
             final byte[] packet,
             final int length) {
         if (length < HEADER_LENGTH + inbound_.getOverhead()) {
             throw new CryptoException("ESP packet too short: " + length);
         }
+
         final long sequence = Integer.toUnsignedLong(ByteBuffer.wrap(packet, 4, 4).getInt());
         if (!replay_.check(sequence)) {
             return null;
@@ -264,6 +277,7 @@ public final class ChildSa {
         if (plaintextLength < TRAILER_LENGTH) {
             throw new CryptoException("ESP plaintext has no trailer");
         }
+
         final int nextHeader = Byte.toUnsignedInt(plaintext[plaintextLength - 1]);
         final int padLength = Byte.toUnsignedInt(plaintext[plaintextLength - 2]);
         final int innerLength = plaintextLength - TRAILER_LENGTH - padLength;
@@ -276,21 +290,12 @@ public final class ChildSa {
         if (nextHeader == NEXT_HEADER_NONE) {
             return new Opened(Content.DUMMY, null, newest);
         }
+
         if (nextHeader != NEXT_HEADER_IPV4) {
             return new Opened(Content.UNSUPPORTED, null, newest);
         }
-        return new Opened(Content.IPV4, Arrays.copyOf(plaintext, innerLength), newest);
-    }
 
-    /**
-     * A reused buffer of at least {@code length} bytes, for plaintext on its way in or out.
-     */
-    private byte[] scratch(
-            final int length) {
-        if (scratch_.length < length) {
-            scratch_ = new byte[Math.max(length, scratch_.length * 2)];
-        }
-        return scratch_;
+        return new Opened(Content.IPV4, Arrays.copyOf(plaintext, innerLength), newest);
     }
 
     public int getInboundSpi() {
@@ -367,6 +372,18 @@ public final class ChildSa {
 
     public long getBytesOut() {
         return bytesOut_;
+    }
+
+    /**
+     * A reused buffer of at least {@code length} bytes, for plaintext on its way in or out.
+     */
+    private byte[] scratch(
+            final int length) {
+        if (scratch_.length < length) {
+            scratch_ = new byte[Math.max(length, scratch_.length * 2)];
+        }
+
+        return scratch_;
     }
 
 }

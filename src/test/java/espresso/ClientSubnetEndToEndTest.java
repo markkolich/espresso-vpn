@@ -62,17 +62,19 @@ public final class ClientSubnetEndToEndTest extends AbstractEndToEndTest {
     private static final int OPT = 41;
     private static final long TIMEOUT_SECONDS = 5L;
 
-    private final BlockingQueue<byte[]> received_ = new LinkedBlockingQueue<>();
+    private final BlockingQueue<byte[]> received_;
     private DatagramSocket resolver_;
 
     public ClientSubnetEndToEndTest() {
         super("espresso-test.conf");
+        received_ = new LinkedBlockingQueue<>();
     }
 
     @Override
     protected Map<String, String> systemProperties() throws IOException {
         resolver_ = new DatagramSocket(new InetSocketAddress("127.0.0.1", 0));
         Thread.ofPlatform().daemon().start(this::answer);
+
         return ImmutableMap.of(
                 "espresso.network.dns", "127.0.0.1:" + resolver_.getLocalPort(),
                 "espresso.network.dns-client-subnet", "true");
@@ -84,7 +86,7 @@ public final class ClientSubnetEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void namesTheDeviceAndTakesTheOptRecordItAddedOutOfTheAnswer() throws Exception {
+    public void namesTheDeviceAndTakesTheOptRecordItAddedOutOfTheAnswerTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("alice", "alice-test-key-0123456789abcdef");
             final int device = phone.getVirtualIp();
@@ -105,7 +107,7 @@ public final class ClientSubnetEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void replacesAClientSubnetTheDeviceSentItself() throws Exception {
+    public void replacesAClientSubnetTheDeviceSentItselfTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("bob@example.com", "bob-test-key-0123456789abcdef");
             final int device = phone.getVirtualIp();
@@ -136,6 +138,7 @@ public final class ClientSubnetEndToEndTest extends AbstractEndToEndTest {
                 final byte[] query = Arrays.copyOf(packet.getData(), packet.getLength());
                 received_.add(query);
                 final byte[] response = query.clone();
+
                 response[2] |= (byte) 0x80;
                 resolver_.send(new DatagramPacket(response, response.length, packet.getSocketAddress()));
             } catch (final SocketException e) {
@@ -158,6 +161,7 @@ public final class ClientSubnetEndToEndTest extends AbstractEndToEndTest {
         for (final int value : new int[] {id, 0x0100, 1, 0, 0, udpPayload == 0 ? 0 : 1}) {
             u16(out, value);
         }
+
         out.writeBytes(new byte[] {6, 'f', 'o', 'o', 'b', 'a', 'r', 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0});
         u16(out, 1);
         u16(out, 1);
@@ -166,8 +170,10 @@ public final class ClientSubnetEndToEndTest extends AbstractEndToEndTest {
             for (final int value : new int[] {OPT, udpPayload, 0, 0, options.length}) {
                 u16(out, value);
             }
+
             out.writeBytes(options);
         }
+
         return out.toByteArray();
     }
 
@@ -192,8 +198,10 @@ public final class ClientSubnetEndToEndTest extends AbstractEndToEndTest {
             final int destinationPort,
             final byte[] payload) {
         final byte[] datagram = ByteBuffer.allocate(8 + payload.length)
-                .putShort((short) sourcePort).putShort((short) destinationPort)
-                .putShort((short) (8 + payload.length)).putShort((short) 0)
+                .putShort((short) sourcePort)
+                .putShort((short) destinationPort)
+                .putShort((short) (8 + payload.length))
+                .putShort((short) 0)
                 .put(payload)
                 .array();
         return Ipv4.build(Ipv4.PROTOCOL_UDP, source, destination, 1, datagram);

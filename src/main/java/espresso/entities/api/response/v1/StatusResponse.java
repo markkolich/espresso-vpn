@@ -52,7 +52,7 @@ public record StatusResponse(
     /**
      * How the server is configured, grouped, each setting with where its value came from.
      *
-     * @param sections the groups of settings
+     * <p>{@code sections}: the groups of settings.
      */
     public record Configuration(
             List<ConfigSummary.Section> sections) {
@@ -61,8 +61,6 @@ public record StatusResponse(
 
     /**
      * Connection and authentication events, newest first.
-     *
-     * @param events the events
      */
     public record Events(
             List<Activity.Event> events) {

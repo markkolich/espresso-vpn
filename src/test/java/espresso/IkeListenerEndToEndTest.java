@@ -53,7 +53,7 @@ public final class IkeListenerEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void classifiesDatagramsOnBothPorts() throws Exception {
+    public void classifiesDatagramsOnBothPortsTest() throws Exception {
         final byte[] ikeSaInit = ikeSaInitHeader();
 
         try (DatagramChannel client = DatagramChannel.open()) {
@@ -85,6 +85,7 @@ public final class IkeListenerEndToEndTest extends AbstractEndToEndTest {
             Thread.sleep(POLL_MILLIS);
             stats = getJson("/status").path("ike").path("stats");
         }
+
         assertTrue(stats.path("datagrams").asLong() >= expected, "Timed out waiting for datagrams: " + stats);
         return stats;
     }
@@ -109,6 +110,7 @@ public final class IkeListenerEndToEndTest extends AbstractEndToEndTest {
         buffer.put((byte) 0x08); // Initiator
         buffer.putInt(0); // message ID
         buffer.putInt(28); // length
+
         return buffer.array();
     }
 

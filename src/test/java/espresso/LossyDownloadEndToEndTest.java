@@ -69,6 +69,7 @@ public final class LossyDownloadEndToEndTest extends AbstractEndToEndTest {
     protected Map<String, String> systemProperties() throws IOException {
         server_ = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
         Thread.ofPlatform().daemon().start(this::serve);
+
         return ImmutableMap.of("espresso.network.dns", "127.0.0.1:" + server_.getLocalPort());
     }
 
@@ -78,7 +79,7 @@ public final class LossyDownloadEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void recoversFromScatteredLoss() throws Exception {
+    public void recoversFromScatteredLossTest() throws Exception {
         download(45100, (arrival, sequence) -> arrival % 50 == 49);
     }
 
@@ -89,13 +90,14 @@ public final class LossyDownloadEndToEndTest extends AbstractEndToEndTest {
      * burst would swallow each one in turn (a lost retransmission has its own test below).
      */
     @Test
-    public void recoversFromBurstsOfLoss() throws Exception {
+    public void recoversFromBurstsOfLossTest() throws Exception {
         final int[] start = new int[1];
         final Set<Integer> dropped = Sets.newHashSet();
         download(45101, (arrival, sequence) -> {
             if (arrival == 0) {
                 start[0] = sequence;
             }
+
             final int offset = sequence - start[0];
             final boolean inBurst = (offset >= MIB && offset < MIB + 30 * SEGMENT)
                     || (offset >= 3 * MIB && offset < 3 * MIB + 60 * SEGMENT);
@@ -109,7 +111,7 @@ public final class LossyDownloadEndToEndTest extends AbstractEndToEndTest {
      * acknowledges all of that at once, past where the rewind left off.
      */
     @Test
-    public void recoversWhenTheFastRetransmissionIsLostToo() throws Exception {
+    public void recoversWhenTheFastRetransmissionIsLostTooTest() throws Exception {
         final int[] hole = new int[1];
         final int[] copiesLost = new int[1];
         download(45102, (arrival, sequence) -> {
@@ -118,10 +120,12 @@ public final class LossyDownloadEndToEndTest extends AbstractEndToEndTest {
                 copiesLost[0] = 1;
                 return true;
             }
+
             if (copiesLost[0] == 1 && sequence == hole[0]) {
                 copiesLost[0]++;
                 return true;
             }
+
             return false;
         });
     }
@@ -174,6 +178,7 @@ public final class LossyDownloadEndToEndTest extends AbstractEndToEndTest {
         for (int i = 0; i < length; i++) {
             bytes[i] = (byte) (i ^ (i >>> 8) ^ (i >>> 16) * 31);
         }
+
         return bytes;
     }
 

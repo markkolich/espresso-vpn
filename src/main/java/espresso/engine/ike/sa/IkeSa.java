@@ -72,7 +72,7 @@ public final class IkeSa {
     private byte[] initRequest_;
     private byte[] initResponse_;
 
-    private final List<ChildSa> children_ = Lists.newArrayList();
+    private final List<ChildSa> children_;
 
     /**
      * Where IKE_SA_INIT came from, which keys the half-open lookup even after the peer moves.
@@ -85,7 +85,7 @@ public final class IkeSa {
     private long lastSeen_;
 
     private long expectedMessageId_;
-    private long lastResponseMessageId_ = -1L;
+    private long lastResponseMessageId_;
     private byte[] lastResponse_;
     // SHA-256 of the request lastResponse_ answers: only an exact copy of it gets that response
     // again, and only MAX_RETRANSMISSIONS_ANSWERED times.
@@ -118,6 +118,9 @@ public final class IkeSa {
             final boolean natTraversal,
             final State state,
             final long now) {
+        children_ = Lists.newArrayList();
+        lastResponseMessageId_ = -1L;
+
         initiatorSpi_ = initiatorSpi;
         responderSpi_ = responderSpi;
         suite_ = suite;
@@ -200,6 +203,7 @@ public final class IkeSa {
                 return Optional.of(children_.get(i));
             }
         }
+
         return Optional.empty();
     }
 
@@ -301,6 +305,7 @@ public final class IkeSa {
         if (retransmissionsAnswered_ >= MAX_RETRANSMISSIONS_ANSWERED) {
             return false;
         }
+
         retransmissionsAnswered_++;
         return true;
     }
@@ -316,11 +321,6 @@ public final class IkeSa {
             final byte[] request) {
         return lastResponse_ != null && messageId == lastResponseMessageId_
                 && MessageDigest.isEqual(lastRequestDigest_, digest(request));
-    }
-
-    private static byte[] digest(
-            final byte[] request) {
-        return Hashing.sha256().hashBytes(request).asBytes();
     }
 
     public String getIdentity() {
@@ -409,10 +409,12 @@ public final class IkeSa {
             idleTimer_.cancel();
             idleTimer_ = null;
         }
+
         if (lingerTimer_ != null) {
             lingerTimer_.cancel();
             lingerTimer_ = null;
         }
+
         children_.forEach(ChildSa::cancelLingerTimer);
     }
 
@@ -420,6 +422,11 @@ public final class IkeSa {
     public String toString() {
         return String.format("IKE_SA[%016x:%016x %s %s]", initiatorSpi_, responderSpi_,
                 identity_ != null ? identity_ : "-", peer_);
+    }
+
+    private static byte[] digest(
+            final byte[] request) {
+        return Hashing.sha256().hashBytes(request).asBytes();
     }
 
 }

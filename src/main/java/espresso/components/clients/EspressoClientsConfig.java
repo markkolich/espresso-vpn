@@ -78,15 +78,18 @@ public final class EspressoClientsConfig implements ClientsConfig {
             if (StringUtils.isBlank(client.id())) {
                 throw new EspressoException("Every entry in 'espresso.clients' needs an 'id'");
             }
+
             if (client.psk().getBytes(StandardCharsets.UTF_8).length < MIN_PSK_BYTES) {
                 throw new EspressoException("The psk of client '" + client.id() + "' is shorter than "
                         + MIN_PSK_BYTES + " bytes; generate one with GET /espresso/api/v1/psk");
             }
+
             checkPpk(client);
             if (byId.put(client.id(), client) != null) {
                 throw new EspressoException("Duplicate client id in 'espresso.clients': " + client.id());
             }
         }
+
         byId_ = ImmutableMap.copyOf(byId);
     }
 
@@ -99,6 +102,7 @@ public final class EspressoClientsConfig implements ClientsConfig {
         if (client.ppk() == null) {
             return;
         }
+
         final byte[] ppk;
         try {
             ppk = client.ppkBytes().orElseThrow();
@@ -106,6 +110,7 @@ public final class EspressoClientsConfig implements ClientsConfig {
             throw new EspressoException("The ppk of client '" + client.id() + "' is not base64; generate one with "
                     + "GET /espresso/api/v1/psk", e);
         }
+
         if (ppk.length < MIN_PPK_BYTES) {
             throw new EspressoException("The ppk of client '" + client.id() + "' is shorter than " + MIN_PPK_BYTES
                     + " bytes (256 bits); generate one with GET /espresso/api/v1/psk");

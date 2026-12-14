@@ -46,7 +46,7 @@ public final class AdminOverTunnelEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void relaysTheGatewaysPort80ToTheAdminApi() throws Exception {
+    public void relaysTheGatewaysPort80ToTheAdminApiTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("bob@example.com", "bob-test-key-0123456789abcdef");
 
@@ -74,6 +74,7 @@ public final class AdminOverTunnelEndToEndTest extends AbstractEndToEndTest {
         tcp.send(("GET " + path + " HTTP/1.1\r\n" + HttpHeaders.HOST + ": 10.77.0.1\r\n" + HttpHeaders.CONNECTION
                 + ": close\r\n\r\n")
                 .getBytes(StandardCharsets.US_ASCII));
+
         return new String(tcp.readToFin(), StandardCharsets.UTF_8);
     }
 

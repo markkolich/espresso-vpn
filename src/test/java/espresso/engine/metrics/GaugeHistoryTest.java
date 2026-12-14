@@ -38,7 +38,7 @@ public final class GaugeHistoryTest {
     private static final long MINUTE = TrafficHistory.BUCKET_MILLIS;
 
     @Test
-    public void keepsEachMinutesPeakAndCarriesTheValueThroughQuietMinutes() {
+    public void keepsEachMinutesPeakAndCarriesTheValueThroughQuietMinutesTest() {
         final GaugeHistory history = new GaugeHistory(0L);
         history.set(0L, 4L);
         history.set(10_000L, 9L);
@@ -53,7 +53,7 @@ public final class GaugeHistoryTest {
     }
 
     @Test
-    public void longQuietSpellsHoldTheValue() {
+    public void longQuietSpellsHoldTheValueTest() {
         final GaugeHistory history = new GaugeHistory(0L);
         history.set(0L, 3L);
         final GaugeHistory.Snapshot snapshot = history.snapshot(2 * TrafficHistory.BUCKETS * MINUTE);

@@ -50,7 +50,7 @@ public final class AdminOverTunnelDisabledEndToEndTest extends AbstractEndToEndT
     }
 
     @Test
-    public void staysOnLocalhost() throws Exception {
+    public void staysOnLocalhostTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("alice", "alice-test-key-0123456789abcdef");
             final TunnelTcpClient http = new TunnelTcpClient(phone, phone.getVirtualIp(), 41000, GATEWAY, 80);

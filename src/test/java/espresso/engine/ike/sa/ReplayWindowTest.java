@@ -33,18 +33,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public final class ReplayWindowTest {
 
-    private static boolean receive(
-            final ReplayWindow window,
-            final long sequence) {
-        if (!window.check(sequence)) {
-            return false;
-        }
-        window.accept(sequence);
-        return true;
-    }
-
     @Test
-    public void rejectsZeroAndDuplicates() {
+    public void rejectsZeroAndDuplicatesTest() {
         final ReplayWindow window = new ReplayWindow();
         assertFalse(window.check(0L));
         assertTrue(receive(window, 1L));
@@ -52,7 +42,7 @@ public final class ReplayWindowTest {
     }
 
     @Test
-    public void tellsTheNewestFromLatePackets() {
+    public void tellsTheNewestFromLatePacketsTest() {
         final ReplayWindow window = new ReplayWindow();
         assertTrue(window.isNewest(1L));
         assertTrue(receive(window, 5L));
@@ -64,7 +54,7 @@ public final class ReplayWindowTest {
     }
 
     @Test
-    public void acceptsReorderingWithinTheWindow() {
+    public void acceptsReorderingWithinTheWindowTest() {
         final ReplayWindow window = new ReplayWindow();
         assertTrue(receive(window, 100L));
         assertTrue(receive(window, 98L));
@@ -74,7 +64,7 @@ public final class ReplayWindowTest {
     }
 
     @Test
-    public void rejectsTooOld() {
+    public void rejectsTooOldTest() {
         final ReplayWindow window = new ReplayWindow();
         assertTrue(receive(window, 5000L));
         assertFalse(receive(window, 5000L - ReplayWindow.SIZE));
@@ -82,7 +72,7 @@ public final class ReplayWindowTest {
     }
 
     @Test
-    public void jumpClearsStaleBits() {
+    public void jumpClearsStaleBitsTest() {
         final ReplayWindow window = new ReplayWindow();
         assertTrue(receive(window, 1L));
         // 1 + SIZE lands on the same ring slot as 1 and must not be mistaken for a replay.
@@ -91,12 +81,23 @@ public final class ReplayWindowTest {
     }
 
     @Test
-    public void checkDoesNotMoveTheWindow() {
+    public void checkDoesNotMoveTheWindowTest() {
         final ReplayWindow window = new ReplayWindow();
         assertTrue(receive(window, 10L));
         // A forged packet with a huge sequence number fails authentication after check().
         assertTrue(window.check(1_000_000L));
         assertTrue(receive(window, 9L));
+    }
+
+    private static boolean receive(
+            final ReplayWindow window,
+            final long sequence) {
+        if (!window.check(sequence)) {
+            return false;
+        }
+
+        window.accept(sequence);
+        return true;
     }
 
 }

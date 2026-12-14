@@ -56,7 +56,7 @@ public final class PpkEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void mixesInThePpkThroughRekeys() throws Exception {
+    public void mixesInThePpkThroughRekeysTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)
                 .withPpk("alice", ALICE_PPK, false)) {
             final IkeMessage auth = phone.connect("alice", "alice-test-key-0123456789abcdef");
@@ -74,14 +74,16 @@ public final class PpkEndToEndTest extends AbstractEndToEndTest {
             assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 3)).source());
             phone.disconnect();
         }
+
         final JsonNode connected = getJson("/events").path("events").findValues("detail").stream()
                 .filter(detail -> detail.asText().contains("post-quantum PPK"))
-                .findFirst().orElse(null);
+                .findFirst()
+                .orElse(null);
         assertTrue(connected != null, "the activity log says so");
     }
 
     @Test
-    public void requiredPpkCannotBeSkippedOrWrong() throws Exception {
+    public void requiredPpkCannotBeSkippedOrWrongTest() throws Exception {
         // No USE_PPK at all.
         assertRejected(new TestIkeInitiator(ikeAddress_, natTraversalAddress_));
         // The wrong PPK, even offering to authenticate without one.
@@ -94,7 +96,7 @@ public final class PpkEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void anOptionalPpkMayFallBack() throws Exception {
+    public void anOptionalPpkMayFallBackTest() throws Exception {
         // Bob's PPK isn't required: the right one is used...
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)
                 .withPpk("bob@example.com", BOB_PPK, true)) {
@@ -103,6 +105,7 @@ public final class PpkEndToEndTest extends AbstractEndToEndTest {
             assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 1)).source());
             phone.disconnect();
         }
+
         // ...one the server doesn't know falls back to NO_PPK_AUTH (RFC 8784 3)...
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)
                 .withPpk("bob-old-ppk", WRONG_PPK, true)) {
@@ -113,19 +116,21 @@ public final class PpkEndToEndTest extends AbstractEndToEndTest {
             assertFalse(findSa("bob@example.com").path("postQuantum").asBoolean());
             phone.disconnect();
         }
+
         // ...and a device without one still connects.
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("bob@example.com", "bob-test-key-0123456789abcdef");
             assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 3)).source());
             phone.disconnect();
         }
+
         // But naming bob's PPK with the wrong key fails, optional or not: the server has that PPK.
         assertRejected(new TestIkeInitiator(ikeAddress_, natTraversalAddress_).withPpk("bob@example.com", WRONG_PPK,
                 true), "bob@example.com", "bob-test-key-0123456789abcdef");
     }
 
     @Test
-    public void clientWithoutPpkFallsBackOnlyWithNoPpkAuth() throws Exception {
+    public void clientWithoutPpkFallsBackOnlyWithNoPpkAuthTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)
                 .withPpk("carol", WRONG_PPK, true)) {
             phone.connect("carol", "carol-test-key-0123456789abcdef");
@@ -133,12 +138,13 @@ public final class PpkEndToEndTest extends AbstractEndToEndTest {
             assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 1)).source());
             phone.disconnect();
         }
+
         assertRejected(new TestIkeInitiator(ikeAddress_, natTraversalAddress_).withPpk("carol", WRONG_PPK, false),
                 "carol", "carol-test-key-0123456789abcdef");
     }
 
     @Test
-    public void profilesAndConfigurationShowIt() throws Exception {
+    public void profilesAndConfigurationShowItTest() throws Exception {
         final String alice = get("/clients/alice/mobileconfig").body();
         assertTrue(alice.contains("<key>PPK</key><data>AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=</data>"));
         assertTrue(alice.contains("<key>PPKIdentifier</key><string>alice</string>"));

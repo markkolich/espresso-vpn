@@ -64,7 +64,7 @@ public final class HalfOpenPerAddressEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void oneAddressCannotTakeEveryHalfOpenSlot() throws Exception {
+    public void oneAddressCannotTakeEveryHalfOpenSlotTest() throws Exception {
         // This address's first allowance: two half-open SAs, no COOKIE asked for.
         for (int i = 0; i < 2; i++) {
             try (TestIkeInitiator idle = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
@@ -72,6 +72,7 @@ public final class HalfOpenPerAddressEndToEndTest extends AbstractEndToEndTest {
                 assertTrue(!idle.wasCookieChallenged());
             }
         }
+
         assertEquals(2, stats().path("halfOpen").asInt());
 
         // Past it, the address must answer a COOKIE first: one that doesn't (as a spoofer can't)
@@ -81,6 +82,7 @@ public final class HalfOpenPerAddressEndToEndTest extends AbstractEndToEndTest {
             assertTrue(challenge.findNotify(NotifyType.COOKIE).isPresent());
             assertTrue(challenge.first(PayloadType.KE).isEmpty());
         }
+
         assertEquals(2, stats().path("halfOpen").asInt());
 
         // So filling an address's allowance with spoofed requests cannot lock out the real client
@@ -100,11 +102,13 @@ public final class HalfOpenPerAddressEndToEndTest extends AbstractEndToEndTest {
                 assertTrue(idle.wasCookieChallenged());
             }
         }
+
         assertEquals(4, stats().path("halfOpen").asInt());
         try (TestIkeInitiator greedy = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             greedy.setTimeout(SILENCE_MILLIS);
             assertThrows(IOException.class, greedy::initOnly);
         }
+
         assertEquals(4, stats().path("halfOpen").asInt());
     }
 

@@ -61,7 +61,7 @@ public final class KeyExchangeLimitEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void keyExchangesPastTheRateNeedACookieAndAreHeldPerAddress() throws Exception {
+    public void keyExchangesPastTheRateNeedACookieAndAreHeldPerAddressTest() throws Exception {
         // A new second, with the other test's half-open SAs gone (half-open-timeout is 1s).
         Thread.sleep(1_100L);
         // Invalid public values cost no key exchange, so they don't count.
@@ -71,6 +71,7 @@ public final class KeyExchangeLimitEndToEndTest extends AbstractEndToEndTest {
                 assertThrows(IOException.class, scanner::initWithInvalidPublicValue);
             }
         }
+
         try (TestIkeInitiator first = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
                 TestIkeInitiator second = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
                 TestIkeInitiator third = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
@@ -80,6 +81,7 @@ public final class KeyExchangeLimitEndToEndTest extends AbstractEndToEndTest {
                 client.initOnly();
                 assertFalse(client.wasCookieChallenged(), "within the rate");
             }
+
             // The fourth this second must echo a COOKIE, and having echoed one, gets in: the three
             // before it echoed none, so their source could have been spoofed, and they don't count
             // against this address. Counted, spoofed requests locked the real host out.
@@ -106,13 +108,14 @@ public final class KeyExchangeLimitEndToEndTest extends AbstractEndToEndTest {
      * address out.
      */
     @Test
-    public void malformedRequestsCostNoKeyExchange() throws Exception {
+    public void malformedRequestsCostNoKeyExchangeTest() throws Exception {
         Thread.sleep(1_100L);
         try (TestIkeInitiator spoofer = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
                 TestIkeInitiator victim = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             for (int i = 0; i < 20; i++) {
                 spoofer.sendInitWithMalformedNotify();
             }
+
             victim.initOnly();
             assertFalse(victim.wasCookieChallenged(), "the malformed requests used none of this second's rate");
         }

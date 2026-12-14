@@ -38,24 +38,26 @@ public final class KeyExchangeLimiterTest {
     private static final InetAddress HOST = InetAddress.getLoopbackAddress();
 
     @Test
-    public void busyOncePerSecondIsSpentUntilTheNextSecond() throws Exception {
+    public void busyOncePerSecondIsSpentUntilTheNextSecondTest() throws Exception {
         final KeyExchangeLimiter limiter = new KeyExchangeLimiter(3, 1);
         for (int i = 0; i < 3; i++) {
             assertFalse(limiter.isBusy(100L));
             assertTrue(limiter.tryAcquire(InetAddress.getByName("192.0.2." + (i + 1)), false, 100L));
         }
+
         assertTrue(limiter.isBusy(100L));
         assertTrue(limiter.isBusy(1_099L));
         assertFalse(limiter.isBusy(1_100L), "a new second");
     }
 
     @Test
-    public void onlyCookieVerifiedRequestsAreHeldToThePerAddressRate() {
+    public void onlyCookieVerifiedRequestsAreHeldToThePerAddressRateTest() {
         final KeyExchangeLimiter limiter = new KeyExchangeLimiter(100, 2);
         // Without a COOKIE the address isn't limited (a spoofed one would be someone else's)...
         for (int i = 0; i < 5; i++) {
             assertTrue(limiter.tryAcquire(HOST, false, 0L));
         }
+
         // ...nor do those count against it, or spoofing an address would lock its real host out...
         assertTrue(limiter.tryAcquire(HOST, true, 0L));
         assertTrue(limiter.tryAcquire(HOST, true, 0L));

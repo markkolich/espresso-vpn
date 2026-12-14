@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public final class NotifyLimiterTest {
 
     @Test
-    public void oncePerPeerPerInterval() {
+    public void oncePerPeerPerIntervalTest() {
         final NotifyLimiter limiter = new NotifyLimiter(1_000L, 20);
         final InetSocketAddress foo = new InetSocketAddress("192.0.2.1", 4500);
         assertTrue(limiter.tryAcquire(foo, 0L));
@@ -46,21 +46,23 @@ public final class NotifyLimiterTest {
     }
 
     @Test
-    public void capsEveryoneTogether() {
+    public void capsEveryoneTogetherTest() {
         final NotifyLimiter limiter = new NotifyLimiter(1_000L, 3);
         for (int i = 0; i < 3; i++) {
             assertTrue(limiter.tryAcquire(new InetSocketAddress("192.0.2.1", 1_000 + i), 10L));
         }
+
         assertFalse(limiter.tryAcquire(new InetSocketAddress("192.0.2.2", 500), 500L));
         assertTrue(limiter.tryAcquire(new InetSocketAddress("192.0.2.2", 500), 1_010L));
     }
 
     @Test
-    public void manySpoofedSourcesDoNotGrowIt() {
+    public void manySpoofedSourcesDoNotGrowItTest() {
         final NotifyLimiter limiter = new NotifyLimiter(1_000L, Integer.MAX_VALUE);
         for (int i = 0; i < 100_000; i++) {
             limiter.tryAcquire(new InetSocketAddress("192.0.2.1", i % 65_536), i);
         }
+
         // Nothing to assert beyond not running out of memory; the map is cleared at 1,024 peers.
         assertTrue(limiter.tryAcquire(new InetSocketAddress("198.51.100.1", 1), 200_000L));
     }

@@ -33,16 +33,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 public final class TcpFlowTest {
 
     @Test
-    public void theCongestionWindowGrowsUpToItsCapAndNeverWraps() {
-        assertEquals(15_000, TcpFlow.grownWindow(14_000, 1_000));
-        assertEquals(TcpFlow.MAX_CWND, TcpFlow.grownWindow(TcpFlow.MAX_CWND - 100, 1_460));
-        assertEquals(TcpFlow.MAX_CWND, TcpFlow.grownWindow(TcpFlow.MAX_CWND, 1_460));
+    public void theCongestionWindowGrowsUpToItsCapAndNeverWrapsTest() {
+        assertEquals(15_000, CongestionControl.grownWindow(14_000, 1_000));
+        assertEquals(CongestionControl.MAX_CWND,
+                CongestionControl.grownWindow(CongestionControl.MAX_CWND - 100, 1_460));
+        assertEquals(CongestionControl.MAX_CWND, CongestionControl.grownWindow(CongestionControl.MAX_CWND, 1_460));
         // Grown a segment per ACK for long enough, an int would have wrapped negative.
         int cwnd = 14_600;
         for (int i = 0; i < 3_000_000; i++) {
-            cwnd = TcpFlow.grownWindow(cwnd, 1_460);
+            cwnd = CongestionControl.grownWindow(cwnd, 1_460);
         }
-        assertEquals(TcpFlow.MAX_CWND, cwnd);
+
+        assertEquals(CongestionControl.MAX_CWND, cwnd);
     }
 
 }

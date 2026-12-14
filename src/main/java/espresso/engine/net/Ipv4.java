@@ -26,6 +26,7 @@
 
 package espresso.engine.net;
 
+import javax.annotation.Nullable;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -57,12 +58,10 @@ public final class Ipv4 {
     /**
      * The fields of an IPv4 header that Espresso uses.
      *
-     * @param headerLength the header length in bytes
-     * @param totalLength the total packet length in bytes
-     * @param protocol the payload protocol
-     * @param source the source address
-     * @param destination the destination address
-     * @param fragment true if this is any fragment of a fragmented packet
+     * <p>{@code headerLength}: the header length in bytes. {@code totalLength}: the total packet
+     * length in bytes. {@code protocol}: the payload protocol. {@code source}: the source address.
+     * {@code destination}: the destination address. {@code fragment}: true if this is any fragment
+     * of a fragmented packet.
      */
     public record Header(
             int headerLength,
@@ -81,13 +80,15 @@ public final class Ipv4 {
     /**
      * Parses and sanity checks an IPv4 header.
      *
-     * @return the header, or null if the packet is not a well-formed IPv4 packet
+     * <p>Returns the header, or null if the packet is not a well-formed IPv4 packet.
      */
+    @Nullable
     public static Header parseHeader(
             final byte[] packet) {
         if (packet.length < MIN_HEADER_LENGTH) {
             return null;
         }
+
         final ByteBuffer buffer = ByteBuffer.wrap(packet);
         final int versionIhl = Byte.toUnsignedInt(buffer.get(0));
         final int headerLength = (versionIhl & 0x0F) * 4;
@@ -96,8 +97,10 @@ public final class Ipv4 {
                 || totalLength > packet.length) {
             return null;
         }
+
         final int flagsOffset = Short.toUnsignedInt(buffer.getShort(6));
         final boolean fragment = (flagsOffset & FLAG_MORE_FRAGMENTS) != 0 || (flagsOffset & FRAGMENT_OFFSET_MASK) != 0;
+
         return new Header(headerLength, totalLength, Byte.toUnsignedInt(buffer.get(9)), buffer.getInt(12),
                 buffer.getInt(16), fragment);
     }
@@ -123,6 +126,7 @@ public final class Ipv4 {
         final byte[] packet = new byte[MIN_HEADER_LENGTH + payload.length];
         System.arraycopy(payload, 0, packet, MIN_HEADER_LENGTH, payload.length);
         writeHeader(packet, protocol, source, destination, identification);
+
         return packet;
     }
 
@@ -168,12 +172,15 @@ public final class Ipv4 {
             sum += ((data[index] & OCTET_MASK) << 8) | (data[index + 1] & OCTET_MASK);
             index += 2;
         }
+
         if (index < end) {
             sum += (data[index] & OCTET_MASK) << 8;
         }
+
         while ((sum >>> 16) != 0) {
             sum = (sum & WORD_MASK) + (sum >>> 16);
         }
+
         return (int) (~sum & WORD_MASK);
     }
 
@@ -185,9 +192,7 @@ public final class Ipv4 {
             final int destination,
             final int protocol,
             final int length) {
-        return ((source >>> 16) & WORD_MASK) + (source & WORD_MASK)
-                + ((destination >>> 16) & WORD_MASK) + (destination & WORD_MASK)
-                + protocol + length;
+        return wordSum(source) + wordSum(destination) + protocol + length;
     }
 
     public static int parse(
@@ -196,21 +201,23 @@ public final class Ipv4 {
         if (octets.length != 4) {
             throw new IllegalArgumentException("Not an IPv4 address: " + dotted);
         }
+
         int address = 0;
         for (final String octet : octets) {
             final int value = Integer.parseInt(octet);
             if (value < 0 || value > OCTET_MASK) {
                 throw new IllegalArgumentException("Not an IPv4 address: " + dotted);
             }
+
             address = (address << 8) | value;
         }
+
         return address;
     }
 
     public static String format(
             final int address) {
-        return ((address >>> 24) & OCTET_MASK) + "." + ((address >>> 16) & OCTET_MASK) + "."
-                + ((address >>> 8) & OCTET_MASK) + "." + (address & OCTET_MASK);
+        return octet(address, 24) + "." + octet(address, 16) + "." + octet(address, 8) + "." + octet(address, 0);
     }
 
     public static byte[] toBytes(
@@ -235,7 +242,25 @@ public final class Ipv4 {
         if (address instanceof Inet4Address) {
             return java.util.OptionalInt.of(ByteBuffer.wrap(address.getAddress()).getInt());
         }
+
         return java.util.OptionalInt.empty();
+    }
+
+    /**
+     * The sum of an address's two 16-bit words, its share of a pseudo-header checksum.
+     */
+    private static int wordSum(
+            final int address) {
+        return ((address >>> 16) & WORD_MASK) + (address & WORD_MASK);
+    }
+
+    /**
+     * The octet of an address that sits {@code shift} bits up.
+     */
+    private static int octet(
+            final int address,
+            final int shift) {
+        return (address >>> shift) & OCTET_MASK;
     }
 
 }

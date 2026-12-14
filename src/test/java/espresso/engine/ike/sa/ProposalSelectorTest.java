@@ -44,20 +44,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public final class ProposalSelectorTest {
 
-    private static Proposal ike(
-            final int number,
-            final Transform... transforms) {
-        return new Proposal(number, SaPayload.PROTOCOL_IKE, new byte[0], ImmutableList.copyOf(transforms));
-    }
-
-    private static Proposal esp(
-            final int number,
-            final Transform... transforms) {
-        return new Proposal(number, SaPayload.PROTOCOL_ESP, new byte[] {1, 2, 3, 4}, ImmutableList.copyOf(transforms));
-    }
-
     @Test
-    public void selectsTheProfileSuite() {
+    public void selectsTheProfileSuiteTest() {
         final SaPayload sa = new SaPayload(ImmutableList.of(ike(1,
                 Transform.withKeyLength(SaPayload.TRANSFORM_ENCR, 20, 256),
                 Transform.of(SaPayload.TRANSFORM_PRF, 5),
@@ -70,7 +58,7 @@ public final class ProposalSelectorTest {
     }
 
     @Test
-    public void asksForAnotherGroupWithInvalidKe() {
+    public void asksForAnotherGroupWithInvalidKeTest() {
         final SaPayload sa = new SaPayload(ImmutableList.of(ike(1,
                 Transform.withKeyLength(SaPayload.TRANSFORM_ENCR, 20, 256),
                 Transform.of(SaPayload.TRANSFORM_PRF, 5),
@@ -84,7 +72,7 @@ public final class ProposalSelectorTest {
     }
 
     @Test
-    public void skipsUnsupportedProposals() {
+    public void skipsUnsupportedProposalsTest() {
         // 3DES / HMAC-MD5 / MODP-1024: nothing Espresso accepts.
         final Proposal legacy = ike(1,
                 Transform.withKeyLength(SaPayload.TRANSFORM_ENCR, 3, 192),
@@ -104,7 +92,7 @@ public final class ProposalSelectorTest {
     }
 
     @Test
-    public void cbcWithoutIntegrityIsRejected() {
+    public void cbcWithoutIntegrityIsRejectedTest() {
         final SaPayload sa = new SaPayload(ImmutableList.of(ike(1,
                 Transform.withKeyLength(SaPayload.TRANSFORM_ENCR, 12, 256),
                 Transform.of(SaPayload.TRANSFORM_PRF, 5),
@@ -114,7 +102,7 @@ public final class ProposalSelectorTest {
     }
 
     @Test
-    public void espIgnoresDhInIkeAuthButRequiresItWithKe() {
+    public void espIgnoresDhInIkeAuthButRequiresItWithKeTest() {
         final SaPayload sa = new SaPayload(ImmutableList.of(esp(1,
                 Transform.withKeyLength(SaPayload.TRANSFORM_ENCR, 20, 256),
                 Transform.of(SaPayload.TRANSFORM_DH, 19),
@@ -130,28 +118,21 @@ public final class ProposalSelectorTest {
      * ESP SPIs 0-255 are reserved; 0 would also read as the non-ESP marker on the NAT-T port.
      */
     @Test
-    public void reservedEspSpisAreRefused() {
+    public void reservedEspSpisAreRefusedTest() {
         for (final int spi : new int[] {0, 1, 255}) {
             final SaPayload sa = new SaPayload(ImmutableList.of(gcmEsp(spi)));
             assertFalse(ProposalSelector.selectEsp(sa, ProposalSelector.DhMode.IGNORE, 0).isSelected(), "SPI " + spi);
         }
+
         final SaPayload ok = new SaPayload(ImmutableList.of(gcmEsp(256)));
         assertTrue(ProposalSelector.selectEsp(ok, ProposalSelector.DhMode.IGNORE, 0).isSelected());
-    }
-
-    private static Proposal gcmEsp(
-            final int spi) {
-        final List<Transform> transforms = ImmutableList.of(
-                Transform.withKeyLength(SaPayload.TRANSFORM_ENCR, 20, 256),
-                Transform.of(SaPayload.TRANSFORM_ESN, 0));
-        return new Proposal(1, SaPayload.PROTOCOL_ESP, Bytes.intToBytes(spi), transforms);
     }
 
     /**
      * An IKE SA rekey must name a new, non-zero initiator SPI.
      */
     @Test
-    public void ikeRekeyWithZeroSpiIsRefused() {
+    public void ikeRekeyWithZeroSpiIsRefusedTest() {
         final List<Transform> transforms = ImmutableList.of(
                 Transform.withKeyLength(SaPayload.TRANSFORM_ENCR, 20, 256),
                 Transform.of(SaPayload.TRANSFORM_PRF, 5),
@@ -167,7 +148,7 @@ public final class ProposalSelectorTest {
      * with a 256-bit key; with one, the transform is malformed and skipped.
      */
     @Test
-    public void chachaIsSelectedOnlyWithoutKeyLength() {
+    public void chachaIsSelectedOnlyWithoutKeyLengthTest() {
         final List<Transform> chacha = ImmutableList.of(
                 Transform.of(SaPayload.TRANSFORM_ENCR, 28),
                 Transform.of(SaPayload.TRANSFORM_PRF, 5),
@@ -186,12 +167,32 @@ public final class ProposalSelectorTest {
     }
 
     @Test
-    public void espRequiresNoEsn() {
+    public void espRequiresNoEsnTest() {
         final SaPayload sa = new SaPayload(ImmutableList.of(esp(1,
                 Transform.withKeyLength(SaPayload.TRANSFORM_ENCR, 20, 256),
                 Transform.of(SaPayload.TRANSFORM_ESN, 1))));
 
         assertFalse(ProposalSelector.selectEsp(sa, ProposalSelector.DhMode.IGNORE, 0).isSelected());
+    }
+
+    private static Proposal ike(
+            final int number,
+            final Transform... transforms) {
+        return new Proposal(number, SaPayload.PROTOCOL_IKE, new byte[0], ImmutableList.copyOf(transforms));
+    }
+
+    private static Proposal esp(
+            final int number,
+            final Transform... transforms) {
+        return new Proposal(number, SaPayload.PROTOCOL_ESP, new byte[] {1, 2, 3, 4}, ImmutableList.copyOf(transforms));
+    }
+
+    private static Proposal gcmEsp(
+            final int spi) {
+        final List<Transform> transforms = ImmutableList.of(
+                Transform.withKeyLength(SaPayload.TRANSFORM_ENCR, 20, 256),
+                Transform.of(SaPayload.TRANSFORM_ESN, 0));
+        return new Proposal(1, SaPayload.PROTOCOL_ESP, Bytes.intToBytes(spi), transforms);
     }
 
 }

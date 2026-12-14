@@ -53,11 +53,13 @@ public final class BatchedFlush {
         if (!channel_.eventLoop().inEventLoop()) {
             return channel_.writeAndFlush(message);
         }
+
         final ChannelFuture future = channel_.write(message);
         if (!flushScheduled_) {
             flushScheduled_ = true;
             channel_.eventLoop().execute(this::flush);
         }
+
         return future;
     }
 

@@ -26,6 +26,7 @@
 
 package espresso.engine.net;
 
+import javax.annotation.Nullable;
 import java.nio.ByteBuffer;
 
 /**
@@ -33,15 +34,10 @@ import java.nio.ByteBuffer;
  * Espresso sends back. The MSS and Window Scale (RFC 7323) options are understood; Espresso never
  * offers SACK or timestamps, so neither is in use on any flow.
  *
- * @param sourcePort the source port
- * @param destinationPort the destination port
- * @param sequence the sequence number
- * @param acknowledgment the acknowledgment number
- * @param flags the control bits
- * @param window the (unscaled) receive window
- * @param mss the MSS option, or -1 if absent
- * @param windowScale the Window Scale option's shift count, or -1 if absent
- * @param payload the segment data
+ * <p>{@code sequence}: the sequence number. {@code acknowledgment}: the acknowledgment number.
+ * {@code flags}: the control bits. {@code window}: the (unscaled) receive window. {@code mss}: the
+ * MSS option, or -1 if absent. {@code windowScale}: the Window Scale option's shift count, or -1 if
+ * absent. {@code payload}: the segment data.
  */
 public record TcpSegment(
         int sourcePort,
@@ -77,8 +73,27 @@ public record TcpSegment(
     public interface PayloadWriter {
 
         void write(
-                byte[] packet,
-                int offset);
+                final byte[] packet,
+                final int offset);
+
+    }
+
+    /**
+     * What the segments sent one way on a connection share: where they come from and go to, and
+     * the options they carry.
+     *
+     * <p>{@code source} and {@code sourcePort}: the sender's address and port. {@code destination}
+     * and {@code destinationPort}: the receiver's. {@code mss}: the MSS option to include (on
+     * SYN-ACK), or -1 for none. {@code windowScale}: the Window Scale shift to offer (on SYN-ACK),
+     * or -1 for none.
+     */
+    public record Template(
+            int source,
+            int sourcePort,
+            int destination,
+            int destinationPort,
+            int mss,
+            int windowScale) {
 
     }
 
@@ -90,8 +105,9 @@ public record TcpSegment(
     /**
      * Parses the TCP segment in an IPv4 packet.
      *
-     * @return the segment, or null if it is malformed
+     * <p>Returns the segment, or null if it is malformed.
      */
+    @Nullable
     public static TcpSegment parse(
             final byte[] packet,
             final Ipv4.Header ip) {
@@ -100,6 +116,7 @@ public record TcpSegment(
         if (length < HEADER_LENGTH) {
             return null;
         }
+
         final ByteBuffer buffer = ByteBuffer.wrap(packet, offset, length);
         final int sourcePort = Short.toUnsignedInt(buffer.getShort());
         final int destinationPort = Short.toUnsignedInt(buffer.getShort());
@@ -121,82 +138,79 @@ public record TcpSegment(
             if (kind == OPTION_END) {
                 break;
             }
+
             if (kind == OPTION_NOP) {
                 position++;
                 continue;
             }
+
             if (position + 1 >= optionsEnd) {
                 break;
             }
+
             final int optionLength = Byte.toUnsignedInt(packet[position + 1]);
             if (optionLength < 2 || position + optionLength > optionsEnd) {
                 break;
             }
+
             if (kind == OPTION_MSS && optionLength == MSS_OPTION_LENGTH) {
                 mss = ((packet[position + 2] & 0xFF) << 8) | (packet[position + 3] & 0xFF);
             } else if (kind == OPTION_WINDOW_SCALE && optionLength == WINDOW_SCALE_OPTION_LENGTH) {
                 windowScale = packet[position + 2] & 0xFF;
             }
+
             position += optionLength;
         }
 
         final byte[] payload = new byte[length - dataOffset];
         System.arraycopy(packet, offset + dataOffset, payload, 0, payload.length);
+
         return new TcpSegment(sourcePort, destinationPort, sequence, acknowledgment, flags, window, mss, windowScale,
                 payload);
     }
 
     /**
-     * Builds a whole IPv4 packet carrying a TCP segment, checksums included.
-     *
-     * @param mss the MSS option to include (on SYN-ACK), or -1 for none
+     * Builds a whole IPv4 packet carrying a TCP segment, checksums included, with the addresses,
+     * ports and options of {@code template}.
      */
     public static byte[] build(
-            final int source,
-            final int sourcePort,
-            final int destination,
-            final int destinationPort,
+            final Template template,
             final int sequence,
             final int acknowledgment,
             final int flags,
             final int window,
-            final int mss,
             final byte[] payload,
             final int identification) {
-        return build(source, sourcePort, destination, destinationPort, sequence, acknowledgment, flags, window, mss,
-                -1, payload.length, (packet, offset) -> System.arraycopy(payload, 0, packet, offset, payload.length),
-                identification);
+        return build(template, sequence, acknowledgment, flags, window, payload.length,
+                (packet, offset) -> System.arraycopy(payload, 0, packet, offset, payload.length), identification);
     }
 
     /**
-     * Builds a whole IPv4 packet carrying a TCP segment, checksums included, in one array: the
-     * payload is written straight into it by {@code payload}, with no intermediate copies.
-     *
-     * @param mss the MSS option to include (on SYN-ACK), or -1 for none
-     * @param windowScale the Window Scale shift to offer (on SYN-ACK), or -1 for none
+     * Builds a whole IPv4 packet carrying a TCP segment, checksums included, with the addresses,
+     * ports and options of {@code template}, in one array: the payload is written straight into it
+     * by {@code payload}, with no intermediate copies.
      */
     public static byte[] build(
-            final int source,
-            final int sourcePort,
-            final int destination,
-            final int destinationPort,
+            final Template template,
             final int sequence,
             final int acknowledgment,
             final int flags,
             final int window,
-            final int mss,
-            final int windowScale,
             final int payloadLength,
             final PayloadWriter payload,
             final int identification) {
+        final int source = template.source();
+        final int destination = template.destination();
+        final int mss = template.mss();
+        final int windowScale = template.windowScale();
         // Window Scale is 3 bytes, preceded by a NOP to keep the header 4 byte aligned.
         final int optionsLength = (mss >= 0 ? MSS_OPTION_LENGTH : 0) + (windowScale >= 0 ? 4 : 0);
         final int headerLength = HEADER_LENGTH + optionsLength;
         final int tcpOffset = Ipv4.MIN_HEADER_LENGTH;
         final byte[] packet = new byte[tcpOffset + headerLength + payloadLength];
         final ByteBuffer segment = ByteBuffer.wrap(packet, tcpOffset, headerLength);
-        segment.putShort((short) sourcePort);
-        segment.putShort((short) destinationPort);
+        segment.putShort((short) template.sourcePort());
+        segment.putShort((short) template.destinationPort());
         segment.putInt(sequence);
         segment.putInt(acknowledgment);
         segment.put((byte) ((headerLength / 4) << 4));
@@ -209,21 +223,25 @@ public record TcpSegment(
             segment.put((byte) MSS_OPTION_LENGTH);
             segment.putShort((short) mss);
         }
+
         if (windowScale >= 0) {
             segment.put((byte) OPTION_NOP);
             segment.put((byte) OPTION_WINDOW_SCALE);
             segment.put((byte) WINDOW_SCALE_OPTION_LENGTH);
             segment.put((byte) windowScale);
         }
+
         if (payloadLength > 0) {
             payload.write(packet, tcpOffset + headerLength);
         }
+
         final int tcpLength = headerLength + payloadLength;
         final int checksum = Ipv4.checksum(packet, tcpOffset, tcpLength,
                 Ipv4.pseudoHeaderSum(source, destination, Ipv4.PROTOCOL_TCP, tcpLength));
         packet[tcpOffset + 16] = (byte) (checksum >>> 8);
         packet[tcpOffset + 17] = (byte) checksum;
         Ipv4.writeHeader(packet, Ipv4.PROTOCOL_TCP, source, destination, identification);
+
         return packet;
     }
 

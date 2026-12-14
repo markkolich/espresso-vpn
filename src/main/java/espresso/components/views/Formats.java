@@ -52,6 +52,9 @@ public final class Formats {
     private static final double ONE_DECIMAL_BELOW_PERCENT = 10.0;
     private static final double TRACE_PERCENT = 0.1;
 
+    private Formats() {
+    }
+
     /**
      * A rate in bits per second as a number and its unit, as network speeds are given:
      * {"74.3", "Mbit/s"}, {"512", "kbit/s"}, {"0", "bit/s"}.
@@ -61,9 +64,11 @@ public final class Formats {
         if (bitsPerSecond >= MEGA) {
             return new String[] {String.format(Locale.US, "%.1f", bitsPerSecond / MEGA), "Mbit/s"};
         }
+
         if (bitsPerSecond >= KILO) {
             return new String[] {String.format(Locale.US, "%.0f", bitsPerSecond / KILO), "kbit/s"};
         }
+
         return new String[] {String.valueOf(bitsPerSecond), "bit/s"};
     }
 
@@ -76,9 +81,11 @@ public final class Formats {
         if (percent <= 0.0) {
             return "0%";
         }
+
         if (percent < TRACE_PERCENT) {
             return "<0.1%";
         }
+
         return String.format(Locale.US, percent < ONE_DECIMAL_BELOW_PERCENT ? "%.1f%%" : "%.0f%%", percent);
     }
 
@@ -110,9 +117,11 @@ public final class Formats {
         if (bitsPerSecond >= MEGA) {
             return String.format(Locale.US, "%.1f Mbit/s", bitsPerSecond / MEGA);
         }
+
         if (bitsPerSecond >= KILO) {
             return String.format(Locale.US, "%.0f kbit/s", bitsPerSecond / KILO);
         }
+
         return String.format(Locale.US, "%.0f bit/s", bitsPerSecond);
     }
 
@@ -139,6 +148,7 @@ public final class Formats {
             value /= KIB;
             unit++;
         }
+
         return unit == 0 ? bytes + " B" : String.format(Locale.US, "%.1f %s", value, UNITS[unit]);
     }
 
@@ -152,16 +162,16 @@ public final class Formats {
         if (days > 0) {
             return String.format(Locale.US, "%dd %02dh %02dm", days, hours, minutes);
         }
+
         if (hours > 0) {
             return String.format(Locale.US, "%dh %02dm", hours, minutes);
         }
+
         if (minutes > 0) {
             return String.format(Locale.US, "%dm %02ds", minutes, secs);
         }
-        return secs + "s";
-    }
 
-    private Formats() {
+        return secs + "s";
     }
 
 }

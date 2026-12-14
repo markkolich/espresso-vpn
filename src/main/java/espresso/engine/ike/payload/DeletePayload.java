@@ -36,8 +36,9 @@ import java.util.List;
 /**
  * The Delete payload (RFC 7296 3.11).
  *
- * @param protocolId {@link SaPayload#PROTOCOL_IKE} (no SPIs) or {@link SaPayload#PROTOCOL_ESP}
- * @param spis the SPIs being deleted: for ESP, the sender's inbound SPIs
+ * <p>{@code protocolId}: {@link SaPayload#PROTOCOL_IKE} (no SPIs) or
+ * {@link SaPayload#PROTOCOL_ESP}. {@code spis}: the SPIs being deleted: for ESP, the sender's
+ * inbound SPIs.
  */
 public record DeletePayload(
         int protocolId,
@@ -51,6 +52,7 @@ public record DeletePayload(
         if (body.length < FIXED_LENGTH) {
             throw new IkeParseException("Truncated Delete payload");
         }
+
         final ByteBuffer buffer = ByteBuffer.wrap(body);
         final int protocolId = Byte.toUnsignedInt(buffer.get());
         final int spiSize = Byte.toUnsignedInt(buffer.get());
@@ -58,13 +60,16 @@ public record DeletePayload(
         if (protocolId == SaPayload.PROTOCOL_IKE) {
             return new DeletePayload(protocolId, ImmutableList.of());
         }
+
         if (spiSize != ESP_SPI_LENGTH || buffer.remaining() != count * ESP_SPI_LENGTH) {
             throw new IkeParseException("Invalid Delete payload SPIs");
         }
+
         final List<Integer> spis = Lists.newArrayListWithCapacity(count);
         for (int i = 0; i < count; i++) {
             spis.add(buffer.getInt());
         }
+
         return new DeletePayload(protocolId, ImmutableList.copyOf(spis));
     }
 
@@ -77,6 +82,7 @@ public record DeletePayload(
         for (final int spi : spis) {
             out.putInt(spi);
         }
+
         return out.array();
     }
 

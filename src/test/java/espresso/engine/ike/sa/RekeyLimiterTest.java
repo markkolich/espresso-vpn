@@ -36,11 +36,12 @@ public final class RekeyLimiterTest {
     private static final long MINUTE = 60_000L;
 
     @Test
-    public void allowsABurstThenOneAnInterval() {
+    public void allowsABurstThenOneAnIntervalTest() {
         final RekeyLimiter limiter = new RekeyLimiter(3, MINUTE);
         for (int i = 0; i < 3; i++) {
             assertTrue(limiter.tryAcquire("alice", 0L), "rekey " + i);
         }
+
         assertFalse(limiter.tryAcquire("alice", 0L));
         assertFalse(limiter.tryAcquire("alice", MINUTE - 1L));
         assertTrue(limiter.tryAcquire("alice", MINUTE));
@@ -48,7 +49,7 @@ public final class RekeyLimiterTest {
     }
 
     @Test
-    public void refillsUpToTheBurstAndNoFurther() {
+    public void refillsUpToTheBurstAndNoFurtherTest() {
         final RekeyLimiter limiter = new RekeyLimiter(3, MINUTE);
         assertTrue(limiter.tryAcquire("alice", 0L));
         // An hour idle earns back the burst, not sixty.
@@ -56,11 +57,12 @@ public final class RekeyLimiterTest {
         for (int i = 0; i < 3; i++) {
             assertTrue(limiter.tryAcquire("alice", later), "rekey " + i);
         }
+
         assertFalse(limiter.tryAcquire("alice", later));
     }
 
     @Test
-    public void countsEachDeviceOnItsOwn() {
+    public void countsEachDeviceOnItsOwnTest() {
         final RekeyLimiter limiter = new RekeyLimiter(1, MINUTE);
         assertTrue(limiter.tryAcquire("alice", 0L));
         assertFalse(limiter.tryAcquire("alice", 0L));

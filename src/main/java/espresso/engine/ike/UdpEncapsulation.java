@@ -74,9 +74,11 @@ public final class UdpEncapsulation {
         if (remaining == NAT_KEEPALIVE_LENGTH) {
             return datagram.get(position) == NAT_KEEPALIVE ? Kind.NAT_KEEPALIVE : Kind.INVALID;
         }
+
         if (remaining < NON_ESP_MARKER_LENGTH) {
             return Kind.INVALID;
         }
+
         if (datagram.getInt(position) == 0) {
             return Kind.IKE;
         }

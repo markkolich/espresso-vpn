@@ -47,24 +47,30 @@ public final class ActivityTest {
 
     private static final InetSocketAddress PEER = new InetSocketAddress("192.0.2.7", 4500);
 
-    private final AtomicLong now_ = new AtomicLong();
-    private final AtomicLong wallClock_ = new AtomicLong(1_000_000L);
-    private final Activity activity_ = new Activity(ImmutableList.of("foo", "bar"), new Scheduler() {
-        @Override
-        public Cancellable schedule(
-                final long delayMillis,
-                final Runnable task) {
-            throw new UnsupportedOperationException();
-        }
+    private final AtomicLong now_;
+    private final AtomicLong wallClock_;
+    private final Activity activity_;
 
-        @Override
-        public long now() {
-            return now_.get();
-        }
-    }, wallClock_::incrementAndGet);
+    public ActivityTest() {
+        now_ = new AtomicLong();
+        wallClock_ = new AtomicLong(1_000_000L);
+        activity_ = new Activity(ImmutableList.of("foo", "bar"), new Scheduler() {
+                    @Override
+                    public Cancellable schedule(
+                            final long delayMillis,
+                            final Runnable task) {
+                        throw new UnsupportedOperationException();
+                    }
+
+                    @Override
+                    public long now() {
+                        return now_.get();
+                    }
+                }, wallClock_::incrementAndGet);
+    }
 
     @Test
-    public void recordsRoundTripsForConfiguredClientsOnly() {
+    public void recordsRoundTripsForConfiguredClientsOnlyTest() {
         final NetStack.Meter foo = activity_.meter("foo");
         foo.roundTrip(40_000L);
         foo.roundTrip(35_000L);
@@ -79,7 +85,7 @@ public final class ActivityTest {
     }
 
     @Test
-    public void countsRetransmissionsAndConnections() {
+    public void countsRetransmissionsAndConnectionsTest() {
         final NetStack.Meter foo = activity_.meter("foo");
         foo.segments(10, 0);
         foo.segments(5, 2);
@@ -90,6 +96,7 @@ public final class ActivityTest {
         now_.set(2 * TrafficHistory.BUCKET_MILLIS);
         foo.closed();
         final Activity.ClientSnapshot snapshot = activity_.snapshot("foo").orElseThrow();
+
         assertEquals(15L, snapshot.segments().day(Activity.SEGMENTS));
         assertEquals(2L, snapshot.segments().day(Activity.RETRANSMITTED));
         assertEquals(3L, snapshot.connectionsOpened().totals().get(0));
@@ -100,7 +107,7 @@ public final class ActivityTest {
     }
 
     @Test
-    public void countsTrafficPerClient() {
+    public void countsTrafficPerClientTest() {
         activity_.received("foo", 100, Protocol.TCP);
         activity_.received("foo", 50, Protocol.QUIC);
         activity_.sent("foo", 1_000, Protocol.QUIC);
@@ -120,7 +127,7 @@ public final class ActivityTest {
     }
 
     @Test
-    public void logsConnectionsNewestFirst() {
+    public void logsConnectionsNewestFirstTest() {
         final IkeSa sa = sa("foo");
         activity_.connected(sa);
         activity_.moved(sa, new InetSocketAddress("198.51.100.1", 4500));
@@ -139,7 +146,7 @@ public final class ActivityTest {
      * a wrong key while disabled is a failed login, logged and counted as ever.
      */
     @Test
-    public void logsDisablingOnceAndWrongKeysWhileDisabled() {
+    public void logsDisablingOnceAndWrongKeysWhileDisabledTest() {
         final IkeSa sa = sa("foo");
         activity_.connected(sa);
         activity_.closed(sa, IkeResponder.Closed.DISABLED);
@@ -163,17 +170,18 @@ public final class ActivityTest {
     }
 
     @Test
-    public void disablingADeviceNotConnectedSaysNothingMore() {
+    public void disablingADeviceNotConnectedSaysNothingMoreTest() {
         activity_.disabled("foo", 0);
         assertEquals("", activity_.snapshot("foo").orElseThrow().events().get(0).detail());
     }
 
     @Test
-    public void unknownIdentitiesShareOneBoundedLog() {
+    public void unknownIdentitiesShareOneBoundedLogTest() {
         activity_.authenticationFailed("foo", PEER);
         for (int i = 0; i < 3 * Activity.MAX_EVENTS; i++) {
             activity_.authenticationFailed("mallory-" + i + "\n", PEER);
         }
+
         assertEquals(1L, activity_.snapshot("foo").orElseThrow().authFailures());
         assertEquals(3L * Activity.MAX_EVENTS, activity_.getUnknownAuthFailures());
         assertEquals(2, activity_.snapshot().size());
@@ -186,27 +194,19 @@ public final class ActivityTest {
     }
 
     @Test
-    public void eachClientKeepsItsNewestEvents() {
+    public void eachClientKeepsItsNewestEventsTest() {
         final IkeSa sa = sa("bar");
         for (int i = 0; i < Activity.MAX_EVENTS + 10; i++) {
             activity_.connected(sa);
         }
+
         final Activity.ClientSnapshot bar = activity_.snapshot("bar").orElseThrow();
         assertEquals(Activity.MAX_EVENTS, bar.events().size());
         assertEquals(Activity.MAX_EVENTS + 10L, bar.connections());
     }
 
-    private static IkeSa sa(
-            final String identity) {
-        final IkeSa sa = new IkeSa(1L, 2L, null, null, new byte[0], new byte[0], new byte[0], new byte[0], PEER,
-                true, IkeSa.State.ESTABLISHED, 0L);
-        sa.setIdentity(identity);
-        sa.setVirtualIp(Ipv4.parse("10.77.0.2"));
-        return sa;
-    }
-
     @Test
-    public void keepsTheLastFiftyKindsOfRefusedPacketNewestFirst() {
+    public void keepsTheLastFiftyKindsOfRefusedPacketNewestFirstTest() {
         final NetStack.Meter foo = activity_.meter("foo");
         final NetStack.Refusal mdns = new NetStack.Refusal("UDP", Ipv4.parse("224.0.0.251"), 5353, null,
                 "multicast, which isn't relayed");
@@ -215,6 +215,7 @@ public final class ActivityTest {
             foo.refused(new NetStack.Refusal("UDP", Ipv4.parse("10.99.0.3"), 1_000 + i, "foobar.example",
                     "another VPN address"));
         }
+
         List<Activity.Refused> refused = activity_.refused("foo");
         assertEquals(Activity.MAX_REFUSED, refused.size());
         assertEquals(1_049, refused.get(0).refusal().port(), "newest first");
@@ -235,26 +236,8 @@ public final class ActivityTest {
         assertTrue(activity_.refused("nobody").isEmpty());
     }
 
-    private static Activity activityAt(
-            final List<String> clients,
-            final long now) {
-        return new Activity(clients, new Scheduler() {
-            @Override
-            public Cancellable schedule(
-                    final long delayMillis,
-                    final Runnable task) {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public long now() {
-                return now;
-            }
-        }, () -> 2_000_000L);
-    }
-
     @Test
-    public void restoresWhatItSavedMovedOnByTheMinutesDown() {
+    public void restoresWhatItSavedMovedOnByTheMinutesDownTest() {
         now_.set(1_000L);
         activity_.received("foo", 100, Protocol.TCP);
         activity_.sent("foo", 200, Protocol.UDP);
@@ -266,6 +249,7 @@ public final class ActivityTest {
         foo.refused(new NetStack.Refusal("UDP", Ipv4.parse("224.0.0.251"), 5353, null, "multicast"));
         activity_.connected(sa("foo"));
         activity_.authenticationFailed("mallory", PEER);
+
         final Activity.Saved saved = activity_.save();
 
         // A new process, its clock elsewhere, 3 minutes later by the wall clock.
@@ -290,10 +274,38 @@ public final class ActivityTest {
         assertEquals(100L, snapshot.mix().series(Protocol.TCP.ordinal()).get(then));
         assertEquals(1, restored.refused("foo").size());
         assertEquals(1L, restored.getUnknownAuthFailures());
-        assertTrue(restored.recentEvents(10).stream().anyMatch(e -> e.client().equals("mallory")));
+        assertTrue(restored.recentEvents(10).stream().anyMatch(e -> "mallory".equals(e.client())));
 
         // A device no longer configured is left out.
         assertEquals(1, activityAt(ImmutableList.of("bar"), later).restore(saved, 3L));
+    }
+
+    private static IkeSa sa(
+            final String identity) {
+        final IkeSa sa = new IkeSa(1L, 2L, null, null, new byte[0], new byte[0], new byte[0], new byte[0], PEER,
+                true, IkeSa.State.ESTABLISHED, 0L);
+        sa.setIdentity(identity);
+        sa.setVirtualIp(Ipv4.parse("10.77.0.2"));
+
+        return sa;
+    }
+
+    private static Activity activityAt(
+            final List<String> clients,
+            final long now) {
+        return new Activity(clients, new Scheduler() {
+            @Override
+            public Cancellable schedule(
+                    final long delayMillis,
+                    final Runnable task) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public long now() {
+                return now;
+            }
+        }, () -> 2_000_000L);
     }
 
 }

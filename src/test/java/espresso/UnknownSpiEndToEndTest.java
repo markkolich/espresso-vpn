@@ -66,7 +66,7 @@ public final class UnknownSpiEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void answersALivenessCheckOnAForgottenIkeSa() throws Exception {
+    public void answersALivenessCheckOnAForgottenIkeSaTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("alice", "alice-test-key-0123456789abcdef");
             final long notifies = stat("unknownSpiNotifies");
@@ -97,7 +97,7 @@ public final class UnknownSpiEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void hintsAtAForgottenChildSa() throws Exception {
+    public void hintsAtAForgottenChildSaTest() throws Exception {
         try (TestIkeInitiator stranger = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             final long notifies = stat("unknownSpiNotifies");
             stranger.sendEsp(esp(UNKNOWN_SPI, 64));
@@ -106,6 +106,7 @@ public final class UnknownSpiEndToEndTest extends AbstractEndToEndTest {
             assertFalse(hint.header().isResponse());
             assertEquals(ExchangeType.INFORMATIONAL.getValue(), hint.header().exchangeType());
             final NotifyPayload invalidSpi = hint.plain().findNotify(NotifyType.INVALID_SPI).orElseThrow();
+
             assertEquals(SaPayload.PROTOCOL_ESP, invalidSpi.protocolId());
             assertArrayEquals(ByteBuffer.allocate(4).putInt(UNKNOWN_SPI).array(), invalidSpi.spi());
             assertEquals(notifies + 1, stat("unknownSpiNotifies"));
@@ -113,13 +114,14 @@ public final class UnknownSpiEndToEndTest extends AbstractEndToEndTest {
     }
 
     @Test
-    public void staysQuietWhereItWouldAmplifyOrTheClientIsConnected() throws Exception {
+    public void staysQuietWhereItWouldAmplifyOrTheClientIsConnectedTest() throws Exception {
         // A tiny packet would get a larger hint back: nothing.
         try (TestIkeInitiator stranger = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             stranger.setTimeout(SILENCE_MILLIS);
             stranger.sendEsp(esp(UNKNOWN_SPI, 8));
             assertThrows(IOException.class, stranger::receiveIke);
         }
+
         // A connected client's stray ESP (say, for a Child SA it just rekeyed away) is expected.
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("bob@example.com", "bob-test-key-0123456789abcdef");

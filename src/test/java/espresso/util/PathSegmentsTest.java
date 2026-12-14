@@ -33,14 +33,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 public final class PathSegmentsTest {
 
     @Test
-    public void decodesPercentEscapes() {
+    public void decodesPercentEscapesTest() {
         assertEquals("foo@example.com", PathSegments.decode("foo%40example.com"));
         assertEquals("foo bar", PathSegments.decode("foo%20bar"));
         assertEquals("foobar", PathSegments.decode("foobar"));
     }
 
     @Test
-    public void keepsPlusesAndMalformedEscapes() {
+    public void keepsPlusesAndMalformedEscapesTest() {
         assertEquals("foo+bar", PathSegments.decode("foo+bar"));
         assertEquals("foo%zzbar", PathSegments.decode("foo%zzbar"));
     }

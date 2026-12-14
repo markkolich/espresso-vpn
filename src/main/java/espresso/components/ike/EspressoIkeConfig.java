@@ -74,6 +74,7 @@ public final class EspressoIkeConfig implements IkeConfig {
         if (StringUtils.isBlank(serverId_)) {
             throw new EspressoException("'espresso.ike.server-id' must be set to the server's DNS name");
         }
+
         mobike_ = config.getBoolean(MOBIKE_PROP);
         halfOpenLimit_ = config.getInt(HALF_OPEN_LIMIT_PROP);
         halfOpenTimeout_ = config.getDuration(HALF_OPEN_TIMEOUT_PROP);
@@ -83,6 +84,7 @@ public final class EspressoIkeConfig implements IkeConfig {
         if (halfOpenPerAddress_ < 1) {
             throw new EspressoException("'espresso.ike.half-open-per-address' must be at least 1");
         }
+
         keyExchangeRate_ = config.getInt(KEY_EXCHANGE_RATE_PROP);
         keyExchangeRatePerAddress_ = config.getInt(KEY_EXCHANGE_RATE_PER_ADDRESS_PROP);
         if (keyExchangeRate_ < 1 || keyExchangeRatePerAddress_ < 1) {
@@ -99,6 +101,7 @@ public final class EspressoIkeConfig implements IkeConfig {
             if (!hostAndPort.hasPort()) {
                 throw new EspressoException("'" + prop + "' needs a port, as host:port: " + value);
             }
+
             return new InetSocketAddress(hostAndPort.getHost(), hostAndPort.getPort());
         } catch (final IllegalArgumentException e) {
             throw new EspressoException("'" + prop + "' is not a valid host:port: " + value, e);

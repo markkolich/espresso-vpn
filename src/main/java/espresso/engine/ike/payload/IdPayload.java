@@ -37,8 +37,7 @@ import java.util.Arrays;
 /**
  * The Identification payloads, IDi and IDr (RFC 7296 3.5).
  *
- * @param idType the ID type, e.g. {@link #ID_FQDN}
- * @param data the identification data
+ * <p>{@code idType}: the ID type, e.g. {@link #ID_FQDN}. {@code data}: the identification data.
  */
 public record IdPayload(
         int idType,
@@ -58,6 +57,7 @@ public record IdPayload(
         if (body.length < FIXED_LENGTH) {
             throw new IkeParseException("Truncated ID payload");
         }
+
         return new IdPayload(Byte.toUnsignedInt(body[0]), Arrays.copyOfRange(body, FIXED_LENGTH, body.length));
     }
 
@@ -74,6 +74,7 @@ public record IdPayload(
                 throw new IllegalArgumentException("Invalid IPv4 identity: " + identity, e);
             }
         }
+
         final int type = identity.contains("@") ? ID_RFC822_ADDR : ID_FQDN;
         return new IdPayload(type, identity.getBytes(StandardCharsets.UTF_8));
     }
@@ -83,8 +84,10 @@ public record IdPayload(
      */
     public String identity() {
         if (idType == ID_IPV4_ADDR && data.length == IPV4_LENGTH) {
-            return (data[0] & 0xFF) + "." + (data[1] & 0xFF) + "." + (data[2] & 0xFF) + "." + (data[3] & 0xFF);
+            return Byte.toUnsignedInt(data[0]) + "." + Byte.toUnsignedInt(data[1]) + "."
+                    + Byte.toUnsignedInt(data[2]) + "." + Byte.toUnsignedInt(data[3]);
         }
+
         return new String(data, StandardCharsets.UTF_8);
     }
 
