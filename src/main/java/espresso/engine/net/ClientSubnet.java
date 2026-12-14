@@ -29,6 +29,8 @@ package espresso.engine.net;
 import javax.annotation.Nullable;
 import java.util.Arrays;
 
+import static espresso.engine.crypto.Bytes.u16;
+
 /**
  * Names each device in the DNS queries Espresso forwards from the gateway, with an EDNS Client
  * Subnet option (RFC 7871) carrying its VPN address. Every VPN device's DNS reaches the resolver
@@ -303,12 +305,6 @@ import java.util.Arrays;
         }
 
         return -1;
-    }
-
-    private static int u16(
-            final byte[] bytes,
-            final int offset) {
-        return (bytes[offset] & BYTE) << 8 | bytes[offset + 1] & BYTE;
     }
 
     private static int put16(

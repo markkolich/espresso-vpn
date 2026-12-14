@@ -27,7 +27,6 @@
 package espresso.engine.crypto;
 
 import java.math.BigInteger;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
 
@@ -41,37 +40,11 @@ public final class Bytes {
     private Bytes() {
     }
 
-    public static byte[] concat(
-            final byte[]... parts) {
-        int length = 0;
-        for (final byte[] part : parts) {
-            length += part.length;
-        }
-
-        final byte[] out = new byte[length];
-        int offset = 0;
-        for (final byte[] part : parts) {
-            System.arraycopy(part, 0, out, offset, part.length);
-            offset += part.length;
-        }
-
-        return out;
-    }
-
     public static byte[] slice(
             final byte[] bytes,
             final int offset,
             final int length) {
         return Arrays.copyOfRange(bytes, offset, offset + length);
-    }
-
-    /**
-     * Compares two arrays in time that depends only on their lengths, for MACs and AUTH values.
-     */
-    public static boolean constantTimeEquals(
-            final byte[] a,
-            final byte[] b) {
-        return MessageDigest.isEqual(a, b);
     }
 
     public static byte[] random(
@@ -119,44 +92,13 @@ public final class Bytes {
         return out;
     }
 
-    public static byte[] longToBytes(
-            final long value) {
-        final byte[] out = new byte[Long.BYTES];
-        for (int i = Long.BYTES - 1; i >= 0; i--) {
-            out[i] = (byte) (value >>> (8 * (Long.BYTES - 1 - i)));
-        }
-
-        return out;
-    }
-
-    public static byte[] intToBytes(
-            final int value) {
-        return new byte[] {(byte) (value >>> 24), (byte) (value >>> 16), (byte) (value >>> 8), (byte) value};
-    }
-
-    public static String toHex(
-            final byte[] bytes) {
-        final StringBuilder sb = new StringBuilder(bytes.length * 2);
-        for (final byte b : bytes) {
-            sb.append(Character.forDigit((b >>> 4) & 0x0F, 16)).append(Character.forDigit(b & 0x0F, 16));
-        }
-
-        return sb.toString();
-    }
-
-    public static byte[] fromHex(
-            final String hex) {
-        final String clean = hex.replaceAll("\\s", "");
-        if (clean.length() % 2 != 0) {
-            throw new IllegalArgumentException("Odd length hex string");
-        }
-
-        final byte[] out = new byte[clean.length() / 2];
-        for (int i = 0; i < out.length; i++) {
-            out[i] = (byte) Integer.parseInt(clean.substring(2 * i, 2 * i + 2), 16);
-        }
-
-        return out;
+    /**
+     * The unsigned 16-bit big-endian number at {@code offset}: a port, a length, a DNS ID.
+     */
+    public static int u16(
+            final byte[] bytes,
+            final int offset) {
+        return Byte.toUnsignedInt(bytes[offset]) << Byte.SIZE | Byte.toUnsignedInt(bytes[offset + 1]);
     }
 
 }

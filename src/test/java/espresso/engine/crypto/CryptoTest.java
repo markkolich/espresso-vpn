@@ -32,7 +32,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
+import java.util.HexFormat;
 
+import static com.google.common.primitives.Bytes.concat;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -50,7 +52,7 @@ public final class CryptoTest {
                 "what do ya want ".getBytes(StandardCharsets.US_ASCII),
                 "for nothing?".getBytes(StandardCharsets.US_ASCII));
 
-        assertEquals("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843", Bytes.toHex(mac));
+        assertEquals("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843", HexFormat.of().formatHex(mac));
     }
 
     @Test
@@ -75,7 +77,7 @@ public final class CryptoTest {
         final byte[] t2 = prf.apply(key, t1, seed, new byte[] {2});
         final byte[] t3 = prf.apply(key, t2, seed, new byte[] {3});
 
-        assertArrayEquals(Bytes.slice(Bytes.concat(t1, t2, t3), 0, 70), prf.plus(key, seed, 70));
+        assertArrayEquals(Bytes.slice(concat(t1, t2, t3), 0, 70), prf.plus(key, seed, 70));
     }
 
     @ParameterizedTest

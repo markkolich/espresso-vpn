@@ -237,7 +237,7 @@ final class RetransmitTimer {
             return INITIAL_RTO_MILLIS;
         }
 
-        return Math.min(MAX_RTO_MILLIS, Math.max(MIN_RTO_MILLIS, srtt_ + Math.max(1L, 4 * rttvar_)));
+        return Math.clamp(srtt_ + Math.max(1L, 4 * rttvar_), MIN_RTO_MILLIS, MAX_RTO_MILLIS);
     }
 
     private void onRetransmitTimer() {

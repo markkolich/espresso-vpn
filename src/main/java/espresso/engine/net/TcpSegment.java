@@ -29,6 +29,8 @@ package espresso.engine.net;
 import javax.annotation.Nullable;
 import java.nio.ByteBuffer;
 
+import static espresso.engine.crypto.Bytes.u16;
+
 /**
  * A TCP segment (RFC 9293) inside an IPv4 packet: parsing what clients send, and building what
  * Espresso sends back. The MSS and Window Scale (RFC 7323) options are understood; Espresso never
@@ -154,7 +156,7 @@ public record TcpSegment(
             }
 
             if (kind == OPTION_MSS && optionLength == MSS_OPTION_LENGTH) {
-                mss = ((packet[position + 2] & 0xFF) << 8) | (packet[position + 3] & 0xFF);
+                mss = u16(packet, position + 2);
             } else if (kind == OPTION_WINDOW_SCALE && optionLength == WINDOW_SCALE_OPTION_LENGTH) {
                 windowScale = packet[position + 2] & 0xFF;
             }

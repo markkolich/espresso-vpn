@@ -26,13 +26,13 @@
 
 package espresso.engine.net;
 
-import com.google.common.primitives.Bytes;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
 import java.util.Arrays;
 import java.util.Random;
 
+import static com.google.common.primitives.Bytes.concat;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -78,7 +78,7 @@ public final class ClientSubnetTest {
      */
     @Test
     public void replacesTheDevicesOwnClientSubnetInItsOptRecordTest() {
-        final byte[] query = query(7, 4096, Bytes.concat(COOKIE, ecs(10, 9, 9, 9)));
+        final byte[] query = query(7, 4096, concat(COOKIE, ecs(10, 9, 9, 9)));
         final ClientSubnet.Tagged tagged = ClientSubnet.tag(query, DEVICE);
         assertNotNull(tagged);
         assertFalse(tagged.optAdded());
@@ -86,7 +86,7 @@ public final class ClientSubnetTest {
         final int opt = OPT_OFFSET;
         assertEquals(4096, u16(sent, opt + 3));
         assertEquals(0x8000, u16(sent, opt + 7), "the DO bit kept");
-        assertArrayEquals(Bytes.concat(COOKIE, ecs(10, 77, 0, 2)), Arrays.copyOfRange(sent, opt + 11, sent.length));
+        assertArrayEquals(concat(COOKIE, ecs(10, 77, 0, 2)), Arrays.copyOfRange(sent, opt + 11, sent.length));
         assertEquals(COOKIE.length + 12, u16(sent, opt + 9));
     }
 
@@ -97,11 +97,11 @@ public final class ClientSubnetTest {
         assertNull(ClientSubnet.tag(withFlags(plain, 0x2900), DEVICE), "an UPDATE, say (opcode 5)");
         assertNull(ClientSubnet.tag(withCount(plain, 4, 2), DEVICE), "two questions");
         assertNull(ClientSubnet.tag(withCount(plain, 6, 1), DEVICE), "an answer record in a query");
-        assertNull(ClientSubnet.tag(Bytes.concat(plain, new byte[] {9}), DEVICE), "trailing bytes");
+        assertNull(ClientSubnet.tag(concat(plain, new byte[] {9}), DEVICE), "trailing bytes");
         assertNull(ClientSubnet.tag(Arrays.copyOf(plain, plain.length - 1), DEVICE), "truncated");
         assertNull(ClientSubnet.tag(new byte[5], DEVICE), "shorter than a header");
         final byte[] withOpt = query(1, 1232, null);
-        assertNull(ClientSubnet.tag(withCount(Bytes.concat(withOpt, tsig()), 10, 2), DEVICE),
+        assertNull(ClientSubnet.tag(withCount(concat(withOpt, tsig()), 10, 2), DEVICE),
                 "a signed query (TSIG after the OPT record): changing it would break the signature");
         final byte[] notOpt = withOpt.clone();
 
@@ -122,7 +122,7 @@ public final class ClientSubnetTest {
     public void leavesAnAnswerWithoutATrailingOptRecordAsItIsTest() {
         final byte[] noOpt = withCount(answer(false), 10, 0);
         assertSame(noOpt, ClientSubnet.withoutOpt(noOpt));
-        final byte[] optNotLast = withCount(Bytes.concat(answer(true), tsig()), 10, 2);
+        final byte[] optNotLast = withCount(concat(answer(true), tsig()), 10, 2);
         assertSame(optNotLast, ClientSubnet.withoutOpt(optNotLast));
         final byte[] truncated = Arrays.copyOf(answer(true), answer(true).length - 3);
 

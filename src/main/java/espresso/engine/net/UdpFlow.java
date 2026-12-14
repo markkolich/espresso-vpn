@@ -41,6 +41,8 @@ import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Set;
 
+import static espresso.engine.crypto.Bytes.u16;
+
 /**
  * One UDP flow from a VPN client, relayed through its own upstream socket so replies can be
  * matched back to the client's port ("NAT"). Only datagrams from the destination the client
@@ -235,7 +237,7 @@ final class UdpFlow {
 
     private static int id(
             final byte[] message) {
-        return (message[0] & 0xFF) << 8 | message[1] & 0xFF;
+        return u16(message, 0);
     }
 
     private void write(

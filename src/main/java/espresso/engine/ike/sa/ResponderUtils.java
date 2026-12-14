@@ -27,6 +27,8 @@
 package espresso.engine.ike.sa;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.primitives.Ints;
+import com.google.common.primitives.Longs;
 import espresso.engine.crypto.Bytes;
 import espresso.engine.ike.ExchangeType;
 import espresso.engine.ike.IkeHeader;
@@ -91,7 +93,7 @@ final class ResponderUtils {
             final int proposalNumber,
             final ChildSa child) {
         return new SaPayload(ImmutableList.of(new SaPayload.Proposal(proposalNumber, SaPayload.PROTOCOL_ESP,
-                Bytes.intToBytes(child.getInboundSpi()), child.getSuite().transforms()))).encode();
+                Ints.toByteArray(child.getInboundSpi()), child.getSuite().transforms()))).encode();
     }
 
     /* package */ static IkeHeader responseHeader(
@@ -130,8 +132,8 @@ final class ResponderUtils {
             final InetSocketAddress address) {
         try {
             final MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
-            sha1.update(Bytes.longToBytes(spiI));
-            sha1.update(Bytes.longToBytes(spiR));
+            sha1.update(Longs.toByteArray(spiI));
+            sha1.update(Longs.toByteArray(spiR));
             sha1.update(address.getAddress().getAddress());
             sha1.update(new byte[] {(byte) (address.getPort() >>> 8), (byte) address.getPort()});
             return sha1.digest();

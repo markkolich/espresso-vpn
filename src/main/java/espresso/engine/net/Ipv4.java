@@ -26,10 +26,12 @@
 
 package espresso.engine.net;
 
+import com.google.common.net.InetAddresses;
+import com.google.common.primitives.Ints;
+
 import javax.annotation.Nullable;
 import java.net.Inet4Address;
 import java.net.InetAddress;
-import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 
 /**
@@ -197,41 +199,33 @@ public final class Ipv4 {
 
     public static int parse(
             final String dotted) {
-        final String[] octets = dotted.trim().split("\\.");
-        if (octets.length != 4) {
+        final InetAddress address;
+        try {
+            address = InetAddresses.forString(dotted.trim());
+        } catch (final IllegalArgumentException e) {
+            throw new IllegalArgumentException("Not an IPv4 address: " + dotted, e);
+        }
+
+        if (!(address instanceof Inet4Address)) {
             throw new IllegalArgumentException("Not an IPv4 address: " + dotted);
         }
 
-        int address = 0;
-        for (final String octet : octets) {
-            final int value = Integer.parseInt(octet);
-            if (value < 0 || value > OCTET_MASK) {
-                throw new IllegalArgumentException("Not an IPv4 address: " + dotted);
-            }
-
-            address = (address << 8) | value;
-        }
-
-        return address;
+        return Ints.fromByteArray(address.getAddress());
     }
 
     public static String format(
             final int address) {
-        return octet(address, 24) + "." + octet(address, 16) + "." + octet(address, 8) + "." + octet(address, 0);
+        return InetAddresses.fromInteger(address).getHostAddress();
     }
 
     public static byte[] toBytes(
             final int address) {
-        return ByteBuffer.allocate(4).putInt(address).array();
+        return Ints.toByteArray(address);
     }
 
     public static InetAddress toInetAddress(
             final int address) {
-        try {
-            return InetAddress.getByAddress(toBytes(address));
-        } catch (final UnknownHostException e) {
-            throw new IllegalStateException("Four bytes is always a valid IPv4 address", e);
-        }
+        return InetAddresses.fromInteger(address);
     }
 
     /**
@@ -240,7 +234,7 @@ public final class Ipv4 {
     public static java.util.OptionalInt fromInetAddress(
             final InetAddress address) {
         if (address instanceof Inet4Address) {
-            return java.util.OptionalInt.of(ByteBuffer.wrap(address.getAddress()).getInt());
+            return java.util.OptionalInt.of(Ints.fromByteArray(address.getAddress()));
         }
 
         return java.util.OptionalInt.empty();
@@ -252,15 +246,6 @@ public final class Ipv4 {
     private static int wordSum(
             final int address) {
         return ((address >>> 16) & WORD_MASK) + (address & WORD_MASK);
-    }
-
-    /**
-     * The octet of an address that sits {@code shift} bits up.
-     */
-    private static int octet(
-            final int address,
-            final int shift) {
-        return (address >>> shift) & OCTET_MASK;
     }
 
 }

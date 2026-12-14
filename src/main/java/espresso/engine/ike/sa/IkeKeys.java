@@ -26,9 +26,12 @@
 
 package espresso.engine.ike.sa;
 
+import com.google.common.primitives.Longs;
 import espresso.engine.crypto.Bytes;
 import espresso.engine.crypto.PacketCipher;
 import espresso.engine.crypto.PrfAlgorithm;
+
+import static com.google.common.primitives.Bytes.concat;
 
 /**
  * The keys of one IKE SA (RFC 7296 2.14):
@@ -56,7 +59,7 @@ public record IkeKeys(
             final byte[] nonceR,
             final long spiI,
             final long spiR) {
-        final byte[] skeyseed = suite.prf().apply(Bytes.concat(nonceI, nonceR), sharedSecret);
+        final byte[] skeyseed = suite.prf().apply(concat(nonceI, nonceR), sharedSecret);
         return expand(suite, skeyseed, nonceI, nonceR, spiI, spiR);
     }
 
@@ -103,7 +106,7 @@ public record IkeKeys(
         final int total = 3 * prfLength + 2 * integLength + 2 * encrLength;
 
         final byte[] keymat = suite.prf().plus(skeyseed,
-                Bytes.concat(nonceI, nonceR, Bytes.longToBytes(spiI), Bytes.longToBytes(spiR)), total);
+                concat(nonceI, nonceR, Longs.toByteArray(spiI), Longs.toByteArray(spiR)), total);
         int offset = 0;
         final byte[] skD = Bytes.slice(keymat, offset, prfLength);
         offset += prfLength;

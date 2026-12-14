@@ -26,6 +26,7 @@
 
 package espresso.engine.ike.sa;
 
+import com.google.common.primitives.Longs;
 import espresso.engine.crypto.Bytes;
 import espresso.engine.crypto.PrfAlgorithm;
 import espresso.engine.ike.IkeMessage;
@@ -35,6 +36,9 @@ import espresso.engine.ike.payload.NotifyPayload;
 import espresso.engine.loop.Scheduler;
 
 import java.net.InetSocketAddress;
+import java.security.MessageDigest;
+
+import static com.google.common.primitives.Bytes.concat;
 
 /**
  * The COOKIEs (RFC 7296 2.6) an {@link IkeResponder} asks for under load, before any
@@ -105,7 +109,7 @@ final class IkeCookies {
         }
 
         final byte[] expected = cookie(version, secret, nonceI, peer, request.header().initiatorSpi());
-        return Bytes.constantTimeEquals(expected, notify.data());
+        return MessageDigest.isEqual(expected, notify.data());
     }
 
     private void rotateCookieSecret() {
@@ -126,8 +130,8 @@ final class IkeCookies {
             final byte[] nonceI,
             final InetSocketAddress peer,
             final long spiI) {
-        return Bytes.concat(new byte[] {(byte) version}, PrfAlgorithm.HMAC_SHA2_256.apply(secret, nonceI,
-                peer.getAddress().getAddress(), Bytes.longToBytes(spiI)));
+        return concat(new byte[] {(byte) version}, PrfAlgorithm.HMAC_SHA2_256.apply(secret, nonceI,
+                peer.getAddress().getAddress(), Longs.toByteArray(spiI)));
     }
 
 }

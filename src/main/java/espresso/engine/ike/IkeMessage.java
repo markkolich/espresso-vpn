@@ -37,6 +37,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
+import static com.google.common.primitives.Bytes.concat;
+
 /**
  * A whole IKEv2 message: the header and its payloads. For an encrypted message the payloads
  * are the ones inside the SK payload, after decryption.
@@ -182,7 +184,7 @@ public record IkeMessage(
 
         final byte[] sealed = cipher.seal(associatedData.array(), Bytes.random(cipher.getIvLength()),
                 plaintext.array());
-        return Bytes.concat(associatedData.array(), sealed);
+        return concat(associatedData.array(), sealed);
     }
 
     private static IkeHeader withLayout(

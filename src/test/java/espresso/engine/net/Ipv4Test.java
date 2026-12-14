@@ -26,8 +26,9 @@
 
 package espresso.engine.net;
 
-import espresso.engine.crypto.Bytes;
 import org.junit.jupiter.api.Test;
+
+import java.util.HexFormat;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -41,7 +42,7 @@ public final class Ipv4Test {
      */
     @Test
     public void headerChecksumTest() {
-        final byte[] header = Bytes.fromHex("450000730000400040110000c0a80001c0a800c7");
+        final byte[] header = HexFormat.of().parseHex("450000730000400040110000c0a80001c0a800c7");
 
         assertEquals(0xB861, Ipv4.checksum(header, 0, header.length, 0));
     }
@@ -63,7 +64,7 @@ public final class Ipv4Test {
     @Test
     public void rejectsNonIpv4Test() {
         assertNull(Ipv4.parseHeader(new byte[10]));
-        assertNull(Ipv4.parseHeader(Bytes.fromHex("600000000000000000000000000000000000000000")));
+        assertNull(Ipv4.parseHeader(HexFormat.of().parseHex("600000000000000000000000000000000000000000")));
     }
 
     @Test

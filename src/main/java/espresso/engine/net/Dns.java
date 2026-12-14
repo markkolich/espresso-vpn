@@ -32,6 +32,8 @@ import javax.annotation.Nullable;
 import java.util.List;
 import java.util.Locale;
 
+import static espresso.engine.crypto.Bytes.u16;
+
 /**
  * Reads the names behind addresses out of DNS responses (RFC 1035) relayed to clients, so their
  * connections can be shown by name. Only what a client asked for and the IPv4 addresses it got:
@@ -252,12 +254,6 @@ final class Dns {
             final char low,
             final char high) {
         return c >= low && c <= high;
-    }
-
-    private static int u16(
-            final byte[] bytes,
-            final int at) {
-        return (Byte.toUnsignedInt(bytes[at]) << Byte.SIZE) | Byte.toUnsignedInt(bytes[at + 1]);
     }
 
 }

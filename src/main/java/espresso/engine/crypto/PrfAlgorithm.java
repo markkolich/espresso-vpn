@@ -32,6 +32,8 @@ import java.io.ByteArrayOutputStream;
 import java.util.Arrays;
 import java.util.Optional;
 
+import static com.google.common.primitives.Bytes.concat;
+
 /**
  * IKEv2 pseudorandom functions (transform type 2), and {@code prf+} (RFC 7296 section 2.13).
  *
@@ -130,7 +132,7 @@ public enum PrfAlgorithm {
         return new HmacSigner.Builder()
                 .setAlgorithm(hmac_)
                 .setSecret(key)
-                .setMessage(Bytes.concat(data))
+                .setMessage(concat(data))
                 .build();
     }
 

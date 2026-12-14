@@ -28,6 +28,8 @@ package espresso;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
+import com.google.common.primitives.Ints;
+import com.google.common.primitives.Longs;
 import espresso.engine.crypto.Bytes;
 import espresso.engine.crypto.KeyExchange;
 import espresso.engine.crypto.PacketCipher;
@@ -57,6 +59,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.UnaryOperator;
+
+import static com.google.common.primitives.Bytes.concat;
 
 /**
  * The IKE side of a test IKE peer ({@link TestIkeInitiator}): IKE_SA_INIT, answering a COOKIE
@@ -183,7 +187,7 @@ abstract class AbstractTestIkeInitiator extends AbstractTestIkePeer {
         final List<Payload> ppkPayloads = Lists.newArrayList();
         if (ppkAgreed_ && ppkId_ != null) {
             ppkPayloads.add(notify(NotifyPayload.of(NotifyType.PPK_IDENTITY,
-                    Bytes.concat(new byte[] {2}, ppkId_.getBytes(StandardCharsets.UTF_8)))));
+                    concat(new byte[] {2}, ppkId_.getBytes(StandardCharsets.UTF_8)))));
         }
 
         if (ppkAgreed_ && noPpkAuth_) {
@@ -255,7 +259,7 @@ abstract class AbstractTestIkeInitiator extends AbstractTestIkePeer {
         final KeyExchange keyExchange = KeyExchange.generate(suite_.dhGroup());
         final byte[] nonceI = Bytes.random(32);
         final int ourSpi = Bytes.randomInt() | 0x10000;
-        final NotifyPayload rekey = new NotifyPayload(SaPayload.PROTOCOL_ESP, Bytes.intToBytes(spi),
+        final NotifyPayload rekey = new NotifyPayload(SaPayload.PROTOCOL_ESP, Ints.toByteArray(spi),
                 NotifyType.REKEY_SA, new byte[0]);
         final IkeMessage response = request(ExchangeType.CREATE_CHILD_SA, ImmutableList.of(
                 notify(rekey),
@@ -302,7 +306,7 @@ abstract class AbstractTestIkeInitiator extends AbstractTestIkePeer {
         final byte[] nonceI = Bytes.random(32);
         final long newSpiI = Bytes.randomLong() | 1L;
         final SaPayload offered = new SaPayload(ImmutableList.of(
-                new Proposal(1, SaPayload.PROTOCOL_IKE, Bytes.longToBytes(newSpiI), suite_.transforms())));
+                new Proposal(1, SaPayload.PROTOCOL_IKE, Longs.toByteArray(newSpiI), suite_.transforms())));
         final IkeMessage response = request(ExchangeType.CREATE_CHILD_SA, ImmutableList.of(
                 Payload.of(PayloadType.SA, offered.encode()),
                 Payload.of(PayloadType.NONCE, nonceI),

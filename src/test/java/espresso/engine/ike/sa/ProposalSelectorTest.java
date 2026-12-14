@@ -27,7 +27,7 @@
 package espresso.engine.ike.sa;
 
 import com.google.common.collect.ImmutableList;
-import espresso.engine.crypto.Bytes;
+import com.google.common.primitives.Ints;
 import espresso.engine.crypto.EncryptionAlgorithm;
 import espresso.engine.crypto.IntegrityAlgorithm;
 import espresso.engine.crypto.PrfAlgorithm;
@@ -192,7 +192,7 @@ public final class ProposalSelectorTest {
         final List<Transform> transforms = ImmutableList.of(
                 Transform.withKeyLength(SaPayload.TRANSFORM_ENCR, 20, 256),
                 Transform.of(SaPayload.TRANSFORM_ESN, 0));
-        return new Proposal(1, SaPayload.PROTOCOL_ESP, Bytes.intToBytes(spi), transforms);
+        return new Proposal(1, SaPayload.PROTOCOL_ESP, Ints.toByteArray(spi), transforms);
     }
 
 }

@@ -55,6 +55,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import static com.google.common.primitives.Bytes.concat;
+
 /**
  * One ephemeral Diffie-Hellman key exchange (transform type 4) for one IKE or Child SA: our key
  * pair, its public value as sent in a KE payload, and the shared secret {@code g^ir}.
@@ -73,6 +75,7 @@ public final class KeyExchange {
     public static final int CURVE25519 = 31;
 
     private static final int X25519_LENGTH = 32;
+    private static final int MODP_2048_LENGTH = 256;
 
     /**
      * The RFC 3526 2048-bit MODP prime: 2^2048 - 2^1984 - 1 + 2^64 * (floor(2^1918 * pi) + 124476).
@@ -110,7 +113,6 @@ public final class KeyExchange {
             ECP_256, curveParameters("secp256r1"),
             ECP_384, curveParameters("secp384r1"),
             ECP_521, curveParameters("secp521r1"));
-    private static final int MODP_2048_LENGTH = 256;
 
     private final int group_;
     private final KeyPair keyPair_;
@@ -223,7 +225,7 @@ public final class KeyExchange {
         }
 
         final ECPoint w = ((ECPublicKey) keyPair_.getPublic()).getW();
-        return Bytes.concat(
+        return concat(
                 Bytes.unsignedFixed(w.getAffineX(), coordinateLength_),
                 Bytes.unsignedFixed(w.getAffineY(), coordinateLength_));
     }

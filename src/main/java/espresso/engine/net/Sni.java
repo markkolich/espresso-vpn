@@ -28,6 +28,8 @@ package espresso.engine.net;
 
 import java.util.Locale;
 
+import static espresso.engine.crypto.Bytes.u16;
+
 /**
  * Reads the server name (SNI, RFC 6066) from the start of a TLS connection: the client's
  * ClientHello, which names the host it is connecting to in the clear. A ClientHello with a
@@ -220,12 +222,6 @@ final class Sni {
         }
 
         return at;
-    }
-
-    private static int u16(
-            final byte[] bytes,
-            final int at) {
-        return (Byte.toUnsignedInt(bytes[at]) << Byte.SIZE) | Byte.toUnsignedInt(bytes[at + 1]);
     }
 
 }

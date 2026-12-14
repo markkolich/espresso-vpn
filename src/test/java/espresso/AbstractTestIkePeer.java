@@ -27,6 +27,7 @@
 package espresso;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.primitives.Ints;
 import espresso.engine.crypto.Bytes;
 import espresso.engine.ike.Payload;
 import espresso.engine.ike.PayloadType;
@@ -45,6 +46,8 @@ import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+
+import static com.google.common.primitives.Bytes.concat;
 
 /**
  * The UDP side of a test IKE peer ({@link TestIkeInitiator}): its socket, raw IKE messages to and
@@ -105,7 +108,7 @@ abstract class AbstractTestIkePeer implements AutoCloseable {
      */
     /* package */ byte[] forgedEsp(
             final int length) {
-        return Bytes.concat(Bytes.intToBytes(child_.getOutboundSpi()), Bytes.intToBytes(1_000_000),
+        return concat(Ints.toByteArray(child_.getOutboundSpi()), Ints.toByteArray(1_000_000),
                 Bytes.random(length));
     }
 
@@ -128,7 +131,7 @@ abstract class AbstractTestIkePeer implements AutoCloseable {
             final byte[] message) throws IOException {
         try (DatagramSocket other = new DatagramSocket(new InetSocketAddress("127.0.0.1", 0))) {
             other.setSoTimeout(socket_.getSoTimeout());
-            final byte[] datagram = Bytes.concat(new byte[MARKER], message);
+            final byte[] datagram = concat(new byte[MARKER], message);
             other.send(new DatagramPacket(datagram, datagram.length, natTraversalAddress_));
             final byte[] buffer = new byte[65_535];
             final DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
@@ -148,7 +151,7 @@ abstract class AbstractTestIkePeer implements AutoCloseable {
      */
     /* package */ void sendRawIke(
             final byte[] message) throws IOException {
-        send(Bytes.concat(new byte[MARKER], message), natTraversalAddress_);
+        send(concat(new byte[MARKER], message), natTraversalAddress_);
     }
 
     /**
@@ -170,7 +173,7 @@ abstract class AbstractTestIkePeer implements AutoCloseable {
             final byte[] message,
             final InetSocketAddress to,
             final boolean natTraversal) throws IOException {
-        send(natTraversal ? Bytes.concat(new byte[MARKER], message) : message, to);
+        send(natTraversal ? concat(new byte[MARKER], message) : message, to);
         while (true) {
             final byte[] datagram = receive();
             if (natTraversal) {
@@ -278,7 +281,7 @@ abstract class AbstractTestIkePeer implements AutoCloseable {
             final int pfsGroup,
             final int spi) {
         final ChildSuite offered = new ChildSuite(suite.encryption(), suite.keyBits(), suite.integrity(), pfsGroup);
-        return new SaPayload(ImmutableList.of(new Proposal(1, SaPayload.PROTOCOL_ESP, Bytes.intToBytes(spi),
+        return new SaPayload(ImmutableList.of(new Proposal(1, SaPayload.PROTOCOL_ESP, Ints.toByteArray(spi),
                 offered.transforms())));
     }
 

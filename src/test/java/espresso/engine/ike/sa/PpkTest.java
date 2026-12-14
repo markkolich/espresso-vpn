@@ -37,6 +37,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 
+import static com.google.common.primitives.Bytes.concat;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -66,11 +67,11 @@ public final class PpkTest {
     @Test
     public void recognizesThePpkIdentifierTest() {
         final byte[] id = "foobar".getBytes(StandardCharsets.US_ASCII);
-        assertTrue(IkeAuthExchange.namesPpk(Bytes.concat(new byte[] {2}, id), "foobar"), "PPK_ID_FIXED");
-        assertTrue(IkeAuthExchange.namesPpk(Bytes.concat(new byte[] {1}, id), "foobar"), "PPK_ID_OPAQUE");
+        assertTrue(IkeAuthExchange.namesPpk(concat(new byte[] {2}, id), "foobar"), "PPK_ID_FIXED");
+        assertTrue(IkeAuthExchange.namesPpk(concat(new byte[] {1}, id), "foobar"), "PPK_ID_OPAQUE");
         assertTrue(IkeAuthExchange.namesPpk(id, "foobar"), "the identifier alone");
-        assertFalse(IkeAuthExchange.namesPpk(Bytes.concat(new byte[] {3}, id), "foobar"));
-        assertFalse(IkeAuthExchange.namesPpk(Bytes.concat(new byte[] {2}, id), "foobaz"));
+        assertFalse(IkeAuthExchange.namesPpk(concat(new byte[] {3}, id), "foobar"));
+        assertFalse(IkeAuthExchange.namesPpk(concat(new byte[] {2}, id), "foobaz"));
         assertFalse(IkeAuthExchange.namesPpk(new byte[0], "foobar"));
     }
 
@@ -80,7 +81,7 @@ public final class PpkTest {
         final Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(key, "HmacSHA256"));
 
-        return mac.doFinal(Bytes.concat(value, new byte[] {1}));
+        return mac.doFinal(concat(value, new byte[] {1}));
     }
 
 }

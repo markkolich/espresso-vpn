@@ -27,7 +27,6 @@
 package espresso;
 
 import com.google.common.collect.ImmutableMap;
-import com.google.common.primitives.Bytes;
 import espresso.engine.net.Ipv4;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -45,6 +44,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
+import static com.google.common.primitives.Bytes.concat;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -182,7 +182,7 @@ public final class ClientSubnetEndToEndTest extends AbstractEndToEndTest {
      */
     private static byte[] ecs(
             final int address) {
-        return Bytes.concat(new byte[] {0, 8, 0, 8, 0, 1, 32, 0}, ByteBuffer.allocate(4).putInt(address).array());
+        return concat(new byte[] {0, 8, 0, 8, 0, 1, 32, 0}, ByteBuffer.allocate(4).putInt(address).array());
     }
 
     private static byte[] payload(

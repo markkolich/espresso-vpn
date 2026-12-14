@@ -27,6 +27,7 @@
 package espresso.engine.ike.sa;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.primitives.Longs;
 import espresso.engine.crypto.Bytes;
 import espresso.engine.crypto.CryptoException;
 import espresso.engine.crypto.PacketCipher;
@@ -38,6 +39,8 @@ import javax.annotation.Nullable;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.List;
+
+import static com.google.common.primitives.Bytes.concat;
 
 /**
  * One ESP Child SA in tunnel mode, and the ESP packet format itself (RFC 4303).
@@ -184,8 +187,8 @@ public final class ChildSa {
             final byte[] nonceI,
             final byte[] nonceR) {
         final byte[] seed = sharedSecret != null
-                ? Bytes.concat(sharedSecret, nonceI, nonceR)
-                : Bytes.concat(nonceI, nonceR);
+                ? concat(sharedSecret, nonceI, nonceR)
+                : concat(nonceI, nonceR);
         final int encrLength = suite.encryptionKeyMaterialLength();
         final int integLength = suite.integrity().getKeyLength();
         final byte[] keymat = prf.plus(skD, seed, 2 * (encrLength + integLength));
@@ -238,7 +241,7 @@ public final class ChildSa {
         final byte[] packet = new byte[HEADER_LENGTH + outbound_.getOverhead() + plaintextLength];
         ByteBuffer.wrap(packet).putInt(outboundSpi_).putInt((int) sequence);
         final byte[] iv = outbound_.getEncryption().isAead()
-                ? Bytes.longToBytes(sequence)
+                ? Longs.toByteArray(sequence)
                 : Bytes.random(outbound_.getIvLength());
         outbound_.sealInto(packet, HEADER_LENGTH, iv, plaintext, 0, plaintextLength, packet, HEADER_LENGTH);
 

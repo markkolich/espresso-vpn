@@ -27,6 +27,7 @@
 package espresso.engine.ike.sa;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.primitives.Ints;
 import espresso.engine.crypto.Bytes;
 import espresso.engine.ike.ExchangeType;
 import espresso.engine.ike.IkeHeader;
@@ -94,7 +95,7 @@ final class UnknownSpiNotifier {
         // No SPIs mean anything to the client here; RFC 7296 1.5 allows random ones.
         final IkeHeader header = new IkeHeader(Bytes.randomLong() | 1L, 0L, 0, IkeHeader.IKE_MAJOR_VERSION, 0,
                 ExchangeType.INFORMATIONAL.getValue(), IkeHeader.FLAG_INITIATOR, 0L, 0L);
-        final NotifyPayload invalidSpi = new NotifyPayload(SaPayload.PROTOCOL_ESP, Bytes.intToBytes(spi),
+        final NotifyPayload invalidSpi = new NotifyPayload(SaPayload.PROTOCOL_ESP, Ints.toByteArray(spi),
                 NotifyType.INVALID_SPI, new byte[0]);
         transport_.sendIke(IkeMessage.encode(header, ImmutableList.of(notifyPayload(invalidSpi))), peer, true);
         stats_.countUnknownSpiNotify();

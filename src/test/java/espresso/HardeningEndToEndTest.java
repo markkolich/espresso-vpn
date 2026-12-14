@@ -29,6 +29,7 @@ package espresso;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
+import com.google.common.primitives.Ints;
 import espresso.engine.crypto.Bytes;
 import espresso.engine.ike.ExchangeType;
 import espresso.engine.ike.IkeMessage;
@@ -46,6 +47,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.function.UnaryOperator;
 
+import static com.google.common.primitives.Bytes.concat;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -286,7 +288,7 @@ public final class HardeningEndToEndTest extends AbstractHardeningEndToEndTest {
                     new DeletePayload(SaPayload.PROTOCOL_ESP, ImmutableList.of(spi)).encode());
             // Two SPIs promised, one given.
             final Payload malformed = Payload.of(PayloadType.DELETE,
-                    Bytes.concat(new byte[] {(byte) SaPayload.PROTOCOL_ESP, 4, 0, 2}, Bytes.intToBytes(spi)));
+                    concat(new byte[] {(byte) SaPayload.PROTOCOL_ESP, 4, 0, 2}, Ints.toByteArray(spi)));
             phone.setTimeout(SILENCE_MILLIS);
             assertThrows(IOException.class, () -> phone.informational(ImmutableList.of(good, malformed)),
                     "a malformed INFORMATIONAL gets no answer");

@@ -28,6 +28,7 @@ package espresso.engine.ike.sa;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
+import com.google.common.primitives.Longs;
 import espresso.engine.crypto.Bytes;
 import espresso.engine.crypto.KeyExchange;
 import espresso.engine.ike.IkeMessage;
@@ -193,7 +194,7 @@ final class CreateChildSaExchange {
         LOG.info("Rekeyed {} as {}", sa, replacement);
 
         final SaPayload.Proposal accepted = new SaPayload.Proposal(selection.proposal().number(),
-                SaPayload.PROTOCOL_IKE, Bytes.longToBytes(spiR), suite.transforms());
+                SaPayload.PROTOCOL_IKE, Longs.toByteArray(spiR), suite.transforms());
         return Response.of(ImmutableList.of(
                 Payload.of(PayloadType.SA, new SaPayload(ImmutableList.of(accepted)).encode()),
                 Payload.of(PayloadType.NONCE, nonceR),

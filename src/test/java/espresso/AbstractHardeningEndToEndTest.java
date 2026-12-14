@@ -28,6 +28,7 @@ package espresso;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.collect.ImmutableList;
+import com.google.common.primitives.Ints;
 import espresso.engine.crypto.Bytes;
 import espresso.engine.ike.ExchangeType;
 import espresso.engine.ike.IkeHeader;
@@ -47,6 +48,7 @@ import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.function.UnaryOperator;
 
+import static com.google.common.primitives.Bytes.concat;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -101,7 +103,7 @@ public abstract class AbstractHardeningEndToEndTest extends AbstractEndToEndTest
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.initOnly();
             final long dropped = stats().path("ikeDropped").asLong();
-            final byte[] fragmentBody = Bytes.concat(new byte[] {0, 1, 0, 2}, Bytes.random(80));
+            final byte[] fragmentBody = concat(new byte[] {0, 1, 0, 2}, Bytes.random(80));
             phone.sendRawIke(IkeMessage.encode(phone.header(ExchangeType.IKE_AUTH, 1L),
                     ImmutableList.of(Payload.of(PayloadType.SKF, fragmentBody))));
 
@@ -352,7 +354,7 @@ public abstract class AbstractHardeningEndToEndTest extends AbstractEndToEndTest
 
     /* package */ static byte[] espProposalWithSpi(
             final int spi) {
-        return new SaPayload(ImmutableList.of(new SaPayload.Proposal(1, SaPayload.PROTOCOL_ESP, Bytes.intToBytes(spi),
+        return new SaPayload(ImmutableList.of(new SaPayload.Proposal(1, SaPayload.PROTOCOL_ESP, Ints.toByteArray(spi),
                 TestIkeInitiator.PROFILE_CHILD_SUITE.transforms()))).encode();
     }
 
