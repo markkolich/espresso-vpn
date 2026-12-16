@@ -115,7 +115,8 @@ final class BudgetedRecvAllocator implements MaxMessagesRecvByteBufAllocator {
                 return delegate().guess();
             }
 
-            return (int) Math.max(1L, Math.min(delegate().guess(), allowance));
+            final int guess = delegate().guess();
+            return (int) Math.max(1L, Math.min(guess, allowance));
         }
 
         @Override

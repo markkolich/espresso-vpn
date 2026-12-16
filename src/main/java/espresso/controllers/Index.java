@@ -33,6 +33,7 @@ import curacao.core.servlet.ServletContext;
 import curacao.freemarker.entities.FreeMarkerContent;
 import espresso.components.freemarker.EspressoFreeMarkerContent;
 import espresso.components.vite.ViteManifest;
+import espresso.filters.AllowedHostFilter;
 
 import static curacao.annotations.Route.Method.GET;
 
@@ -63,7 +64,8 @@ public final class Index {
     }
 
     @Route(value = "^(?!/api/|/metrics$|/static/).*$",
-            methods = GET)
+            methods = GET,
+            filters = AllowedHostFilter.class)
     public FreeMarkerContent index() {
         return EspressoFreeMarkerContent.newHtmlBuilder("templates/index.ftl")
                 .withAttr(TEMPLATE_ATTR_CONTEXT_PATH, contextPath_)

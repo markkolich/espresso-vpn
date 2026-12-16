@@ -35,6 +35,8 @@ import espresso.components.clients.ClientsConfig;
 import espresso.components.config.ConfigSummary;
 import espresso.components.vpn.VpnServer;
 import espresso.engine.metrics.Activity;
+import espresso.engine.metrics.CounterHistory;
+import espresso.engine.metrics.GaugeHistory;
 import espresso.engine.metrics.LatencyHistory;
 import espresso.engine.metrics.ThroughputMeter;
 import espresso.engine.metrics.TrafficHistory;
@@ -247,34 +249,43 @@ public final class Views {
         final Instant now = Instant.now();
 
         return activity.stream()
-                .map(client -> {
-                    // A client may briefly hold two (a rekey); its newest established one is current.
-                    final Optional<VpnServer.SaView> sa = sas.stream()
-                            .filter(s -> client.id().equals(s.identity()) && ESTABLISHED.equals(s.state()))
-                            .max(Comparator.comparing(VpnServer.SaView::created));
-                    final long[] day = Charts.dayTotals(client.traffic());
-                    final LatencyHistory.Snapshot latency = client.latency();
-                    final LatencyHistory.Snapshot internet = client.internetLatency();
-                    return new View.Device(client.id(), vpnServer_.isEnabled(client.id()), sa.isPresent(),
-                            sa.map(VpnServer.SaView::postQuantum).orElse(false),
-                            sa.map(VpnServer.SaView::virtualIp).orElse("-"),
-                            sa.map(s -> Formats.peer(s.peer())).orElse("-"),
-                            sa.map(s -> Formats.duration(Duration.between(s.created(), now))).orElse("-"),
-                            Formats.bytes(day[0]), Formats.bytes(day[1]),
-                            Formats.bytes(client.bytesSent()), Formats.bytes(client.bytesReceived()),
-                            client.connections(), client.authFailures(),
-                            Charts.chart(client.traffic(), latency, internet, chart),
-                            Formats.milliseconds(latency.recent(RECENT_LATENCY_MINUTES)),
-                            Formats.milliseconds(Charts.typical(latency)),
-                            Formats.milliseconds(internet.recent(RECENT_LATENCY_MINUTES)),
-                            Formats.milliseconds(Charts.typical(internet)),
-                            Charts.retransmitted(client.segments().day(Activity.SEGMENTS),
-                                    client.segments().day(Activity.RETRANSMITTED)),
-                            client.connectionsOpen().current(), client.connectionsOpened().day(0),
-                            Charts.mix(client.mix()));
-                })
+                .map(client -> summary(client, sas, now, chart))
                 .sorted(Comparator.comparing((View.Device d) -> !d.connected()).thenComparing(View.Device::id))
                 .collect(ImmutableList.toImmutableList());
+    }
+
+    private View.Device summary(
+            final Activity.ClientSnapshot client,
+            final List<VpnServer.SaView> sas,
+            final Instant now,
+            final View.Chart chart) {
+        // A client may briefly hold two (a rekey); its newest established one is current.
+        final Optional<VpnServer.SaView> sa = sas.stream()
+                .filter(s -> client.id().equals(s.identity()) && ESTABLISHED.equals(s.state()))
+                .max(Comparator.comparing(VpnServer.SaView::created));
+        final long[] day = Charts.dayTotals(client.traffic());
+        final LatencyHistory.Snapshot latency = client.latency();
+        final LatencyHistory.Snapshot internet = client.internetLatency();
+        final boolean postQuantum = sa.map(VpnServer.SaView::postQuantum).orElse(false);
+        final String virtualIp = sa.map(VpnServer.SaView::virtualIp).orElse("-");
+        final String peer = sa.map(s -> Formats.peer(s.peer())).orElse("-");
+        final String connected = sa.map(s -> Formats.duration(Duration.between(s.created(), now))).orElse("-");
+        final CounterHistory.Snapshot segments = client.segments();
+        final String retransmitted = Charts.retransmitted(segments.day(Activity.SEGMENTS),
+                segments.day(Activity.RETRANSMITTED));
+        final GaugeHistory.Snapshot connectionsOpen = client.connectionsOpen();
+        final CounterHistory.Snapshot connectionsOpened = client.connectionsOpened();
+
+        return new View.Device(client.id(), vpnServer_.isEnabled(client.id()), sa.isPresent(), postQuantum,
+                virtualIp, peer, connected, Formats.bytes(day[0]), Formats.bytes(day[1]),
+                Formats.bytes(client.bytesSent()), Formats.bytes(client.bytesReceived()),
+                client.connections(), client.authFailures(),
+                Charts.chart(client.traffic(), latency, internet, chart),
+                Formats.milliseconds(latency.recent(RECENT_LATENCY_MINUTES)),
+                Formats.milliseconds(Charts.typical(latency)),
+                Formats.milliseconds(internet.recent(RECENT_LATENCY_MINUTES)),
+                Formats.milliseconds(Charts.typical(internet)),
+                retransmitted, connectionsOpen.current(), connectionsOpened.day(0), Charts.mix(client.mix()));
     }
 
     private static View.Refused toRefused(
@@ -298,11 +309,12 @@ public final class Views {
             default -> "";
         };
         final String retransmitted = c.retransmitted() > 0 ? Charts.retransmitted(c.segments(), c.retransmitted()) : "";
+        final String protocol = c.protocol().toLowerCase(Locale.ROOT);
 
         return new View.Connection(
-                c.protocol().toLowerCase(Locale.ROOT) + "-" + c.clientPort() + "-" + destination.replace(':', '-'),
+                protocol + "-" + c.clientPort() + "-" + destination.replace(':', '-'),
                 c.protocol(),
-                c.protocol().toLowerCase(Locale.ROOT),
+                protocol,
                 c.host(),
                 source,
                 destination,
@@ -349,7 +361,10 @@ public final class Views {
     private List<View.Event> events(
             final List<Activity.Event> events) {
         return events.stream()
-                .map(event -> toEvent(event, clientsConfig_.find(event.client()).isPresent()))
+                .map(event -> {
+                    final Optional<ClientsConfig.Client> client = clientsConfig_.find(event.client());
+                    return toEvent(event, client.isPresent());
+                })
                 .collect(ImmutableList.toImmutableList());
     }
 

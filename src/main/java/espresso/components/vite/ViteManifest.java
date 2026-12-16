@@ -30,6 +30,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Sets;
+import com.typesafe.config.Config;
 import curacao.annotations.Component;
 import curacao.annotations.Injectable;
 import curacao.core.servlet.ServletContext;
@@ -90,8 +91,9 @@ public final class ViteManifest {
             final EspressoConfig espressoConfig,
             final EspressoJacksonObjectMapper espressoJacksonObjectMapper) {
         contextPath_ = servletContext.getContextPath();
-        devServer_ = espressoConfig.getEspressoConfig().hasPath(VITE_DEV_SERVER_PROP)
-                ? Strings.CS.removeEnd(espressoConfig.getEspressoConfig().getString(VITE_DEV_SERVER_PROP), "/")
+        final Config config = espressoConfig.getEspressoConfig();
+        devServer_ = config.hasPath(VITE_DEV_SERVER_PROP)
+                ? Strings.CS.removeEnd(config.getString(VITE_DEV_SERVER_PROP), "/")
                 : null;
 
         if (StringUtils.isNotBlank(devServer_)) {
@@ -172,7 +174,8 @@ public final class ViteManifest {
             final String key = imported.asText();
             if (visited.add(key)) {
                 final JsonNode importedChunk = manifest.path(key);
-                preloads.add(importedChunk.path("file").asText());
+                final JsonNode file = importedChunk.path("file");
+                preloads.add(file.asText());
                 collect(manifest, importedChunk, styles, preloads, visited);
             }
         }

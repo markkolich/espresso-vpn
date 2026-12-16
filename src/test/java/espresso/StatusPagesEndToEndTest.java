@@ -100,13 +100,15 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
 
         final Matcher script = MODULE_SCRIPT.matcher(page);
         assertTrue(script.find(), page);
-        final HttpResponse<String> bundle = getPage(script.group(1).substring("/espresso".length()));
+        final String scriptPath = script.group(1).substring("/espresso".length());
+        final HttpResponse<String> bundle = getPage(scriptPath);
         assertEquals(200, bundle.statusCode());
         assertTrue(bundle.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("").contains("javascript"));
         final Matcher stylesheet = STYLESHEET.matcher(page);
 
         assertTrue(stylesheet.find(), page);
-        assertEquals(200, getPage(stylesheet.group(1).substring("/espresso".length())).statusCode());
+        final String stylesheetPath = stylesheet.group(1).substring("/espresso".length());
+        assertEquals(200, getPage(stylesheetPath).statusCode());
     }
 
     @Test
@@ -129,7 +131,7 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
 
             // Headline numbers: now, both ways, and the peak.
             final ImmutableList.Builder<String> tiles = ImmutableList.builder();
-            overview.get("tiles").forEach(tile -> tiles.add(tile.get("label").asText()));
+            overview.get("tiles").forEach(tile -> tiles.add(text(tile, "label")));
             assertEquals(ImmutableList.of("Down now", "Up now", "Peak, 24 hours"), tiles.build());
             // And every device together.
             assertTrue(overview.get("total").get("down").asText().length() > 0);

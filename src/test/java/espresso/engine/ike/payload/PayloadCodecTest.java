@@ -187,7 +187,8 @@ public final class PayloadCodecTest {
 
         assertEquals(35, decoded.header().exchangeType());
         assertEquals(encoded.length, decoded.header().length());
-        assertEquals("iphone", IdPayload.parse(decoded.first(PayloadType.IDI).orElseThrow().body()).identity());
+        final Payload idi = decoded.first(PayloadType.IDI).orElseThrow();
+        assertEquals("iphone", IdPayload.parse(idi.body()).identity());
         assertTrue(decoded.findNotify(16384).isPresent());
     }
 

@@ -29,6 +29,7 @@ package espresso.engine.ike.sa;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
 import espresso.engine.crypto.Bytes;
+import espresso.engine.crypto.PrfAlgorithm;
 import espresso.engine.ike.IkeMessage;
 import espresso.engine.ike.NotifyType;
 import espresso.engine.ike.Payload;
@@ -179,9 +180,11 @@ final class IkeAuthExchange {
         final IkeSuite suite = sa.getSuite();
         final Optional<PpkDecision> ppk = decidePpk(sa, parsed, identity);
         final IkeKeys keys = ppk.map(PpkDecision::keys).orElse(sa.getKeys());
-        final byte[] authData = ppk.map(PpkDecision::authData).orElse(parsed.auth().data());
+        final byte[] sentAuthData = parsed.auth().data();
+        final byte[] authData = ppk.map(PpkDecision::authData).orElse(sentAuthData);
         final byte[] padKey = suite.prf().apply(psk.orElse(UNKNOWN_CLIENT_KEY), KEY_PAD);
-        final byte[] macedIdI = suite.prf().apply(keys.skPi(), parsed.idi().encode());
+        final byte[] idI = parsed.idi().encode();
+        final byte[] macedIdI = suite.prf().apply(keys.skPi(), idI);
         final boolean verified = suite.prf().verify(authData, padKey, sa.getInitRequest(), sa.getNonceR(), macedIdI);
         if (ppk.isEmpty() || psk.isEmpty() || parsed.auth().method() != AuthPayload.SHARED_KEY || !verified) {
             return authenticationFailed(sa, identity);
@@ -288,8 +291,8 @@ final class IkeAuthExchange {
         final Optional<Ppk> ppk = settings_.ppks().apply(identity);
         final boolean required = ppk.isPresent() && ppk.get().required();
         if (!sa.isPpkOffered()) {
-            return required ? Optional.empty()
-                    : Optional.of(new PpkDecision(sa.getKeys(), parsed.auth().data(), false));
+            final byte[] authData = parsed.auth().data();
+            return required ? Optional.empty() : Optional.of(new PpkDecision(sa.getKeys(), authData, false));
         }
 
         if (parsed.ppkIdentity() == null) {
@@ -297,8 +300,11 @@ final class IkeAuthExchange {
         }
 
         if (ppk.isPresent() && namesPpk(parsed.ppkIdentity(), identity)) {
-            return Optional.of(new PpkDecision(sa.getKeys().withPpk(sa.getSuite().prf(), ppk.get().key()),
-                    parsed.auth().data(), true));
+            final PrfAlgorithm prf = sa.getSuite().prf();
+            final IkeKeys withPpk = sa.getKeys().withPpk(prf, ppk.get().key());
+            final byte[] authData = parsed.auth().data();
+
+            return Optional.of(new PpkDecision(withPpk, authData, true));
         }
 
         if (!required && parsed.noPpkAuth() != null) {
@@ -358,7 +364,8 @@ final class IkeAuthExchange {
         }
 
         final ChildSuite suite = selection.suite();
-        final int outboundSpi = ByteBuffer.wrap(selection.proposal().spi()).getInt();
+        final SaPayload.Proposal proposal = selection.proposal();
+        final int outboundSpi = ByteBuffer.wrap(proposal.spi()).getInt();
         final ChildSa child = context_.newChild(sa, suite, outboundSpi, null, sa.getNonceI(), sa.getNonceR(),
                 tsi.get(), tsr.get());
         sa.setVirtualIp(virtualIp);
@@ -369,7 +376,7 @@ final class IkeAuthExchange {
                 new CpPayload.Attribute(CpPayload.INTERNAL_IP4_DNS, Ipv4.toBytes(settings_.dnsServer()))));
         return ImmutableList.of(
                 Payload.of(PayloadType.CP, reply.encode()),
-                Payload.of(PayloadType.SA, childSaPayload(selection.proposal().number(), child)),
+                Payload.of(PayloadType.SA, childSaPayload(proposal.number(), child)),
                 Payload.of(PayloadType.TSI, tsi.get().encode()),
                 Payload.of(PayloadType.TSR, tsr.get().encode()));
     }
@@ -435,14 +442,23 @@ final class IkeAuthExchange {
         public static AuthRequest parse(
                 final IkeMessage request) {
             final List<NotifyPayload> notifies = request.notifies();
+            final Optional<Payload> idiPayload = request.first(PayloadType.IDI);
+            final Optional<Payload> authPayload = request.first(PayloadType.AUTH);
+            final Optional<Payload> idrPayload = request.first(PayloadType.IDR);
+            final Optional<Payload> cpPayload = request.first(PayloadType.CP);
+            final Optional<Payload> saPayload = request.first(PayloadType.SA);
+            final Optional<Payload> tsiPayload = request.first(PayloadType.TSI);
+            final Optional<Payload> tsrPayload = request.first(PayloadType.TSR);
+
+            // Parsed in this order, each payload in full, before anything changes.
             return new AuthRequest(
-                    request.first(PayloadType.IDI).map(p -> IdPayload.parse(p.body())).orElse(null),
-                    request.first(PayloadType.AUTH).map(p -> AuthPayload.parse(p.body())).orElse(null),
-                    request.first(PayloadType.IDR).map(p -> IdPayload.parse(p.body()).identity()).orElse(null),
-                    request.first(PayloadType.CP).map(p -> CpPayload.parse(p.body())).orElse(null),
-                    request.first(PayloadType.SA).map(p -> SaPayload.parse(p.body())).orElse(null),
-                    request.first(PayloadType.TSI).map(p -> TsPayload.parse(p.body())).orElse(null),
-                    request.first(PayloadType.TSR).map(p -> TsPayload.parse(p.body())).orElse(null),
+                    idiPayload.map(p -> IdPayload.parse(p.body())).orElse(null),
+                    authPayload.map(p -> AuthPayload.parse(p.body())).orElse(null),
+                    idrPayload.map(p -> IdPayload.parse(p.body()).identity()).orElse(null),
+                    cpPayload.map(p -> CpPayload.parse(p.body())).orElse(null),
+                    saPayload.map(p -> SaPayload.parse(p.body())).orElse(null),
+                    tsiPayload.map(p -> TsPayload.parse(p.body())).orElse(null),
+                    tsrPayload.map(p -> TsPayload.parse(p.body())).orElse(null),
                     notifies.stream().anyMatch(n -> n.type() == NotifyType.INITIAL_CONTACT),
                     notifies.stream().anyMatch(n -> n.type() == NotifyType.MOBIKE_SUPPORTED),
                     notifies.stream().anyMatch(n -> n.type() == NotifyType.USE_TRANSPORT_MODE),

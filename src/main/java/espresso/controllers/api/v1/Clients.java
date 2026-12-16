@@ -27,15 +27,12 @@
 package espresso.controllers.api.v1;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.net.HostAndPort;
 import com.google.common.net.HttpHeaders;
-import com.google.common.net.InetAddresses;
 import com.kolich.security.encrypt.SecretKeys;
 import curacao.annotations.Controller;
 import curacao.annotations.Injectable;
 import curacao.annotations.Route;
 import curacao.annotations.parameters.Path;
-import curacao.core.servlet.HttpRequest;
 import curacao.core.servlet.HttpResponse;
 import curacao.entities.CuracaoEntity;
 import espresso.components.EspressoJacksonObjectMapper;
@@ -49,6 +46,7 @@ import espresso.engine.metrics.Activity;
 import espresso.entities.api.response.ApiResponseEntity;
 import espresso.entities.api.response.MobileConfigEntity;
 import espresso.entities.api.response.v1.ClientsResponse;
+import espresso.filters.AllowedHostFilter;
 import espresso.util.PathSegments;
 
 import java.util.List;
@@ -57,7 +55,6 @@ import java.util.Optional;
 import static curacao.annotations.Route.Method.DELETE;
 import static curacao.annotations.Route.Method.GET;
 import static curacao.annotations.Route.Method.PUT;
-import static curacao.core.servlet.HttpStatus.SC_FORBIDDEN;
 import static curacao.core.servlet.HttpStatus.SC_NOT_FOUND;
 
 /**
@@ -102,13 +99,15 @@ public final class Clients extends AbstractApiController {
      * is stored: add it to the config and restart.
      */
     @Route(value = "^/api/v1/psk$",
-            methods = GET)
+            methods = GET,
+            filters = AllowedHostFilter.class)
     public ApiResponseEntity<ClientsResponse.Psk> psk() {
         return ok(new ClientsResponse.Psk(SecretKeys.toBase64(SecretKeys.random())));
     }
 
     @Route(value = "^/api/v1/clients$",
-            methods = GET)
+            methods = GET,
+            filters = AllowedHostFilter.class)
     public ApiResponseEntity<ClientsResponse> clients() {
         final List<String> ids = clientsConfig_.getClients().stream()
                 .map(ClientsConfig.Client::id)
@@ -122,7 +121,8 @@ public final class Clients extends AbstractApiController {
      * only, so it starts empty after a restart.
      */
     @Route(value = "^/api/v1/clients/(?<id>[^/]+)/activity$",
-            methods = GET)
+            methods = GET,
+            filters = AllowedHostFilter.class)
     public CuracaoEntity activity(
             @Path("id") final String encodedId) throws Exception {
         final String id = PathSegments.decode(encodedId);
@@ -139,44 +139,27 @@ public final class Clients extends AbstractApiController {
      * enabled again or Espresso restarts.
      *
      * <p>A web page a device visits can't do this. Only PUT and DELETE change it, which a browser
-     * won't send to another site without a CORS preflight that Espresso never allows. And only a
-     * request addressed to an IP address or {@code localhost} is obeyed, which stops a page that
-     * points its own host name at the gateway (DNS rebinding) to get around that.
+     * won't send to another site without a CORS preflight that Espresso never allows. And
+     * {@code AllowedHostFilter} refuses a request addressed to any host but its allowed ones, which
+     * stops a page that points its own host name at the gateway (DNS rebinding) to get around that.
      */
     @Route(value = "^/api/v1/clients/(?<id>[^/]+)/disabled$",
-            methods = PUT)
+            methods = PUT,
+            filters = AllowedHostFilter.class)
     public CuracaoEntity disable(
-            @Path("id") final String encodedId,
-            final HttpRequest request) throws Exception {
-        return setEnabled(encodedId, false, request);
+            @Path("id") final String encodedId) throws Exception {
+        return setEnabled(encodedId, false);
     }
 
     /**
      * Enables the client again: it may connect (with on-demand, it soon does).
      */
     @Route(value = "^/api/v1/clients/(?<id>[^/]+)/disabled$",
-            methods = DELETE)
+            methods = DELETE,
+            filters = AllowedHostFilter.class)
     public CuracaoEntity enable(
-            @Path("id") final String encodedId,
-            final HttpRequest request) throws Exception {
-        return setEnabled(encodedId, true, request);
-    }
-
-    /**
-     * Whether a Host header names an IP address or localhost, with or without a port.
-     */
-    /* package */ static boolean isAddressedByIp(
-            final String host) {
-        if (host == null) {
-            return false;
-        }
-
-        try {
-            final String name = HostAndPort.fromString(host).getHost();
-            return "localhost".equalsIgnoreCase(name) || InetAddresses.isInetAddress(name);
-        } catch (final IllegalArgumentException e) {
-            return false;
-        }
+            @Path("id") final String encodedId) throws Exception {
+        return setEnabled(encodedId, true);
     }
 
     /**
@@ -184,7 +167,8 @@ public final class Clients extends AbstractApiController {
      * in Settings.
      */
     @Route(value = "^/api/v1/clients/(?<id>[^/]+)/mobileconfig$",
-            methods = GET)
+            methods = GET,
+            filters = AllowedHostFilter.class)
     public CuracaoEntity getMobileConfigForClient(
             @Path("id") final String encodedId,
             final HttpResponse response) {
@@ -194,6 +178,8 @@ public final class Clients extends AbstractApiController {
             return status(SC_NOT_FOUND, new ClientsResponse.Error("No client '" + id + "' in espresso.clients"));
         }
 
+        final String deadPeerDetectionRate = profileConfig_.getDeadPeerDetection().getProfileValue();
+        final byte[] ppk = client.get().ppkBytes().orElse(null);
         final MobileConfig profile = new MobileConfig(
                 profileConfig_.getDisplayName(),
                 profileConfig_.getRemoteAddress(),
@@ -202,10 +188,10 @@ public final class Clients extends AbstractApiController {
                 client.get().psk(),
                 profileConfig_.getEncryption(),
                 client.get().isOnDemand(profileConfig_.isOnDemand()),
-                profileConfig_.getDeadPeerDetection().getProfileValue(),
+                deadPeerDetectionRate,
                 client.get().isKillSwitch(profileConfig_.isKillSwitch()),
                 profileConfig_.isKillSwitchAllowLan(),
-                client.get().ppkBytes().orElse(null),
+                ppk,
                 client.get().ppkRequired());
         // Saved as <id>.mobileconfig, not as the URL's last segment ("mobileconfig").
         response.setHeader(HttpHeaders.CONTENT_DISPOSITION, MobileConfigEntity.contentDisposition(client.get().id()));
@@ -215,13 +201,7 @@ public final class Clients extends AbstractApiController {
 
     private CuracaoEntity setEnabled(
             final String encodedId,
-            final boolean enabled,
-            final HttpRequest request) throws Exception {
-        if (!isAddressedByIp(request.getHeader(HttpHeaders.HOST))) {
-            return status(SC_FORBIDDEN, new ClientsResponse.Error(
-                    "Disable and enable devices from a page opened at an IP address or localhost"));
-        }
-
+            final boolean enabled) throws Exception {
         final String id = PathSegments.decode(encodedId);
         final Optional<ClientsConfig.Client> client = clientsConfig_.find(id);
         if (client.isEmpty()) {

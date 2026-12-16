@@ -131,7 +131,7 @@ public final class MetricsEndToEndTest extends AbstractEndToEndTest {
     private static List<String> kinds(
             final JsonNode events) {
         final ImmutableList.Builder<String> kinds = ImmutableList.builder();
-        events.forEach(event -> kinds.add(event.path("kind").asText()));
+        events.forEach(event -> kinds.add(text(event, "kind")));
 
         return kinds.build();
     }

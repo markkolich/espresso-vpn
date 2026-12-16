@@ -226,7 +226,8 @@ final class UdpFlow {
 
         if (tagged.optAdded()) {
             if (optAdded_.size() >= MAX_TAGGED) {
-                optAdded_.remove(optAdded_.iterator().next());
+                final Integer oldest = optAdded_.iterator().next();
+                optAdded_.remove(oldest);
             }
 
             optAdded_.add(id(query));

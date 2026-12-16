@@ -120,12 +120,13 @@ public final class CounterHistory {
             final long now,
             final long elapsedMinutes) {
         advance(now);
-        if (saved.series() == null || saved.series().size() != counts_.length) {
+        final List<List<Long>> series = saved.series();
+        if (series == null || series.size() != counts_.length) {
             return;
         }
 
         for (int i = 0; i < counts_.length; i++) {
-            TrafficHistory.restoreInto(counts_[i], newest_, saved.series().get(i), elapsedMinutes);
+            TrafficHistory.restoreInto(counts_[i], newest_, series.get(i), elapsedMinutes);
         }
 
         if (saved.totals() != null && saved.totals().size() == totals_.length) {

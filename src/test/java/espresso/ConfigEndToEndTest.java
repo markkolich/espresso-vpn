@@ -61,7 +61,7 @@ public final class ConfigEndToEndTest extends AbstractEndToEndTest {
 
         final JsonNode sections = MAPPER.readTree(response.body()).path("sections");
         final ImmutableList.Builder<String> names = ImmutableList.builder();
-        sections.forEach(section -> names.add(section.path("name").asText()));
+        sections.forEach(section -> names.add(text(section, "name")));
         assertEquals(ImmutableList.of("Profiles", "Tunnel", "IKE", "Limits and timeouts", "Kept across restarts"),
                 names.build());
 
@@ -82,7 +82,7 @@ public final class ConfigEndToEndTest extends AbstractEndToEndTest {
             final String source) {
         final List<JsonNode> found = ImmutableList.copyOf(sections.findValues("settings")).stream()
                 .flatMap(settings -> ImmutableList.copyOf(settings).stream())
-                .filter(setting -> key.equals(setting.path("key").asText()))
+                .filter(setting -> key.equals(text(setting, "key")))
                 .collect(ImmutableList.toImmutableList());
         assertEquals(1, found.size(), key);
         assertEquals(value, found.get(0).path("value").asText(), key);

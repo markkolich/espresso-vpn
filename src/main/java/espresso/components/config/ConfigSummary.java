@@ -30,6 +30,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.net.InetAddresses;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigOrigin;
+import com.typesafe.config.ConfigValue;
 import curacao.annotations.Component;
 import curacao.annotations.Injectable;
 import espresso.components.clients.ClientsConfig;
@@ -106,6 +107,7 @@ public final class ConfigSummary {
             final ClientsConfig clients) {
         config_ = espressoConfig.getEspressoConfig();
         final int gateway = network.getPool().network() + 1;
+        final ConfigValue clientsValue = config_.getValue("clients");
         sections_ = ImmutableList.of(
                 new Section("Profiles", ImmutableList.of(
                         setting("profile.remote-address", "Devices connect to", profile.getRemoteAddress()),
@@ -134,7 +136,7 @@ public final class ConfigSummary {
                         setting("network.tcp-mss", "TCP MSS", network.getTcpMss() + " bytes"),
                         setting("clients", "Devices", clients.getClients().size() + " configured"),
                         new Setting(PREFIX + "clients[*].ppk", "Post-quantum PPK", ppks(clients.getClients()),
-                                source(config_.getValue("clients").origin())))),
+                                source(clientsValue.origin())))),
                 new Section("IKE", ImmutableList.of(
                         setting("ike.server-id", "Server identity", ike.getServerId()),
                         setting("ike.bind", "IKE listener", address(ike.getBindAddress())),
@@ -265,7 +267,8 @@ public final class ConfigSummary {
             final String path,
             final String label,
             final String value) {
-        return new Setting(PREFIX + path, label, value, source(config_.getValue(path).origin()));
+        final ConfigValue configValue = config_.getValue(path);
+        return new Setting(PREFIX + path, label, value, source(configValue.origin()));
     }
 
     /**

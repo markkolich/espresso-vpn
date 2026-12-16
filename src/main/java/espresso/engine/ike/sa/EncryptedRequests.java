@@ -27,6 +27,7 @@
 package espresso.engine.ike.sa;
 
 import com.google.common.collect.ImmutableList;
+import espresso.engine.crypto.PacketCipher;
 import espresso.engine.ike.ExchangeType;
 import espresso.engine.ike.IkeHeader;
 import espresso.engine.ike.IkeMessage;
@@ -116,7 +117,8 @@ final class EncryptedRequests {
             return;
         }
 
-        final IkeMessage request = received.decrypt(sa.getKeys().inbound());
+        final PacketCipher inbound = sa.getKeys().inbound();
+        final IkeMessage request = received.decrypt(inbound);
         // Where the client was before this request, so a MOBIKE update can tell a real move from
         // the same address re-announced (which iOS does routinely).
         final InetSocketAddress previousPeer = sa.getPeer();
@@ -130,7 +132,8 @@ final class EncryptedRequests {
 
         final IkeHeader responseHeader = responseHeader(sa.getInitiatorSpi(), sa.getResponderSpi(),
                 ExchangeType.of(header.exchangeType()).orElseThrow(), header.messageId());
-        final byte[] bytes = IkeMessage.encodeEncrypted(responseHeader, response.payloads(), sa.getKeys().outbound());
+        final PacketCipher outbound = sa.getKeys().outbound();
+        final byte[] bytes = IkeMessage.encodeEncrypted(responseHeader, response.payloads(), outbound);
         sa.recordResponse(header.messageId(), received.bytes(), bytes);
         transport_.sendIke(bytes, sa.getPeer(), sa.isNatTraversal());
         if (response.afterSend() != null) {

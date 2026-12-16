@@ -92,8 +92,9 @@ final class ResponderUtils {
     /* package */ static byte[] childSaPayload(
             final int proposalNumber,
             final ChildSa child) {
+        final ChildSuite suite = child.getSuite();
         return new SaPayload(ImmutableList.of(new SaPayload.Proposal(proposalNumber, SaPayload.PROTOCOL_ESP,
-                Ints.toByteArray(child.getInboundSpi()), child.getSuite().transforms()))).encode();
+                Ints.toByteArray(child.getInboundSpi()), suite.transforms()))).encode();
     }
 
     /* package */ static IkeHeader responseHeader(
@@ -134,7 +135,8 @@ final class ResponderUtils {
             final MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
             sha1.update(Longs.toByteArray(spiI));
             sha1.update(Longs.toByteArray(spiR));
-            sha1.update(address.getAddress().getAddress());
+            final byte[] ip = address.getAddress().getAddress();
+            sha1.update(ip);
             sha1.update(new byte[] {(byte) (address.getPort() >>> 8), (byte) address.getPort()});
             return sha1.digest();
         } catch (final NoSuchAlgorithmException e) {

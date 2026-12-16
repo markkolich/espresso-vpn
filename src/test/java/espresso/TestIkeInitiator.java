@@ -31,6 +31,7 @@ import espresso.engine.crypto.Bytes;
 import espresso.engine.crypto.EncryptionAlgorithm;
 import espresso.engine.crypto.IntegrityAlgorithm;
 import espresso.engine.crypto.KeyExchange;
+import espresso.engine.crypto.PacketCipher;
 import espresso.engine.crypto.PrfAlgorithm;
 import espresso.engine.ike.ExchangeType;
 import espresso.engine.ike.IkeHeader;
@@ -133,10 +134,12 @@ final class TestIkeInitiator extends AbstractTestIkeInitiator {
      * @throws IOException if none comes within the timeout
      */
     /* package */ byte[] initWithInvalidPublicValue() throws IOException {
-        final KeyExchange keyExchange = KeyExchange.generate(getSuite().dhGroup());
+        final IkeSuite suite = getSuite();
+        final KeyExchange keyExchange = KeyExchange.generate(suite.dhGroup());
+        final byte[] proposal = ikeProposal(suite).encode();
         final List<Payload> payloads = ImmutableList.of(
-                Payload.of(PayloadType.SA, ikeProposal(getSuite()).encode()),
-                Payload.of(PayloadType.KE, new KePayload(getSuite().dhGroup(),
+                Payload.of(PayloadType.SA, proposal),
+                Payload.of(PayloadType.KE, new KePayload(suite.dhGroup(),
                         new byte[keyExchange.getPublicValue().length]).encode()),
                 Payload.of(PayloadType.NONCE, Bytes.random(32)));
         setInitiatorSpi(Bytes.randomLong());
@@ -151,10 +154,12 @@ final class TestIkeInitiator extends AbstractTestIkeInitiator {
      */
     /* package */ void sendInitWithMalformedNotify() throws IOException {
         setInitiatorSpi(Bytes.randomLong());
-        final KeyExchange keyExchange = KeyExchange.generate(getSuite().dhGroup());
+        final IkeSuite suite = getSuite();
+        final KeyExchange keyExchange = KeyExchange.generate(suite.dhGroup());
+        final byte[] proposal = ikeProposal(suite).encode();
         final List<Payload> payloads = ImmutableList.of(
-                Payload.of(PayloadType.SA, ikeProposal(getSuite()).encode()),
-                Payload.of(PayloadType.KE, new KePayload(getSuite().dhGroup(), keyExchange.getPublicValue()).encode()),
+                Payload.of(PayloadType.SA, proposal),
+                Payload.of(PayloadType.KE, new KePayload(suite.dhGroup(), keyExchange.getPublicValue()).encode()),
                 Payload.of(PayloadType.NONCE, Bytes.random(32)),
                 Payload.of(PayloadType.NOTIFY, new byte[0]));
         sendRaw(IkeMessage.encode(requestHeader(ExchangeType.IKE_SA_INIT, 0L, 0L), payloads));
@@ -166,11 +171,13 @@ final class TestIkeInitiator extends AbstractTestIkeInitiator {
     /* package */ IkeMessage initWithCookie(
             final byte[] cookie) throws IOException {
         setInitiatorSpi(Bytes.randomLong());
-        final KeyExchange keyExchange = KeyExchange.generate(getSuite().dhGroup());
+        final IkeSuite suite = getSuite();
+        final KeyExchange keyExchange = KeyExchange.generate(suite.dhGroup());
+        final byte[] proposal = ikeProposal(suite).encode();
         final List<Payload> payloads = ImmutableList.of(
                 notify(NotifyPayload.of(NotifyType.COOKIE, cookie)),
-                Payload.of(PayloadType.SA, ikeProposal(getSuite()).encode()),
-                Payload.of(PayloadType.KE, new KePayload(getSuite().dhGroup(), keyExchange.getPublicValue()).encode()),
+                Payload.of(PayloadType.SA, proposal),
+                Payload.of(PayloadType.KE, new KePayload(suite.dhGroup(), keyExchange.getPublicValue()).encode()),
                 Payload.of(PayloadType.NONCE, Bytes.random(32)));
 
         return IkeMessage.parse(exchange(IkeMessage.encode(requestHeader(ExchangeType.IKE_SA_INIT, 0L, 0L), payloads),
@@ -242,8 +249,8 @@ final class TestIkeInitiator extends AbstractTestIkeInitiator {
             final ExchangeType exchange,
             final long messageId,
             final List<Payload> payloads) {
-        return IkeMessage.encodeEncrypted(requestHeader(exchange, getResponderSpi(), messageId), payloads,
-                getKeys().inbound());
+        final PacketCipher inbound = getKeys().inbound();
+        return IkeMessage.encodeEncrypted(requestHeader(exchange, getResponderSpi(), messageId), payloads, inbound);
     }
 
     /**
@@ -261,8 +268,10 @@ final class TestIkeInitiator extends AbstractTestIkeInitiator {
      */
     /* package */ byte[] livenessCheckTo(
             final long spiR) throws IOException {
+        final PacketCipher inbound = getKeys().inbound();
         final byte[] request = IkeMessage.encodeEncrypted(requestHeader(ExchangeType.INFORMATIONAL, spiR,
-                getNextMessageId()), ImmutableList.of(), getKeys().inbound());
+                getNextMessageId()), ImmutableList.of(), inbound);
+
         return exchange(request, getNatTraversalAddress(), true);
     }
 

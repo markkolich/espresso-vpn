@@ -104,8 +104,8 @@ public abstract class AbstractEndToEndTest {
 
         // The IKE listeners were bound to port 0 too; ask the status API where they ended up.
         final JsonNode ike = getJson("/status").path("ike");
-        ikeAddress_ = toAddress(ike.path("listenAddress").asText());
-        natTraversalAddress_ = toAddress(ike.path("natTraversalListenAddress").asText());
+        ikeAddress_ = toAddress(text(ike, "listenAddress"));
+        natTraversalAddress_ = toAddress(text(ike, "natTraversalListenAddress"));
     }
 
     @AfterAll
@@ -156,6 +156,16 @@ public abstract class AbstractEndToEndTest {
     }
 
     /**
+     * The text of {@code node}'s {@code field}, or "" if it has none.
+     */
+    protected static String text(
+            final JsonNode node,
+            final String field) {
+        final JsonNode value = node.path(field);
+        return value.asText();
+    }
+
+    /**
      * An ICMP echo request from the phone's virtual IP to the gateway.
      */
     protected static byte[] echoRequest(
@@ -188,7 +198,7 @@ public abstract class AbstractEndToEndTest {
     protected JsonNode findSaOrNull(
             final String identity) throws Exception {
         for (final JsonNode sa : getJson("/sas").path("sas")) {
-            if (identity.equals(sa.path("identity").asText())) {
+            if (identity.equals(text(sa, "identity"))) {
                 return sa;
             }
         }

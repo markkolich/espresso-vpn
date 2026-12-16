@@ -183,7 +183,8 @@ final class Sni {
                     name.append(c);
                 }
 
-                return new Result(Status.FOUND, name.toString().toLowerCase(Locale.ROOT));
+                final String host = name.toString().toLowerCase(Locale.ROOT);
+                return new Result(Status.FOUND, host);
             }
 
             at += size;

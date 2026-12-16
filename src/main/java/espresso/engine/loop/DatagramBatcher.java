@@ -221,7 +221,8 @@ public final class DatagramBatcher {
 
         final ByteBuf content = channel_.alloc().directBuffer(bytes);
         for (int i = run.from(); i < run.from() + run.count(); i++) {
-            content.writeBytes(batch.get(i).data());
+            final byte[] data = batch.get(i).data();
+            content.writeBytes(data);
         }
 
         channel_.write(new SegmentedDatagramPacket(content, first.data().length, first.to()),

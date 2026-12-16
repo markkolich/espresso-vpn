@@ -31,6 +31,7 @@ import com.google.common.collect.Lists;
 import com.google.common.primitives.Longs;
 import espresso.engine.crypto.Bytes;
 import espresso.engine.crypto.KeyExchange;
+import espresso.engine.crypto.PrfAlgorithm;
 import espresso.engine.ike.IkeMessage;
 import espresso.engine.ike.NotifyType;
 import espresso.engine.ike.Payload;
@@ -158,10 +159,12 @@ final class CreateChildSaExchange {
         final KeyExchange keyExchange = KeyExchange.generate(suite.dhGroup());
         final byte[] sharedSecret = keyExchange.computeSharedSecret(ke.get().data());
         final byte[] nonceR = Bytes.random(NONCE_LENGTH);
-        final long spiI = ByteBuffer.wrap(selection.proposal().spi()).getLong();
+        final SaPayload.Proposal proposal = selection.proposal();
+        final long spiI = ByteBuffer.wrap(proposal.spi()).getLong();
         final long spiR = registry_.newResponderSpi();
-        final IkeKeys keys = IkeKeys.deriveRekey(sa.getSuite().prf(), sa.getKeys().skD(), suite, sharedSecret,
-                nonceI, nonceR, spiI, spiR);
+        final PrfAlgorithm prf = sa.getSuite().prf();
+        final byte[] skD = sa.getKeys().skD();
+        final IkeKeys keys = IkeKeys.deriveRekey(prf, skD, suite, sharedSecret, nonceI, nonceR, spiI, spiR);
 
         final IkeSa replacement = new IkeSa(spiI, spiR, suite, keys, nonceI, nonceR, new byte[0], new byte[0],
                 sa.getPeer(), sa.isNatTraversal(), IkeSa.State.ESTABLISHED, scheduler_.now());
@@ -193,7 +196,7 @@ final class CreateChildSaExchange {
         }));
         LOG.info("Rekeyed {} as {}", sa, replacement);
 
-        final SaPayload.Proposal accepted = new SaPayload.Proposal(selection.proposal().number(),
+        final SaPayload.Proposal accepted = new SaPayload.Proposal(proposal.number(),
                 SaPayload.PROTOCOL_IKE, Longs.toByteArray(spiR), suite.transforms());
         return Response.of(ImmutableList.of(
                 Payload.of(PayloadType.SA, new SaPayload(ImmutableList.of(accepted)).encode()),
@@ -254,23 +257,27 @@ final class CreateChildSaExchange {
         }
 
         final byte[] nonceR = Bytes.random(NONCE_LENGTH);
-        final ChildSa replacement = context_.newChild(sa, suite, ByteBuffer.wrap(selection.proposal().spi()).getInt(),
-                sharedSecret, nonceI, nonceR, old.get().getTsi(), old.get().getTsr());
+        final SaPayload.Proposal proposal = selection.proposal();
+        final int outboundSpi = ByteBuffer.wrap(proposal.spi()).getInt();
+        final ChildSa replacement = context_.newChild(sa, suite, outboundSpi, sharedSecret, nonceI, nonceR,
+                old.get().getTsi(), old.get().getTsr());
         old.get().retire();
         stats_.countRekey();
         // Cancelled if the IKE SA is deleted first (IkeSa.cancelTimers), so it holds nothing.
         old.get().setLingerTimer(scheduler_.schedule(REKEYED_LINGER_MILLIS, () -> context_.removeChild(sa, old.get())));
 
         final List<Payload> payloads = Lists.newArrayList();
-        payloads.add(Payload.of(PayloadType.SA, childSaPayload(selection.proposal().number(), replacement)));
+        payloads.add(Payload.of(PayloadType.SA, childSaPayload(proposal.number(), replacement)));
         payloads.add(Payload.of(PayloadType.NONCE, nonceR));
         if (keyExchange != null) {
             payloads.add(Payload.of(PayloadType.KE, new KePayload(suite.dhGroup(),
                     keyExchange.getPublicValue()).encode()));
         }
 
-        payloads.add(Payload.of(PayloadType.TSI, replacement.getTsi().encode()));
-        payloads.add(Payload.of(PayloadType.TSR, replacement.getTsr().encode()));
+        final byte[] tsi = replacement.getTsi().encode();
+        final byte[] tsr = replacement.getTsr().encode();
+        payloads.add(Payload.of(PayloadType.TSI, tsi));
+        payloads.add(Payload.of(PayloadType.TSR, tsr));
 
         return Response.of(payloads);
     }

@@ -35,8 +35,10 @@ import curacao.annotations.Route;
 import curacao.freemarker.entities.Utf8TextEntity;
 import espresso.components.vpn.VpnServer;
 import espresso.engine.metrics.Activity;
+import espresso.engine.metrics.GaugeHistory;
 import espresso.engine.metrics.PrometheusText;
 import espresso.engine.metrics.Protocol;
+import espresso.filters.AllowedHostFilter;
 
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
@@ -80,7 +82,8 @@ public final class Metrics {
     }
 
     @Route(value = "^/metrics$",
-            methods = GET)
+            methods = GET,
+            filters = AllowedHostFilter.class)
     public Utf8TextEntity metrics() throws Exception {
         final PrometheusText out = new PrometheusText();
         server(out, vpnServer_.getStats(), vpnServer_.getUnknownAuthFailures());
@@ -182,16 +185,20 @@ public final class Metrics {
 
         final String open = "espresso_client_tcp_connections";
         out.metric(open, GAUGE, "The client's TCP connections open right now.");
-        clients.forEach(c -> out.sample(open, label(c), c.connectionsOpen().current()));
+        clients.forEach(c -> {
+            final GaugeHistory.Snapshot connectionsOpen = c.connectionsOpen();
+            out.sample(open, label(c), connectionsOpen.current());
+        });
         perClient(out, clients, "espresso_client_tcp_connections_opened_total", "TCP connections the client opened.",
                 c -> c.connectionsOpened().totals().get(0));
 
         final String mix = "espresso_client_protocol_bytes_total";
         out.metric(mix, COUNTER, "Inner bytes to and from the client, by protocol (QUIC is UDP to port 443).");
         clients.forEach(c -> {
+            final List<Long> totals = c.mix().totals();
             for (final Protocol protocol : Protocol.values()) {
-                out.sample(mix, ImmutableMap.of(CLIENT, c.id(), "protocol", protocol.name().toLowerCase(Locale.US)),
-                        c.mix().totals().get(protocol.ordinal()));
+                final String name = protocol.name().toLowerCase(Locale.US);
+                out.sample(mix, ImmutableMap.of(CLIENT, c.id(), "protocol", name), totals.get(protocol.ordinal()));
             }
         });
     }

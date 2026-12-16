@@ -31,6 +31,7 @@ import espresso.engine.crypto.Bytes;
 import espresso.engine.crypto.PrfAlgorithm;
 import espresso.engine.ike.IkeMessage;
 import espresso.engine.ike.NotifyType;
+import espresso.engine.ike.Payload;
 import espresso.engine.ike.PayloadType;
 import espresso.engine.ike.payload.NotifyPayload;
 import espresso.engine.loop.Scheduler;
@@ -92,7 +93,8 @@ final class IkeCookies {
             return false;
         }
 
-        final NotifyPayload notify = NotifyPayload.parse(request.payloads().get(0).body());
+        final Payload first = request.payloads().get(0);
+        final NotifyPayload notify = NotifyPayload.parse(first.body());
         if (notify.type() != NotifyType.COOKIE || notify.data().length <= COOKIE_VERSION_LENGTH) {
             return false;
         }
@@ -108,7 +110,9 @@ final class IkeCookies {
             return false;
         }
 
-        final byte[] expected = cookie(version, secret, nonceI, peer, request.header().initiatorSpi());
+        final long spiI = request.header().initiatorSpi();
+        final byte[] expected = cookie(version, secret, nonceI, peer, spiI);
+
         return MessageDigest.isEqual(expected, notify.data());
     }
 
@@ -130,8 +134,9 @@ final class IkeCookies {
             final byte[] nonceI,
             final InetSocketAddress peer,
             final long spiI) {
-        return concat(new byte[] {(byte) version}, PrfAlgorithm.HMAC_SHA2_256.apply(secret, nonceI,
-                peer.getAddress().getAddress(), Longs.toByteArray(spiI)));
+        final byte[] address = peer.getAddress().getAddress();
+        return concat(new byte[] {(byte) version}, PrfAlgorithm.HMAC_SHA2_256.apply(secret, nonceI, address,
+                Longs.toByteArray(spiI)));
     }
 
 }

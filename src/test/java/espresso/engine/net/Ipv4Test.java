@@ -118,7 +118,9 @@ public final class Ipv4Test {
         assertEquals("10.77.0.1", Ipv4.format(pool.getGateway()));
         final int first = pool.allocate("iphone").getAsInt();
         assertEquals("10.77.0.2", Ipv4.format(first));
-        assertEquals("10.77.0.3", Ipv4.format(pool.allocate("ipad").getAsInt()));
+
+        final int second = pool.allocate("ipad").getAsInt();
+        assertEquals("10.77.0.3", Ipv4.format(second));
         pool.release(first);
 
         // The same identity gets its old address back.

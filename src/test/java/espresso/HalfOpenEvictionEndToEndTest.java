@@ -89,7 +89,9 @@ public final class HalfOpenEvictionEndToEndTest extends AbstractEndToEndTest {
                 assertEquals("1", diagnosticsCounter("Half-open IKE SAs evicted"), "shown on the diagnostics page");
                 final List<Integer> waiting = halfOpenPorts();
                 assertEquals(SLOTS - 1, waiting.size(), "the phone's SA is established, not half-open");
-                assertTrue(!waiting.contains(holders.get(0).getLocalPort()), "the longest waiting was evicted");
+
+                final int longestWaiting = holders.get(0).getLocalPort();
+                assertTrue(!waiting.contains(longestWaiting), "the longest waiting was evicted");
                 for (final TestIkeInitiator holder : holders.subList(1, SLOTS)) {
                     assertTrue(waiting.contains(holder.getLocalPort()), "the others keep their slots");
                 }
@@ -105,7 +107,7 @@ public final class HalfOpenEvictionEndToEndTest extends AbstractEndToEndTest {
     private List<Integer> halfOpenPorts() throws Exception {
         final ImmutableList.Builder<Integer> ports = ImmutableList.builder();
         for (final JsonNode sa : getJson("/sas").path("sas")) {
-            if ("INIT_DONE".equals(sa.path("state").asText())) {
+            if ("INIT_DONE".equals(text(sa, "state"))) {
                 final String peer = sa.path("peer").asText();
                 ports.add(Integer.parseInt(peer.substring(peer.lastIndexOf(':') + 1)));
             }
@@ -121,7 +123,7 @@ public final class HalfOpenEvictionEndToEndTest extends AbstractEndToEndTest {
     private String diagnosticsCounter(
             final String label) throws Exception {
         for (final JsonNode row : getJson("/diagnostics").path("counters")) {
-            if (label.equals(row.path("label").asText())) {
+            if (label.equals(text(row, "label"))) {
                 return row.path("value").asText();
             }
         }

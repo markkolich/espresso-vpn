@@ -91,9 +91,10 @@ final class StateKeeper {
 
             final StateFile.Snapshot state = saved.get();
             final Instant now = Instant.now();
-            final long downMillis = Math.max(0L, now.toEpochMilli() - state.savedAt().toEpochMilli());
+            final long savedAtMillis = state.savedAt().toEpochMilli();
+            final long downMillis = Math.max(0L, now.toEpochMilli() - savedAtMillis);
             final long elapsedMinutes = Math.max(0L, Math.floorDiv(now.toEpochMilli(), TrafficHistory.BUCKET_MILLIS)
-                    - Math.floorDiv(state.savedAt().toEpochMilli(), TrafficHistory.BUCKET_MILLIS));
+                    - Math.floorDiv(savedAtMillis, TrafficHistory.BUCKET_MILLIS));
             final int devices = loop_.call(() -> activity_.restore(state.activity(), elapsedMinutes),
                     CALL_TIMEOUT_MILLIS);
             final String kept = String.format(Locale.US, "%.1f s", downMillis / 1_000.0);

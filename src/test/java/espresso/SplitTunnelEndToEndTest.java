@@ -61,7 +61,7 @@ public final class SplitTunnelEndToEndTest extends AbstractEndToEndTest {
     public void onlyTheRoutesAndThePoolGoThroughTheTunnelTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             final IkeMessage auth = phone.connect("alice", "alice-test-key-0123456789abcdef");
-            final TsPayload tsr = TsPayload.parse(auth.first(PayloadType.TSR).orElseThrow().body());
+            final TsPayload tsr = TsPayload.parse(AbstractTestIkeInitiator.body(auth, PayloadType.TSR));
             // The client offered everything; the pool is added so the gateway's DNS still works.
             assertEquals(ImmutableList.of("192.0.2.0-192.0.2.255", "10.77.0.0-10.77.0.255"), ranges(tsr));
             assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 1)).source());

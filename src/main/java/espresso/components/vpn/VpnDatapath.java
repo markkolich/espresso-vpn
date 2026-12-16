@@ -320,7 +320,8 @@ final class VpnDatapath {
 
     /* package */ NetStack.Meter meterFor(
             final int clientIp) {
-        return activity_.meter(registry_.findByVirtualIp(clientIp).map(IkeSa::getIdentity).orElse(null));
+        final String identity = registry_.findByVirtualIp(clientIp).map(IkeSa::getIdentity).orElse(null);
+        return activity_.meter(identity);
     }
 
     /**

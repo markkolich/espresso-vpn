@@ -28,6 +28,7 @@ package espresso.components.config;
 
 import com.google.common.collect.ImmutableList;
 import com.typesafe.config.ConfigFactory;
+import com.typesafe.config.ConfigOrigin;
 import com.typesafe.config.ConfigOriginFactory;
 import espresso.components.clients.ClientsConfig;
 import espresso.components.profile.ProfileConfig;
@@ -40,12 +41,15 @@ public final class ConfigSummaryTest {
 
     @Test
     public void namesWhereAValueCameFromTest() {
-        assertEquals("default", ConfigSummary.source(ConfigFactory.parseResources("application.conf")
+        final ConfigOrigin fromDefaults = ConfigFactory.parseResources("application.conf")
                 .getValue("espresso.dev-mode")
-                .origin()));
-        assertEquals("espresso-test.conf", ConfigSummary.source(ConfigFactory.parseResources("espresso-test.conf")
+                .origin();
+        final ConfigOrigin fromFile = ConfigFactory.parseResources("espresso-test.conf")
                 .getValue("espresso.dev-mode")
-                .origin()));
+                .origin();
+
+        assertEquals("default", ConfigSummary.source(fromDefaults));
+        assertEquals("espresso-test.conf", ConfigSummary.source(fromFile));
         assertEquals("espresso.conf", ConfigSummary.source(ConfigOriginFactory.newFile("/opt/foobar/espresso.conf")));
         assertEquals("system properties", ConfigSummary.source(ConfigOriginFactory.newSimple("system properties")));
     }

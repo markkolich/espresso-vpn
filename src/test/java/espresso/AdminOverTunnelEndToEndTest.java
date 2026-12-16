@@ -26,12 +26,15 @@
 
 package espresso;
 
+import com.google.common.collect.ImmutableMap;
 import com.google.common.net.HttpHeaders;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -45,17 +48,27 @@ public final class AdminOverTunnelEndToEndTest extends AbstractEndToEndTest {
         super("espresso-test.conf");
     }
 
+    /**
+     * Pages opened through the tunnel name the gateway's address.
+     */
+    @Override
+    protected Map<String, String> systemProperties() {
+        return ImmutableMap.of(
+                "espresso.api.allowed-hosts.0", "127.0.0.1",
+                "espresso.api.allowed-hosts.1", "10.77.0.1");
+    }
+
     @Test
     public void relaysTheGatewaysPort80ToTheAdminApiTest() throws Exception {
         try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
             phone.connect("bob@example.com", "bob-test-key-0123456789abcdef");
 
-            final String page = httpGet(phone, 41001, "/espresso/");
+            final String page = httpGet(phone, 41001, "/espresso/", "10.77.0.1");
             assertTrue(page.startsWith("HTTP/1.1 200"), page);
             assertTrue(page.contains("Espresso VPN"));
 
             // All of the admin API, profiles included.
-            final String profile = httpGet(phone, 41002, "/espresso/api/v1/clients/alice/mobileconfig");
+            final String profile = httpGet(phone, 41002, "/espresso/api/v1/clients/alice/mobileconfig", "10.77.0.1");
             assertTrue(profile.startsWith("HTTP/1.1 200"), profile);
             assertTrue(profile.contains("<key>LocalIdentifier</key><string>alice</string>"));
 
@@ -65,13 +78,36 @@ public final class AdminOverTunnelEndToEndTest extends AbstractEndToEndTest {
         }
     }
 
+    /**
+     * A page that points a name of its own at the gateway (DNS rebinding) still sends that name,
+     * and the API refuses it.
+     */
+    @Test
+    public void refusesARequestAddressedToAnotherHostTest() throws Exception {
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            phone.connect("bob@example.com", "bob-test-key-0123456789abcdef");
+
+            final String profile = httpGet(phone, 41004, "/espresso/api/v1/clients/alice/mobileconfig",
+                    "foobar.example");
+            assertTrue(profile.startsWith("HTTP/1.1 403"), profile);
+            assertTrue(profile.contains("\"error\":\"Open Espresso at one of its allowed hosts"), profile);
+            assertFalse(profile.contains("LocalIdentifier"), profile);
+
+            // The pages too: a 403 that names the setting, not a page whose every API call fails.
+            final String page = httpGet(phone, 41005, "/espresso/", "foobar.example");
+            assertTrue(page.startsWith("HTTP/1.1 403"), page);
+            assertTrue(page.contains("espresso.api.allowed-hosts"), page);
+        }
+    }
+
     private static String httpGet(
             final TestIkeInitiator phone,
             final int clientPort,
-            final String path) throws IOException {
+            final String path,
+            final String host) throws IOException {
         final TunnelTcpClient tcp = new TunnelTcpClient(phone, phone.getVirtualIp(), clientPort, GATEWAY, 80);
         tcp.connect();
-        tcp.send(("GET " + path + " HTTP/1.1\r\n" + HttpHeaders.HOST + ": 10.77.0.1\r\n" + HttpHeaders.CONNECTION
+        tcp.send(("GET " + path + " HTTP/1.1\r\n" + HttpHeaders.HOST + ": " + host + "\r\n" + HttpHeaders.CONNECTION
                 + ": close\r\n\r\n")
                 .getBytes(StandardCharsets.US_ASCII));
 

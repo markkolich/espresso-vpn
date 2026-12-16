@@ -227,8 +227,18 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   stale PSK or PPK on the device looks the same) are logged and counted as ever. The per-try
   journal line is DEBUG, since on-demand retries all along. Memory only, by design: a restart
   enables everything again. The routes are PUT/DELETE (a CORS preflight Espresso never answers)
-  and need an IP or localhost Host header (DNS rebinding); `DisableEndToEndTest`, `ClientsTest`.
+  and, like every API route, pass `AllowedHostFilter` (below); `DisableEndToEndTest`.
   `Views.toEvent` is an exhaustive switch with no default: give every new `Activity.Kind` its words.
+- DNS rebinding: a page can point a name of its own at Espresso's address and then use the API as
+  its own site, but its requests still carry that name. Every API route and `/metrics` lists
+  `filters = AllowedHostFilter.class` (`filters/`: the import control bars `controllers/` and
+  `components/` from Curacao's `mappers` packages), which refuses a `Host` (port stripped, lower
+  cased) not in `espresso.api.allowed-hosts` with a 403, as JSON through
+  `mappers/response/api/EspressoApiExceptionResponseMapper`. `@Controller` has no filters of its own:
+  give each new route the filter. The JDK HttpClient can't set `Host`, so `AllowedHostFilterTest` mocks
+  it; `AdminOverTunnelEndToEndTest` sends raw HTTP through the tunnel. Index is filtered too: it holds
+  no data, but a host missing from the list then gets a 403 naming the setting, not a page whose every
+  API call fails.
 - Log peer-supplied strings (identities) through `util/Logs.safe`, never raw.
 - Performance: the ESP path is one allocation per packet (`ChildSa.seal`/`open` use a scratch buffer
   and `PacketCipher.sealInto`/`openInto`; `TcpSegment.build` writes the whole IPv4 packet in one array).

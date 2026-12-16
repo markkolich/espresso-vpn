@@ -182,7 +182,8 @@ public final class ClientSubnetEndToEndTest extends AbstractEndToEndTest {
      */
     private static byte[] ecs(
             final int address) {
-        return concat(new byte[] {0, 8, 0, 8, 0, 1, 32, 0}, ByteBuffer.allocate(4).putInt(address).array());
+        final byte[] addressBytes = ByteBuffer.allocate(4).putInt(address).array();
+        return concat(new byte[] {0, 8, 0, 8, 0, 1, 32, 0}, addressBytes);
     }
 
     private static byte[] payload(

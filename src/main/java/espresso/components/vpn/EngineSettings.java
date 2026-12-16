@@ -58,15 +58,19 @@ final class EngineSettings {
      */
     /* package */ static NetStack.Settings netStack(
             final NetworkConfig networkConfig) {
+        final long tcpIdleMillis = networkConfig.getTcpIdleTimeout().toMillis();
+        final long udpIdleMillis = networkConfig.getUdpIdleTimeout().toMillis();
+        final long dnsIdleMillis = networkConfig.getDnsIdleTimeout().toMillis();
+
         return new NetStack.Settings(
                 networkConfig.getPool(),
                 networkConfig.getDnsUpstream(),
                 networkConfig.getTcpMss(),
                 networkConfig.getMaxFlowsPerClient(),
                 (int) networkConfig.getConnectTimeout().toMillis(),
-                networkConfig.getTcpIdleTimeout().toMillis(),
-                networkConfig.getUdpIdleTimeout().toMillis(),
-                networkConfig.getDnsIdleTimeout().toMillis(),
+                tcpIdleMillis,
+                udpIdleMillis,
+                dnsIdleMillis,
                 networkConfig.getMaxBufferedBytes(),
                 networkConfig.getMaxBufferedBytesPerDevice(),
                 networkConfig.isDnsClientSubnet(),
@@ -104,13 +108,16 @@ final class EngineSettings {
             final ClientsConfig clientsConfig,
             final int gateway,
             final Predicate<String> disabled) {
+        final long halfOpenTimeoutMillis = ikeConfig.getHalfOpenTimeout().toMillis();
+        final long idleTimeoutMillis = ikeConfig.getIdleTimeout().toMillis();
+
         return new IkeResponder.Settings(
                 ikeConfig.getServerId(),
                 id -> clientsConfig.find(id).map(c -> c.psk().getBytes(StandardCharsets.UTF_8)),
                 ikeConfig.isMobike(),
                 ikeConfig.getHalfOpenLimit(),
-                ikeConfig.getHalfOpenTimeout().toMillis(),
-                ikeConfig.getIdleTimeout().toMillis(),
+                halfOpenTimeoutMillis,
+                idleTimeoutMillis,
                 gateway,
                 ikeConfig.getCookieThreshold(),
                 ikeConfig.getHalfOpenPerAddress(),

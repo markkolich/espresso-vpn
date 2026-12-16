@@ -32,6 +32,7 @@ import javax.crypto.KeyAgreement;
 import java.math.BigInteger;
 import java.security.InvalidKeyException;
 import java.security.KeyFactory;
+import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.spec.NamedParameterSpec;
 import java.security.spec.XECPublicKeySpec;
@@ -112,7 +113,8 @@ public final class KeyExchangeTest {
     private static void agree(
             final BigInteger u) throws Exception {
         final KeyAgreement agreement = KeyAgreement.getInstance("XDH");
-        agreement.init(KeyPairGenerator.getInstance("X25519").generateKeyPair().getPrivate());
+        final KeyPair ours = KeyPairGenerator.getInstance("X25519").generateKeyPair();
+        agreement.init(ours.getPrivate());
         agreement.doPhase(KeyFactory.getInstance("XDH").generatePublic(
                 new XECPublicKeySpec(NamedParameterSpec.X25519, u)), true);
         agreement.generateSecret();

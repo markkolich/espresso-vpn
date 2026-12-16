@@ -67,4 +67,12 @@ public record StatusResponse(
 
     }
 
+    /**
+     * Why a request was refused.
+     */
+    public record Error(
+            String error) {
+
+    }
+
 }

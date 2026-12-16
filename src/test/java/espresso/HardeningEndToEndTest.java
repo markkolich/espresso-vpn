@@ -168,7 +168,7 @@ public final class HardeningEndToEndTest extends AbstractHardeningEndToEndTest {
 
             long active = 0;
             for (final JsonNode sa : getJson("/sas").path("sas")) {
-                if ("erin".equals(sa.path("identity").asText())) {
+                if ("erin".equals(text(sa, "identity"))) {
                     active++;
                 }
             }
@@ -312,7 +312,7 @@ public final class HardeningEndToEndTest extends AbstractHardeningEndToEndTest {
 
             int held = 0;
             for (final JsonNode sa : getJson("/sas").path("sas")) {
-                if (ALICE.equals(sa.path("identity").asText())) {
+                if (ALICE.equals(text(sa, "identity"))) {
                     held++;
                 }
             }

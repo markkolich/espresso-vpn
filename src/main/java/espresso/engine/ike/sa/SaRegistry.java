@@ -88,7 +88,7 @@ public final class SaRegistry {
             final boolean cookieVerified) {
         return (int) halfOpen_.values().stream()
                 .filter(sa -> sa.isCookieVerified() == cookieVerified)
-                .filter(sa -> address.equals(sa.getInitPeer().getAddress()))
+                .filter(sa -> isFrom(sa, address))
                 .count();
     }
 
@@ -218,6 +218,13 @@ public final class SaRegistry {
         }
 
         return spi;
+    }
+
+    private static boolean isFrom(
+            final IkeSa sa,
+            final InetAddress address) {
+        final InetSocketAddress peer = sa.getInitPeer();
+        return address.equals(peer.getAddress());
     }
 
 }

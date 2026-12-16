@@ -80,7 +80,7 @@ public final class RekeyLimitEndToEndTest extends AbstractEndToEndTest {
     private String diagnosticsCounters() throws Exception {
         final StringBuilder counters = new StringBuilder();
         for (final JsonNode row : getJson("/diagnostics").path("counters")) {
-            counters.append(row.path("label").asText()).append('=').append(row.path("value").asText()).append('\n');
+            counters.append(text(row, "label")).append('=').append(text(row, "value")).append('\n');
         }
 
         return counters.toString();

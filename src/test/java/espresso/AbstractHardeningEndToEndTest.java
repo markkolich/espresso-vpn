@@ -299,7 +299,7 @@ public abstract class AbstractHardeningEndToEndTest extends AbstractEndToEndTest
     /* package */ JsonNode findEstablished(
             final String identity) throws Exception {
         for (final JsonNode sa : getJson("/sas").path("sas")) {
-            if (identity.equals(sa.path("identity").asText()) && "ESTABLISHED".equals(sa.path("state").asText())) {
+            if (identity.equals(text(sa, "identity")) && "ESTABLISHED".equals(text(sa, "state"))) {
                 return sa;
             }
         }

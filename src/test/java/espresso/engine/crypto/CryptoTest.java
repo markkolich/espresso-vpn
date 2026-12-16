@@ -109,12 +109,15 @@ public final class CryptoTest {
     public void modp2048PrimeMatchesRfc3526FormulaTest() {
         final int guard = 64;
         final BigInteger scale = BigInteger.ONE.shiftLeft(1918 + guard);
-        final BigInteger pi = arctanInverse(5, scale).multiply(BigInteger.valueOf(16))
-                .subtract(arctanInverse(239, scale).multiply(BigInteger.valueOf(4)));
+        final BigInteger arctanFifth = arctanInverse(5, scale).multiply(BigInteger.valueOf(16));
+        final BigInteger arctan239th = arctanInverse(239, scale).multiply(BigInteger.valueOf(4));
+        final BigInteger pi = arctanFifth.subtract(arctan239th);
+        final BigInteger floorPi = pi.shiftRight(guard).add(BigInteger.valueOf(124476));
+        final BigInteger shifted = BigInteger.TWO.pow(64).multiply(floorPi);
         final BigInteger prime = BigInteger.TWO.pow(2048)
                 .subtract(BigInteger.TWO.pow(1984))
                 .subtract(BigInteger.ONE)
-                .add(BigInteger.TWO.pow(64).multiply(pi.shiftRight(guard).add(BigInteger.valueOf(124476))));
+                .add(shifted);
 
         assertEquals(prime, KeyExchange.MODP_2048_PRIME);
     }

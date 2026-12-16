@@ -321,29 +321,37 @@ public final class VpnServer implements CuracaoComponent {
             final long now = loop_.now();
             final long wallNow = System.currentTimeMillis();
             return registry_.all().stream()
-                    .map(sa -> new SaView(
-                            sa.getIdentity(),
-                            String.valueOf(sa.getPeer()),
-                            sa.getVirtualIp() != 0 ? Ipv4.format(sa.getVirtualIp()) : null,
-                            sa.getState().name(),
-                            sa.getSuite().toString(),
-                            sa.isMobike(),
-                            sa.isPpk(),
-                            Instant.ofEpochMilli(wallNow - (now - sa.getCreatedAt())),
-                            (now - sa.getLastSeen()) / 1000L,
-                            sa.getChildren().stream()
-                                    .map(c -> new SaView.Child(
-                                            String.format("%08x", c.getInboundSpi()),
-                                            String.format("%08x", c.getOutboundSpi()),
-                                            c.getSuite().toString(),
-                                            c.isRetired(),
-                                            c.getPacketsIn(),
-                                            c.getBytesIn(),
-                                            c.getPacketsOut(),
-                                            c.getBytesOut()))
-                                    .collect(ImmutableList.toImmutableList())))
+                    .map(sa -> view(sa, now, wallNow))
                     .collect(ImmutableList.toImmutableList());
         }, CALL_TIMEOUT_MILLIS);
+    }
+
+    private static SaView view(
+            final IkeSa sa,
+            final long now,
+            final long wallNow) {
+        final IkeSa.State state = sa.getState();
+        return new SaView(
+                sa.getIdentity(),
+                String.valueOf(sa.getPeer()),
+                sa.getVirtualIp() != 0 ? Ipv4.format(sa.getVirtualIp()) : null,
+                state.name(),
+                sa.getSuite().toString(),
+                sa.isMobike(),
+                sa.isPpk(),
+                Instant.ofEpochMilli(wallNow - (now - sa.getCreatedAt())),
+                (now - sa.getLastSeen()) / 1000L,
+                sa.getChildren().stream()
+                        .map(c -> new SaView.Child(
+                                String.format("%08x", c.getInboundSpi()),
+                                String.format("%08x", c.getOutboundSpi()),
+                                c.getSuite().toString(),
+                                c.isRetired(),
+                                c.getPacketsIn(),
+                                c.getBytesIn(),
+                                c.getPacketsOut(),
+                                c.getBytesOut()))
+                        .collect(ImmutableList.toImmutableList()));
     }
 
     private int countConnected() {

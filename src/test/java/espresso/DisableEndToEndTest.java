@@ -186,7 +186,7 @@ public final class DisableEndToEndTest extends AbstractEndToEndTest {
             final String id) throws Exception {
         final List<String> whats = Lists.newArrayList();
         for (final JsonNode event : getJson("/devices/" + id).path("events")) {
-            whats.add(event.path("what").asText());
+            whats.add(text(event, "what"));
         }
 
         return ImmutableList.copyOf(whats);

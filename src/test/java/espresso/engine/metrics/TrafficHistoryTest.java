@@ -67,9 +67,12 @@ public final class TrafficHistoryTest {
         final TrafficHistory history = new TrafficHistory(0L);
         history.add(0L, 7L, 7L);
         assertEquals(7L, history.snapshot((TrafficHistory.BUCKETS - 1) * MINUTE).received().get(0));
-        assertEquals(0L, sum(history.snapshot(TrafficHistory.BUCKETS * MINUTE).received()));
+        final List<Long> aDayLater = history.snapshot(TrafficHistory.BUCKETS * MINUTE).received();
+        assertEquals(0L, sum(aDayLater));
+
         history.add(10 * TrafficHistory.BUCKETS * MINUTE, 3L, 0L);
-        assertEquals(3L, sum(history.snapshot(10 * TrafficHistory.BUCKETS * MINUTE).received()));
+        final List<Long> tenDaysLater = history.snapshot(10 * TrafficHistory.BUCKETS * MINUTE).received();
+        assertEquals(3L, sum(tenDaysLater));
     }
 
     @Test

@@ -183,7 +183,8 @@ public final class Charts {
                     final double fraction = (double) mix.day(p.ordinal()) / total;
                     final double percent = fraction * Formats.PERCENT;
                     final String name = p == Protocol.OTHER ? "Other" : p.name();
-                    return new View.Share(name, p.name().toLowerCase(Locale.US),
+                    final String key = p.name().toLowerCase(Locale.US);
+                    return new View.Share(name, key,
                             percent < 1.0 ? "<1%" : String.format(Locale.US, "%.0f%%", percent),
                             String.format(Locale.US, "%.1f%%", percent), Formats.bytes(mix.day(p.ordinal())));
                 })
@@ -249,9 +250,10 @@ public final class Charts {
         final int perPoint = Math.max(1, openedMinutes.size() / chart.points());
         final long[] openedPerPoint = downsample(openedMinutes, chart.points());
         final long[] mostOpen = new long[chart.points()];
-        for (int i = 0; i < open.peaks().size(); i++) {
+        final List<Long> peaks = open.peaks();
+        for (int i = 0; i < peaks.size(); i++) {
             final int point = Math.min(chart.points() - 1, i / perPoint);
-            mostOpen[point] = Math.max(mostOpen[point], open.peaks().get(i));
+            mostOpen[point] = Math.max(mostOpen[point], peaks.get(i));
         }
 
         final double[] openedPerMinute = Arrays.stream(openedPerPoint).mapToDouble(n -> (double) n / perPoint)

@@ -300,9 +300,10 @@ final class IkeSaInitExchange {
         final long spiI = header.initiatorSpi();
         final long spiR = registry_.newResponderSpi();
 
+        final int proposalNumber = selection.proposal().number();
         final List<Payload> payloads = Lists.newArrayList();
         payloads.add(Payload.of(PayloadType.SA, new SaPayload(ImmutableList.of(new SaPayload.Proposal(
-                selection.proposal().number(), SaPayload.PROTOCOL_IKE, new byte[0], suite.transforms()))).encode()));
+                proposalNumber, SaPayload.PROTOCOL_IKE, new byte[0], suite.transforms()))).encode()));
         payloads.add(Payload.of(PayloadType.KE, new KePayload(suite.dhGroup(), keyExchange.getPublicValue()).encode()));
         payloads.add(Payload.of(PayloadType.NONCE, nonceR));
         if (hasNotify(notifies, NotifyType.NAT_DETECTION_DESTINATION_IP)) {

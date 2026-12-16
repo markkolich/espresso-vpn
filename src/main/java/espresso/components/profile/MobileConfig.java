@@ -119,6 +119,12 @@ public record MobileConfig(
                   <key>ExcludeLocalNetworks</key><integer>%d</integer>""".formatted(excludeLocalNetworks)
                 : """
                   <key>IncludeAllNetworks</key><integer>0</integer>""";
+        final String extraKeys = (onDemandKeys + "\n" + killSwitchKeys + ppkKeys()).stripLeading();
+        final String ikeSuite = suite.formatted(xml(encryption), DH_GROUP, IKE_LIFETIME_MINUTES);
+        final String childSuite = suite.formatted(xml(encryption), DH_GROUP, CHILD_LIFETIME_MINUTES);
+        final String extraKeysIndented = extraKeys.indent(8).stripTrailing();
+        final String ikeSuiteIndented = ikeSuite.indent(8).stripTrailing();
+        final String childSuiteIndented = childSuite.indent(8).stripTrailing();
 
         return """
                 <?xml version="1.0" encoding="UTF-8"?>
@@ -175,9 +181,9 @@ public record MobileConfig(
                 """.formatted(
                 xml(remoteAddress), xml(serverId), xml(clientId), xml(psk), xml(clientId), UNUSED_PASSWORD,
                 xml(deadPeerDetectionRate),
-                (onDemandKeys + "\n" + killSwitchKeys + ppkKeys()).stripLeading().indent(8).stripTrailing(),
-                suite.formatted(xml(encryption), DH_GROUP, IKE_LIFETIME_MINUTES).indent(8).stripTrailing(),
-                suite.formatted(xml(encryption), DH_GROUP, CHILD_LIFETIME_MINUTES).indent(8).stripTrailing(),
+                extraKeysIndented,
+                ikeSuiteIndented,
+                childSuiteIndented,
                 xml(displayName), xml(displayName), vpnUuid, vpnUuid, xml(displayName),
                 xml(displayName), profileUuid, profileUuid);
     }

@@ -92,7 +92,8 @@ public final class MobileConfigTest {
                 "secret", "ChaCha20Poly1305", false, "Medium", false, true, ppk, true).toXml());
         final Node data = value(ikev2, "PPK").orElseThrow();
         assertEquals("data", ((Element) data).getTagName());
-        assertArrayEquals(ppk, Base64.getDecoder().decode(data.getTextContent().trim()));
+        final String encoded = data.getTextContent().trim();
+        assertArrayEquals(ppk, Base64.getDecoder().decode(encoded));
         assertEquals("foobar", value(ikev2, "PPKIdentifier").orElseThrow().getTextContent());
         assertEquals("1", value(ikev2, "PPKMandatory").orElseThrow().getTextContent());
         // And none of it for a device without one.

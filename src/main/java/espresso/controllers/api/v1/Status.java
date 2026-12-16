@@ -36,6 +36,7 @@ import espresso.components.vpn.VpnServer;
 import espresso.controllers.api.AbstractApiController;
 import espresso.entities.api.response.ApiResponseEntity;
 import espresso.entities.api.response.v1.StatusResponse;
+import espresso.filters.AllowedHostFilter;
 
 import static curacao.annotations.Route.Method.GET;
 
@@ -56,7 +57,8 @@ public final class Status extends AbstractApiController {
     }
 
     @Route(value = "^/api/v1/status$",
-            methods = GET)
+            methods = GET,
+            filters = AllowedHostFilter.class)
     public ApiResponseEntity<StatusResponse> status() throws Exception {
         final BuildVersion buildVersion = BuildVersion.getInstance();
 
@@ -74,7 +76,8 @@ public final class Status extends AbstractApiController {
      * each setting with where its value came from ("default" or the config file). No keys.
      */
     @Route(value = "^/api/v1/config$",
-            methods = GET)
+            methods = GET,
+            filters = AllowedHostFilter.class)
     public ApiResponseEntity<StatusResponse.Configuration> config() {
         return ok(new StatusResponse.Configuration(configSummary_.getSections()));
     }
@@ -84,13 +87,15 @@ public final class Status extends AbstractApiController {
      * unknown identities, newest first. Kept in memory only.
      */
     @Route(value = "^/api/v1/events$",
-            methods = GET)
+            methods = GET,
+            filters = AllowedHostFilter.class)
     public ApiResponseEntity<StatusResponse.Events> events() throws Exception {
         return ok(new StatusResponse.Events(vpnServer_.getRecentEvents(Integer.MAX_VALUE)));
     }
 
     @Route(value = "^/api/v1/sas$",
-            methods = GET)
+            methods = GET,
+            filters = AllowedHostFilter.class)
     public ApiResponseEntity<StatusResponse.Sas> sas() throws Exception {
         return ok(new StatusResponse.Sas(vpnServer_.listSas()));
     }

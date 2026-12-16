@@ -35,6 +35,7 @@ import espresso.engine.net.NetStack;
 import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;
+import java.time.Instant;
 import java.util.List;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicLong;
@@ -231,7 +232,9 @@ public final class ActivityTest {
         assertEquals(1_000, refused.get(0).refusal().port());
         assertEquals(3L, refused.get(0).count());
         assertEquals("foobar.example", refused.get(0).refusal().host());
-        assertTrue(refused.get(0).last().isAfter(refused.get(0).first()));
+
+        final Instant firstRefused = refused.get(0).first();
+        assertTrue(refused.get(0).last().isAfter(firstRefused));
         assertTrue(activity_.refused("bar").isEmpty());
         assertTrue(activity_.refused("nobody").isEmpty());
     }

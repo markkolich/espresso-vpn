@@ -87,7 +87,7 @@ public final class TunnelEndToEndTest extends AbstractEndToEndTest {
             assertTrue(Ipv4.format(phone.getVirtualIp()).startsWith("10.77.0."));
             assertEquals(GATEWAY, phone.getDnsServer());
             // By default a full tunnel: TSr is everything, with the pool inside it, not added again.
-            final TsPayload tsr = TsPayload.parse(auth.first(PayloadType.TSR).orElseThrow().body());
+            final TsPayload tsr = TsPayload.parse(AbstractTestIkeInitiator.body(auth, PayloadType.TSR));
             assertEquals(1, tsr.selectors().size());
             assertEquals(0, tsr.selectors().get(0).startIpv4());
             assertEquals(-1, tsr.selectors().get(0).endIpv4());

@@ -191,20 +191,24 @@ abstract class AbstractTestIkeInitiator extends AbstractTestIkePeer {
         }
 
         if (ppkAgreed_ && noPpkAuth_) {
-            ppkPayloads.add(notify(NotifyPayload.of(NotifyType.NO_PPK_AUTH, suite_.prf().apply(padKey, initRequest_,
-                    nonceR_, suite_.prf().apply(keys_.skPi(), idi.encode())))));
+            final byte[] unmixedMacedIdI = suite_.prf().apply(keys_.skPi(), idi.encode());
+            final byte[] noPpkAuth = suite_.prf().apply(padKey, initRequest_, nonceR_, unmixedMacedIdI);
+            ppkPayloads.add(notify(NotifyPayload.of(NotifyType.NO_PPK_AUTH, noPpkAuth)));
         }
 
         final int ourSpi = Bytes.randomInt() | 0x10000;
+        final byte[] childProposal = espProposal(childSuite_, 0, ourSpi).encode();
+        final byte[] tsi = everything().encode();
+        final byte[] tsr = everything().encode();
         final List<Payload> payloads = edit.apply(ImmutableList.<Payload>builder().addAll(ImmutableList.of(
                 Payload.of(PayloadType.IDI, idi.encode()),
                 Payload.of(PayloadType.AUTH, new AuthPayload(AuthPayload.SHARED_KEY, auth).encode()),
                 Payload.of(PayloadType.CP, new CpPayload(CpPayload.CFG_REQUEST, ImmutableList.of(
                         new CpPayload.Attribute(CpPayload.INTERNAL_IP4_ADDRESS, new byte[0]),
                         new CpPayload.Attribute(CpPayload.INTERNAL_IP4_DNS, new byte[0]))).encode()),
-                Payload.of(PayloadType.SA, espProposal(childSuite_, 0, ourSpi).encode()),
-                Payload.of(PayloadType.TSI, everything().encode()),
-                Payload.of(PayloadType.TSR, everything().encode()),
+                Payload.of(PayloadType.SA, childProposal),
+                Payload.of(PayloadType.TSI, tsi),
+                Payload.of(PayloadType.TSR, tsr),
                 notify(NotifyPayload.of(NotifyType.INITIAL_CONTACT)),
                 notify(NotifyPayload.of(NotifyType.MOBIKE_SUPPORTED)))).addAll(ppkPayloads).build());
         nextMessageId_ = 1L;
@@ -216,18 +220,19 @@ abstract class AbstractTestIkeInitiator extends AbstractTestIkePeer {
         }
 
         if (authResponse.first(PayloadType.AUTH).isPresent()) {
-            final IdPayload idr = IdPayload.parse(authResponse.first(PayloadType.IDR).orElseThrow().body());
-            final byte[] expected = suite_.prf().apply(padKey, initResponse_, nonceI_,
-                    suite_.prf().apply((ppkUsed_ ? authKeys : keys_).skPr(), idr.encode()));
-            if (!Arrays.equals(expected, AuthPayload.parse(authResponse.first(PayloadType.AUTH).orElseThrow().body())
-                    .data())) {
+            final IdPayload idr = IdPayload.parse(body(authResponse, PayloadType.IDR));
+            final IkeKeys responderKeys = ppkUsed_ ? authKeys : keys_;
+            final byte[] macedIdR = suite_.prf().apply(responderKeys.skPr(), idr.encode());
+            final byte[] expected = suite_.prf().apply(padKey, initResponse_, nonceI_, macedIdR);
+            final byte[] sent = AuthPayload.parse(body(authResponse, PayloadType.AUTH)).data();
+            if (!Arrays.equals(expected, sent)) {
                 throw new IOException("The server's AUTH payload does not verify");
             }
         }
 
         if (authResponse.first(PayloadType.SA).isPresent()) {
-            for (final CpPayload.Attribute attribute : CpPayload.parse(
-                    authResponse.first(PayloadType.CP).orElseThrow().body()).attributes()) {
+            for (final CpPayload.Attribute attribute : CpPayload.parse(body(authResponse, PayloadType.CP))
+                    .attributes()) {
                 if (attribute.type() == CpPayload.INTERNAL_IP4_ADDRESS) {
                     virtualIp_ = ByteBuffer.wrap(attribute.value()).getInt();
                 } else if (attribute.type() == CpPayload.INTERNAL_IP4_DNS) {
@@ -248,7 +253,8 @@ abstract class AbstractTestIkeInitiator extends AbstractTestIkePeer {
      * <p>Returns the server's response; on success the new Child SA is current.
      */
     /* package */ IkeMessage rekeyChildKeepingOld() throws IOException {
-        return rekeyChild(getChild().getInboundSpi());
+        final ChildSa current = getChild();
+        return rekeyChild(current.getInboundSpi());
     }
 
     /**
@@ -261,17 +267,20 @@ abstract class AbstractTestIkeInitiator extends AbstractTestIkePeer {
         final int ourSpi = Bytes.randomInt() | 0x10000;
         final NotifyPayload rekey = new NotifyPayload(SaPayload.PROTOCOL_ESP, Ints.toByteArray(spi),
                 NotifyType.REKEY_SA, new byte[0]);
+        final byte[] childProposal = espProposal(childSuite_, suite_.dhGroup(), ourSpi).encode();
+        final byte[] tsi = everything().encode();
+        final byte[] tsr = everything().encode();
         final IkeMessage response = request(ExchangeType.CREATE_CHILD_SA, ImmutableList.of(
                 notify(rekey),
-                Payload.of(PayloadType.SA, espProposal(childSuite_, suite_.dhGroup(), ourSpi).encode()),
+                Payload.of(PayloadType.SA, childProposal),
                 Payload.of(PayloadType.NONCE, nonceI),
                 Payload.of(PayloadType.KE, new KePayload(suite_.dhGroup(), keyExchange.getPublicValue()).encode()),
-                Payload.of(PayloadType.TSI, everything().encode()),
-                Payload.of(PayloadType.TSR, everything().encode())));
+                Payload.of(PayloadType.TSI, tsi),
+                Payload.of(PayloadType.TSR, tsr)));
         if (response.first(PayloadType.SA).isPresent()) {
             final byte[] nonceR = response.first(PayloadType.NONCE).orElseThrow().body();
             final byte[] sharedSecret = keyExchange.computeSharedSecret(
-                    KePayload.parse(response.first(PayloadType.KE).orElseThrow().body()).data());
+                    KePayload.parse(body(response, PayloadType.KE)).data());
             setChild(childFrom(response, ourSpi, sharedSecret, nonceI, nonceR));
         }
 
@@ -312,13 +321,13 @@ abstract class AbstractTestIkeInitiator extends AbstractTestIkePeer {
                 Payload.of(PayloadType.NONCE, nonceI),
                 Payload.of(PayloadType.KE, new KePayload(suite_.dhGroup(), keyExchange.getPublicValue()).encode())));
         if (response.first(PayloadType.SA).isPresent()) {
-            final Proposal accepted = SaPayload.parse(response.first(PayloadType.SA).orElseThrow().body())
+            final Proposal accepted = SaPayload.parse(body(response, PayloadType.SA))
                     .proposals()
                     .get(0);
             final long newSpiR = ByteBuffer.wrap(accepted.spi()).getLong();
             final byte[] nonceR = response.first(PayloadType.NONCE).orElseThrow().body();
             final byte[] sharedSecret = keyExchange.computeSharedSecret(
-                    KePayload.parse(response.first(PayloadType.KE).orElseThrow().body()).data());
+                    KePayload.parse(body(response, PayloadType.KE)).data());
             keys_ = IkeKeys.deriveRekey(suite_.prf(), keys_.skD(), suite_, sharedSecret, nonceI, nonceR, newSpiI,
                     newSpiR);
             spiI_ = newSpiI;
@@ -388,8 +397,9 @@ abstract class AbstractTestIkeInitiator extends AbstractTestIkePeer {
         spiI_ = Bytes.randomLong();
         keyExchange_ = KeyExchange.generate(suite_.dhGroup());
         nonceI_ = Bytes.random(32);
+        final byte[] proposal = ikeProposal(suite_).encode();
         final ImmutableList.Builder<Payload> initPayloads = ImmutableList.<Payload>builder()
-                .add(Payload.of(PayloadType.SA, ikeProposal(suite_).encode()))
+                .add(Payload.of(PayloadType.SA, proposal))
                 .add(Payload.of(PayloadType.KE,
                         new KePayload(suite_.dhGroup(), keyExchange_.getPublicValue()).encode()))
                 .add(Payload.of(PayloadType.NONCE, nonceI_))
@@ -426,7 +436,7 @@ abstract class AbstractTestIkeInitiator extends AbstractTestIkePeer {
             spiR_ = response.header().responderSpi();
             nonceR_ = response.first(PayloadType.NONCE).orElseThrow().body();
             final byte[] sharedSecret = keyExchange_.computeSharedSecret(
-                    KePayload.parse(response.first(PayloadType.KE).orElseThrow().body()).data());
+                    KePayload.parse(body(response, PayloadType.KE)).data());
             keys_ = IkeKeys.derive(suite_, sharedSecret, nonceI_, nonceR_, spiI_, spiR_);
             nextMessageId_ = 1L;
         }
@@ -452,13 +462,23 @@ abstract class AbstractTestIkeInitiator extends AbstractTestIkePeer {
         return new IkeHeader(spiI_, spiR, 0, 2, 0, exchange.getValue(), IkeHeader.FLAG_INITIATOR, messageId, 0L);
     }
 
+    /**
+     * The body of {@code message}'s first payload of {@code type}, which it must have.
+     */
+    /* package */ static byte[] body(
+            final IkeMessage message,
+            final int type) {
+        final Payload payload = message.first(type).orElseThrow();
+        return payload.body();
+    }
+
     private ChildSa childFrom(
             final IkeMessage response,
             final int ourSpi,
             final byte[] sharedSecret,
             final byte[] nonceI,
             final byte[] nonceR) {
-        final Proposal accepted = SaPayload.parse(response.first(PayloadType.SA).orElseThrow().body())
+        final Proposal accepted = SaPayload.parse(body(response, PayloadType.SA))
                 .proposals()
                 .get(0);
         final PacketCipher[] ciphers = ChildSa.deriveCiphers(suite_.prf(), keys_.skD(), childSuite_, sharedSecret,

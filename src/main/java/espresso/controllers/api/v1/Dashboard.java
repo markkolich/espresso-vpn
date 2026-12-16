@@ -39,6 +39,7 @@ import espresso.controllers.api.AbstractApiController;
 import espresso.engine.metrics.ThroughputMeter;
 import espresso.entities.api.response.ApiResponseEntity;
 import espresso.entities.api.response.v1.ClientsResponse;
+import espresso.filters.AllowedHostFilter;
 import espresso.util.PathSegments;
 
 import java.util.Optional;
@@ -82,7 +83,8 @@ public final class Dashboard extends AbstractApiController {
     }
 
     @Route(value = "^/api/v1/overview$",
-            methods = GET)
+            methods = GET,
+            filters = AllowedHostFilter.class)
     public ApiResponseEntity<View.Overview> overview() throws Exception {
         return ok(views_.overview());
     }
@@ -92,19 +94,22 @@ public final class Dashboard extends AbstractApiController {
      * first: the overview's live chart, which draws them itself and so takes plain numbers.
      */
     @Route(value = "^/api/v1/throughput$",
-            methods = GET)
+            methods = GET,
+            filters = AllowedHostFilter.class)
     public ApiResponseEntity<ThroughputMeter.Live> throughput() throws Exception {
         return ok(vpnServer_.getLiveThroughput());
     }
 
     @Route(value = "^/api/v1/devices$",
-            methods = GET)
+            methods = GET,
+            filters = AllowedHostFilter.class)
     public ApiResponseEntity<View.Devices> devices() throws Exception {
         return ok(views_.devices());
     }
 
     @Route(value = "^/api/v1/devices/(?<id>[^/]+)$",
-            methods = GET)
+            methods = GET,
+            filters = AllowedHostFilter.class)
     public CuracaoEntity device(
             @Path("id") final String encodedId) throws Exception {
         final String id = PathSegments.decode(encodedId);
@@ -120,7 +125,8 @@ public final class Dashboard extends AbstractApiController {
      * The device's connections open right now, as its page's live table shows them.
      */
     @Route(value = "^/api/v1/devices/(?<id>[^/]+)/connections$",
-            methods = GET)
+            methods = GET,
+            filters = AllowedHostFilter.class)
     public CuracaoEntity connections(
             @Path("id") final String encodedId) throws Exception {
         final String id = PathSegments.decode(encodedId);
@@ -133,19 +139,22 @@ public final class Dashboard extends AbstractApiController {
     }
 
     @Route(value = "^/api/v1/activity$",
-            methods = GET)
+            methods = GET,
+            filters = AllowedHostFilter.class)
     public ApiResponseEntity<View.ActivityLog> activity() throws Exception {
         return ok(views_.activity());
     }
 
     @Route(value = "^/api/v1/forwarding$",
-            methods = GET)
+            methods = GET,
+            filters = AllowedHostFilter.class)
     public ApiResponseEntity<View.Forwarding> forwarding() throws Exception {
         return ok(views_.forwarding());
     }
 
     @Route(value = "^/api/v1/diagnostics$",
-            methods = GET)
+            methods = GET,
+            filters = AllowedHostFilter.class)
     public ApiResponseEntity<View.Diagnostics> diagnostics() throws Exception {
         return ok(views_.diagnostics());
     }

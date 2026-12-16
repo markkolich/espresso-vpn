@@ -148,8 +148,9 @@ public final class KeyExchange {
 
             // Whether or not the top bit is masked (RFC 7748 5), u must not be of small order.
             final BigInteger u = fromLittleEndian(value);
+            final BigInteger masked = u.clearBit(255);
             return !X25519_SMALL_ORDER.contains(u.mod(X25519_PRIME))
-                    && !X25519_SMALL_ORDER.contains(u.clearBit(255).mod(X25519_PRIME));
+                    && !X25519_SMALL_ORDER.contains(masked.mod(X25519_PRIME));
         }
 
         if (group == MODP_2048) {
@@ -337,7 +338,8 @@ public final class KeyExchange {
         }
 
         final BigInteger left = y.multiply(y).mod(p);
-        final BigInteger right = x.pow(3).add(curve.getA().multiply(x)).add(curve.getB()).mod(p);
+        final BigInteger ax = curve.getA().multiply(x);
+        final BigInteger right = x.pow(3).add(ax).add(curve.getB()).mod(p);
         if (!left.equals(right)) {
             throw new CryptoException("ECP point is not on the curve");
         }

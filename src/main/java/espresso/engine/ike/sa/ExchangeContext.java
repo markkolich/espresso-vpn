@@ -28,6 +28,7 @@ package espresso.engine.ike.sa;
 
 import com.google.common.collect.ImmutableList;
 import espresso.engine.crypto.PacketCipher;
+import espresso.engine.crypto.PrfAlgorithm;
 import espresso.engine.ike.payload.TsPayload;
 import espresso.engine.ike.sa.IkeResponder.Closed;
 import espresso.engine.ike.sa.IkeResponder.Listener;
@@ -212,8 +213,9 @@ final class ExchangeContext {
             final byte[] nonceR,
             final TsPayload tsi,
             final TsPayload tsr) {
-        final PacketCipher[] ciphers = ChildSa.deriveCiphers(sa.getSuite().prf(), sa.getKeys().skD(), suite,
-                sharedSecret, nonceI, nonceR);
+        final PrfAlgorithm prf = sa.getSuite().prf();
+        final byte[] skD = sa.getKeys().skD();
+        final PacketCipher[] ciphers = ChildSa.deriveCiphers(prf, skD, suite, sharedSecret, nonceI, nonceR);
         final ChildSa child = new ChildSa(sa, registry_.newInboundSpi(), outboundSpi, suite, ciphers[0],
                 ciphers[1], tsi, tsr, scheduler_.now());
         sa.getChildren().add(child);
