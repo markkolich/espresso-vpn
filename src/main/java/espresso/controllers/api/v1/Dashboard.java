@@ -40,6 +40,7 @@ import espresso.engine.metrics.ThroughputMeter;
 import espresso.entities.api.response.ApiResponseEntity;
 import espresso.entities.api.response.v1.ClientsResponse;
 import espresso.filters.AllowedHostFilter;
+import espresso.filters.ApiAuthenticationFilter;
 import espresso.util.PathSegments;
 
 import java.util.Optional;
@@ -55,13 +56,13 @@ import static curacao.core.servlet.HttpStatus.SC_NOT_FOUND;
  * in {@code /api/v1/clients/{id}/activity}.
  *
  * <pre>
- *   curl http://localhost:8080/espresso/api/v1/overview
- *   curl http://localhost:8080/espresso/api/v1/throughput
- *   curl http://localhost:8080/espresso/api/v1/devices
- *   curl http://localhost:8080/espresso/api/v1/devices/iphone
- *   curl http://localhost:8080/espresso/api/v1/devices/iphone/connections
- *   curl http://localhost:8080/espresso/api/v1/activity
- *   curl http://localhost:8080/espresso/api/v1/diagnostics
+ *   curl -u foobar http://localhost:8080/espresso/api/v1/overview
+ *   curl -u foobar http://localhost:8080/espresso/api/v1/throughput
+ *   curl -u foobar http://localhost:8080/espresso/api/v1/devices
+ *   curl -u foobar http://localhost:8080/espresso/api/v1/devices/iphone
+ *   curl -u foobar http://localhost:8080/espresso/api/v1/devices/iphone/connections
+ *   curl -u foobar http://localhost:8080/espresso/api/v1/activity
+ *   curl -u foobar http://localhost:8080/espresso/api/v1/diagnostics
  * </pre>
  *
  * <p>The configuration page's JSON is {@code /api/v1/config}.
@@ -84,7 +85,7 @@ public final class Dashboard extends AbstractApiController {
 
     @Route(value = "^/api/v1/overview$",
             methods = GET,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public ApiResponseEntity<View.Overview> overview() throws Exception {
         return ok(views_.overview());
     }
@@ -95,21 +96,21 @@ public final class Dashboard extends AbstractApiController {
      */
     @Route(value = "^/api/v1/throughput$",
             methods = GET,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public ApiResponseEntity<ThroughputMeter.Live> throughput() throws Exception {
         return ok(vpnServer_.getLiveThroughput());
     }
 
     @Route(value = "^/api/v1/devices$",
             methods = GET,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public ApiResponseEntity<View.Devices> devices() throws Exception {
         return ok(views_.devices());
     }
 
     @Route(value = "^/api/v1/devices/(?<id>[^/]+)$",
             methods = GET,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public CuracaoEntity device(
             @Path("id") final String encodedId) throws Exception {
         final String id = PathSegments.decode(encodedId);
@@ -126,7 +127,7 @@ public final class Dashboard extends AbstractApiController {
      */
     @Route(value = "^/api/v1/devices/(?<id>[^/]+)/connections$",
             methods = GET,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public CuracaoEntity connections(
             @Path("id") final String encodedId) throws Exception {
         final String id = PathSegments.decode(encodedId);
@@ -140,21 +141,21 @@ public final class Dashboard extends AbstractApiController {
 
     @Route(value = "^/api/v1/activity$",
             methods = GET,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public ApiResponseEntity<View.ActivityLog> activity() throws Exception {
         return ok(views_.activity());
     }
 
     @Route(value = "^/api/v1/forwarding$",
             methods = GET,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public ApiResponseEntity<View.Forwarding> forwarding() throws Exception {
         return ok(views_.forwarding());
     }
 
     @Route(value = "^/api/v1/diagnostics$",
             methods = GET,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public ApiResponseEntity<View.Diagnostics> diagnostics() throws Exception {
         return ok(views_.diagnostics());
     }

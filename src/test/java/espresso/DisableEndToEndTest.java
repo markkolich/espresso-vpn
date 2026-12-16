@@ -35,7 +35,6 @@ import espresso.engine.ike.PayloadType;
 import espresso.engine.net.Ipv4;
 import org.junit.jupiter.api.Test;
 
-import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.List;
@@ -163,9 +162,10 @@ public final class DisableEndToEndTest extends AbstractEndToEndTest {
     private HttpResponse<String> send(
             final String method,
             final String path) throws Exception {
-        return HTTP.send(HttpRequest.newBuilder(URI.create(apiBaseUri_ + path))
+        final HttpRequest request = loggedIn(apiBaseUri_ + path)
                 .method(method, HttpRequest.BodyPublishers.noBody())
-                .build(), HttpResponse.BodyHandlers.ofString());
+                .build();
+        return HTTP.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
     private static JsonNode json(

@@ -30,6 +30,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.net.HostAndPort;
+import com.google.common.net.HttpHeaders;
 import com.typesafe.config.ConfigFactory;
 import espresso.engine.net.Ipv4;
 import org.eclipse.jetty.server.Server;
@@ -46,6 +47,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -65,6 +68,11 @@ public abstract class AbstractEndToEndTest {
 
     protected static final ObjectMapper MAPPER = new ObjectMapper();
     protected static final HttpClient HTTP = HttpClient.newHttpClient();
+
+    /**
+     * The {@code Authorization} header that logs in as the test configuration's user.
+     */
+    protected static final String AUTHORIZATION = basic("foobar", "foobar-test-password");
 
     private final String configResource_;
 
@@ -128,14 +136,34 @@ public abstract class AbstractEndToEndTest {
     protected HttpResponse<String> getPage(
             final String path) throws Exception {
         final String root = apiBaseUri_.substring(0, apiBaseUri_.length() - "/api/v1".length());
-        return HTTP.send(HttpRequest.newBuilder(URI.create(root + path)).build(),
-                HttpResponse.BodyHandlers.ofString());
+        final HttpRequest request = loggedIn(root + path).build();
+
+        return HTTP.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
     protected HttpResponse<String> get(
             final String path) throws Exception {
-        return HTTP.send(HttpRequest.newBuilder(URI.create(apiBaseUri_ + path)).build(),
-                HttpResponse.BodyHandlers.ofString());
+        final HttpRequest request = loggedIn(apiBaseUri_ + path).build();
+        return HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    /**
+     * A request to {@code uri} that logs in as the test configuration's user.
+     */
+    protected static HttpRequest.Builder loggedIn(
+            final String uri) {
+        return HttpRequest.newBuilder(URI.create(uri))
+                .header(HttpHeaders.AUTHORIZATION, AUTHORIZATION);
+    }
+
+    /**
+     * An HTTP Basic {@code Authorization} header's value.
+     */
+    protected static String basic(
+            final String username,
+            final String password) {
+        final byte[] credentials = (username + ":" + password).getBytes(StandardCharsets.UTF_8);
+        return "Basic " + Base64.getEncoder().encodeToString(credentials);
     }
 
     protected JsonNode getJson(

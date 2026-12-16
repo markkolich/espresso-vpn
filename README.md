@@ -95,7 +95,7 @@ latency, the last 100 events). With `espresso.state.dir` set, they're also saved
 when Espresso stops, as `espresso.state.json` (`jq` reads it), and read back when it starts, moved on by
 the time it was down: a restart or a deploy picks up where it left off. Under `tools/espresso.service`
 that's `/run/espresso`, a RAM disk systemd keeps for Espresso across restarts and clears on reboot; in
-development, `~/.espresso`.
+development, `~/.local/state/espresso-vpn`.
 Without it, everything starts again from zero when Espresso restarts, which Prometheus treats as a counter
 reset. Failed logins with identities that aren't configured clients share one log, so strangers can't make
 it grow.
@@ -132,6 +132,26 @@ no forward, or one not for its device, is refused, and the device's page says wh
 lists the forwards and how much each is used, with a link to each that has a `path`: `http://` unless
 `https = true`, for a destination that speaks TLS.
 
+### Logging in
+
+The pages and the API ask for a username and password (HTTP Basic): your browser asks once and sends
+them with every request after, and curl takes them as `-u <username>`. List each user under
+`espresso.api.users`, with a bcrypt hash of their password. Make it
+with `tools/HashPassword.java` (other tools' `$2b$` and `$2y$` hashes are refused):
+
+```
+java -cp dist/espresso-vpn-0.1-runnable.jar tools/HashPassword.java
+```
+
+```
+espresso.api.users = [{ username = "foobar", password = "$2a$12$..." }]
+```
+
+With no users, every page and API request is refused. The pages and the API also answer only the hosts
+in `espresso.api.allowed-hosts` (localhost, 127.0.0.1 and ::1 to start with), so a web page can't
+point a name of its own at Espresso (DNS rebinding): add the address you open the pages at, the VPN
+gateway's for pages opened through the tunnel.
+
 ### Configuration
 
 Espresso is configured with HOCON using [lightbend/config](https://github.com/lightbend/config). Defaults,
@@ -153,7 +173,7 @@ espresso {
   }
 
   clients = [
-    { id = "iphone", psk = "<curl http://localhost:8080/espresso/api/v1/psk>" }
+    { id = "iphone", psk = "<curl -u foobar http://localhost:8080/espresso/api/v1/psk>" }
   ]
 }
 ```
@@ -222,7 +242,7 @@ It is mixed into the session keys, so traffic someone records today can't be dec
 a quantum computer. Generate one like a PSK and add it to the device's entry:
 
 ```hocon
-{ id = "iphone", psk = "<key>", ppk = "<curl http://localhost:8080/espresso/api/v1/psk>" }
+{ id = "iphone", psk = "<key>", ppk = "<curl -u foobar http://localhost:8080/espresso/api/v1/psk>" }
 ```
 
 Then reinstall that device's profile, which carries the PPK. A device with a PPK must use it, so it can't
@@ -231,10 +251,10 @@ profile. The status page shows which connections are post-quantum.
 
 ### Adding a device
 
-1. Generate a key: `curl http://localhost:8080/espresso/api/v1/psk`.
+1. Generate a key: `curl -u foobar http://localhost:8080/espresso/api/v1/psk`.
 2. Add `{ id = "<name>", psk = "<key>" }` to `espresso.clients` and restart.
 3. Download its profile:
-   `curl -o iphone.mobileconfig http://localhost:8080/espresso/api/v1/clients/iphone/mobileconfig`
+   `curl -u foobar -o iphone.mobileconfig http://localhost:8080/espresso/api/v1/clients/iphone/mobileconfig`
 4. AirDrop the file to the phone. Install it under Settings → General → VPN & Device Management, then
    connect from Settings → VPN.
 
@@ -249,8 +269,8 @@ was disabled, but not its own tries to reconnect; a login with the wrong key for
 failed login. From a shell:
 
 ```
-curl -X PUT http://localhost:8080/espresso/api/v1/clients/iphone/disabled      # disable
-curl -X DELETE http://localhost:8080/espresso/api/v1/clients/iphone/disabled   # enable again
+curl -u foobar -X PUT http://localhost:8080/espresso/api/v1/clients/iphone/disabled      # disable
+curl -u foobar -X DELETE http://localhost:8080/espresso/api/v1/clients/iphone/disabled   # enable again
 ```
 
 Espresso doesn't tell the device: it notices within its dead peer detection interval, or sooner on

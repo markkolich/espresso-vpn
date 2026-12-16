@@ -47,6 +47,7 @@ import espresso.entities.api.response.ApiResponseEntity;
 import espresso.entities.api.response.MobileConfigEntity;
 import espresso.entities.api.response.v1.ClientsResponse;
 import espresso.filters.AllowedHostFilter;
+import espresso.filters.ApiAuthenticationFilter;
 import espresso.util.PathSegments;
 
 import java.util.List;
@@ -100,14 +101,14 @@ public final class Clients extends AbstractApiController {
      */
     @Route(value = "^/api/v1/psk$",
             methods = GET,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public ApiResponseEntity<ClientsResponse.Psk> psk() {
         return ok(new ClientsResponse.Psk(SecretKeys.toBase64(SecretKeys.random())));
     }
 
     @Route(value = "^/api/v1/clients$",
             methods = GET,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public ApiResponseEntity<ClientsResponse> clients() {
         final List<String> ids = clientsConfig_.getClients().stream()
                 .map(ClientsConfig.Client::id)
@@ -122,7 +123,7 @@ public final class Clients extends AbstractApiController {
      */
     @Route(value = "^/api/v1/clients/(?<id>[^/]+)/activity$",
             methods = GET,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public CuracaoEntity activity(
             @Path("id") final String encodedId) throws Exception {
         final String id = PathSegments.decode(encodedId);
@@ -145,7 +146,7 @@ public final class Clients extends AbstractApiController {
      */
     @Route(value = "^/api/v1/clients/(?<id>[^/]+)/disabled$",
             methods = PUT,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public CuracaoEntity disable(
             @Path("id") final String encodedId) throws Exception {
         return setEnabled(encodedId, false);
@@ -156,7 +157,7 @@ public final class Clients extends AbstractApiController {
      */
     @Route(value = "^/api/v1/clients/(?<id>[^/]+)/disabled$",
             methods = DELETE,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public CuracaoEntity enable(
             @Path("id") final String encodedId) throws Exception {
         return setEnabled(encodedId, true);
@@ -168,7 +169,7 @@ public final class Clients extends AbstractApiController {
      */
     @Route(value = "^/api/v1/clients/(?<id>[^/]+)/mobileconfig$",
             methods = GET,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public CuracaoEntity getMobileConfigForClient(
             @Path("id") final String encodedId,
             final HttpResponse response) {

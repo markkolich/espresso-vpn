@@ -37,6 +37,7 @@ import espresso.controllers.api.AbstractApiController;
 import espresso.entities.api.response.ApiResponseEntity;
 import espresso.entities.api.response.v1.StatusResponse;
 import espresso.filters.AllowedHostFilter;
+import espresso.filters.ApiAuthenticationFilter;
 
 import static curacao.annotations.Route.Method.GET;
 
@@ -58,7 +59,7 @@ public final class Status extends AbstractApiController {
 
     @Route(value = "^/api/v1/status$",
             methods = GET,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public ApiResponseEntity<StatusResponse> status() throws Exception {
         final BuildVersion buildVersion = BuildVersion.getInstance();
 
@@ -77,7 +78,7 @@ public final class Status extends AbstractApiController {
      */
     @Route(value = "^/api/v1/config$",
             methods = GET,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public ApiResponseEntity<StatusResponse.Configuration> config() {
         return ok(new StatusResponse.Configuration(configSummary_.getSections()));
     }
@@ -88,14 +89,14 @@ public final class Status extends AbstractApiController {
      */
     @Route(value = "^/api/v1/events$",
             methods = GET,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public ApiResponseEntity<StatusResponse.Events> events() throws Exception {
         return ok(new StatusResponse.Events(vpnServer_.getRecentEvents(Integer.MAX_VALUE)));
     }
 
     @Route(value = "^/api/v1/sas$",
             methods = GET,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public ApiResponseEntity<StatusResponse.Sas> sas() throws Exception {
         return ok(new StatusResponse.Sas(vpnServer_.listSas()));
     }

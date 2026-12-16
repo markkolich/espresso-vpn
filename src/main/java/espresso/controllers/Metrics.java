@@ -39,6 +39,7 @@ import espresso.engine.metrics.GaugeHistory;
 import espresso.engine.metrics.PrometheusText;
 import espresso.engine.metrics.Protocol;
 import espresso.filters.AllowedHostFilter;
+import espresso.filters.ApiAuthenticationFilter;
 
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
@@ -59,7 +60,7 @@ import static curacao.annotations.Route.Method.GET;
  * from zero when the server restarts, which Prometheus handles as a counter reset.
  *
  * <pre>
- *   curl http://localhost:8080/espresso/metrics
+ *   curl -u foobar http://localhost:8080/espresso/metrics
  * </pre>
  */
 @Controller
@@ -83,7 +84,7 @@ public final class Metrics {
 
     @Route(value = "^/metrics$",
             methods = GET,
-            filters = AllowedHostFilter.class)
+            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
     public Utf8TextEntity metrics() throws Exception {
         final PrometheusText out = new PrometheusText();
         server(out, vpnServer_.getStats(), vpnServer_.getUnknownAuthFailures());

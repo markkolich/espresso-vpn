@@ -16,8 +16,9 @@ mvn clean package                 # → dist/espresso-vpn-0.1-runnable.jar (runs
 mvn test                          # end-to-end tests boot the full stack on ephemeral ports
 mvn test -Dtest=TunnelEndToEndTest
 mvn test -Dskip.installnodenpm -Dskip.npm   # backend only, no front end build
-java -Dconfig.file=~/espresso-dev.conf -jar dist/espresso-vpn-0.1-runnable.jar
-curl http://localhost:8080/espresso/api/v1/sas
+java -Dconfig.file=~/.config/espresso-vpn/espresso-dev.conf -jar dist/espresso-vpn-0.1-runnable.jar
+curl -u foobar http://localhost:8080/espresso/api/v1/sas   # as a user in espresso.api.users
+java -cp dist/espresso-vpn-0.1-runnable.jar tools/HashPassword.java   # bcrypt hash for espresso.api.users
 cd src/main/webapp && PATH="$PWD/node:$PATH" npm run dev   # Vite dev server (HMR) on :5173
 ```
 
@@ -239,6 +240,18 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   it; `AdminOverTunnelEndToEndTest` sends raw HTTP through the tunnel. Index is filtered too: it holds
   no data, but a host missing from the list then gets a 403 naming the setting, not a page whose every
   API call fails.
+- HTTP Basic: every route lists `ApiAuthenticationFilter` after `AllowedHostFilter` (`filters = {AllowedHostFilter.class,
+  ApiAuthenticationFilter.class}`), so a foreign Host gets its 403 before any prompt. The filter runs
+  before Curacao maps a route's arguments, so nothing of a request is read for someone not logged in;
+  anyone else gets a JSON 401 with `WWW-Authenticate: Basic realm="Espresso", charset="UTF-8"` (what
+  makes a browser prompt), and the user let in is left under `ApiAuthenticationFilter.USER_PROPERTY`.
+  `components/api/ApiAuthenticator` checks `espresso.api.users` (bcrypt hashes from
+  `tools/HashPassword.java`, via kolich-security's `PasswordHasher`; jbcrypt is declared because it's
+  optional there) and remembers a login that matched as a keyed digest, since bcrypt is slow on
+  purpose and the pages poll every few seconds; an unknown name is checked against a user's hash all
+  the same, so timing doesn't tell names apart. No users means every request gets a 401.
+  `controllers/RoutesTest` checks every route's filters by reflection (update its count with a new
+  route); `LoginEndToEndTest`; test helpers log in through `AbstractEndToEndTest.loggedIn`.
 - Log peer-supplied strings (identities) through `util/Logs.safe`, never raw.
 - Performance: the ESP path is one allocation per packet (`ChildSa.seal`/`open` use a scratch buffer
   and `PacketCipher.sealInto`/`openInto`; `TcpSegment.build` writes the whole IPv4 packet in one array).

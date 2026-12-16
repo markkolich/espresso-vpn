@@ -107,9 +107,11 @@ public final class AdminOverTunnelEndToEndTest extends AbstractEndToEndTest {
             final String host) throws IOException {
         final TunnelTcpClient tcp = new TunnelTcpClient(phone, phone.getVirtualIp(), clientPort, GATEWAY, 80);
         tcp.connect();
-        tcp.send(("GET " + path + " HTTP/1.1\r\n" + HttpHeaders.HOST + ": " + host + "\r\n" + HttpHeaders.CONNECTION
-                + ": close\r\n\r\n")
-                .getBytes(StandardCharsets.US_ASCII));
+        final String request = "GET " + path + " HTTP/1.1\r\n"
+                + HttpHeaders.HOST + ": " + host + "\r\n"
+                + HttpHeaders.AUTHORIZATION + ": " + AUTHORIZATION + "\r\n"
+                + HttpHeaders.CONNECTION + ": close\r\n\r\n";
+        tcp.send(request.getBytes(StandardCharsets.US_ASCII));
 
         return new String(tcp.readToFin(), StandardCharsets.UTF_8);
     }
