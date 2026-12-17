@@ -235,11 +235,12 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   `filters = AllowedHostFilter.class` (`filters/`: the import control bars `controllers/` and
   `components/` from Curacao's `mappers` packages), which refuses a `Host` (port stripped, lower
   cased) not in `espresso.api.allowed-hosts` with a 403, as JSON through
-  `mappers/response/api/EspressoApiExceptionResponseMapper`. `@Controller` has no filters of its own:
+  `mappers/response/api/EspressoApiExceptionResponseMapper`: `{"error":"Invalid Host"}`, which on
+  purpose says nothing of what's allowed or where that's set. `@Controller` has no filters of its own:
   give each new route the filter. The JDK HttpClient can't set `Host`, so `AllowedHostFilterTest` mocks
   it; `AdminOverTunnelEndToEndTest` sends raw HTTP through the tunnel. Index is filtered too: it holds
-  no data, but a host missing from the list then gets a 403 naming the setting, not a page whose every
-  API call fails.
+  no data, but a host missing from the list then gets a 403, not a page whose every API call fails. A
+  device that gets "Invalid Host" opened Espresso at a name missing from `espresso.api.allowed-hosts`.
 - HTTP Basic: every route lists `ApiAuthenticationFilter` after `AllowedHostFilter` (`filters = {AllowedHostFilter.class,
   ApiAuthenticationFilter.class}`), so a foreign Host gets its 403 before any prompt. The filter runs
   before Curacao maps a route's arguments, so nothing of a request is read for someone not logged in;

@@ -90,13 +90,15 @@ public final class AdminOverTunnelEndToEndTest extends AbstractEndToEndTest {
             final String profile = httpGet(phone, 41004, "/espresso/api/v1/clients/alice/mobileconfig",
                     "foobar.example");
             assertTrue(profile.startsWith("HTTP/1.1 403"), profile);
-            assertTrue(profile.contains("\"error\":\"Open Espresso at one of its allowed hosts"), profile);
+            assertTrue(profile.endsWith("{\"error\":\"Invalid Host\"}"), profile);
             assertFalse(profile.contains("LocalIdentifier"), profile);
 
-            // The pages too: a 403 that names the setting, not a page whose every API call fails.
+            // The pages too: a 403, not a page whose every API call fails. It doesn't say what's
+            // allowed or where that's set.
             final String page = httpGet(phone, 41005, "/espresso/", "foobar.example");
             assertTrue(page.startsWith("HTTP/1.1 403"), page);
-            assertTrue(page.contains("espresso.api.allowed-hosts"), page);
+            assertTrue(page.endsWith("{\"error\":\"Invalid Host\"}"), page);
+            assertFalse(page.contains("allowed-hosts"), page);
         }
     }
 

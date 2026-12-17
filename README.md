@@ -150,7 +150,7 @@ espresso.api.users = [{ username = "foobar", password = "$2a$12$..." }]
 With no users, every page and API request is refused. The pages and the API also answer only the hosts
 in `espresso.api.allowed-hosts` (localhost, 127.0.0.1 and ::1 to start with), so a web page can't
 point a name of its own at Espresso (DNS rebinding): add the address you open the pages at, the VPN
-gateway's for pages opened through the tunnel.
+gateway's for pages opened through the tunnel. Opened at any other, they answer 403, "Invalid Host".
 
 ### Configuration
 
