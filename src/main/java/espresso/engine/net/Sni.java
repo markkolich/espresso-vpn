@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -26,8 +26,10 @@
 
 package espresso.engine.net;
 
+import javax.annotation.Nullable;
 import java.util.Locale;
 
+import static com.google.common.base.Preconditions.checkNotNull;
 import static espresso.engine.crypto.Bytes.u16;
 
 /**
@@ -86,7 +88,11 @@ final class Sni {
      */
     /* package */ record Result(
             Status status,
-            String name) {
+            @Nullable String name) {
+
+        /* package */ Result {
+            checkNotNull(status, "Status cannot be null.");
+        }
 
     }
 

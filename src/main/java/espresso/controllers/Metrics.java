@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -33,13 +33,12 @@ import curacao.annotations.Controller;
 import curacao.annotations.Injectable;
 import curacao.annotations.Route;
 import curacao.freemarker.entities.Utf8TextEntity;
+import espresso.components.vpn.SaView;
 import espresso.components.vpn.VpnServer;
 import espresso.engine.metrics.Activity;
 import espresso.engine.metrics.GaugeHistory;
 import espresso.engine.metrics.PrometheusText;
 import espresso.engine.metrics.Protocol;
-import espresso.filters.AllowedHostFilter;
-import espresso.filters.ApiAuthenticationFilter;
 
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
@@ -64,7 +63,7 @@ import static curacao.annotations.Route.Method.GET;
  * </pre>
  */
 @Controller
-public final class Metrics {
+public final class Metrics extends AbstractController {
 
     private static final String COUNTER = "counter";
     private static final String GAUGE = "gauge";
@@ -83,15 +82,16 @@ public final class Metrics {
     }
 
     @Route(value = "^/metrics$",
-            methods = GET,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
+            methods = GET)
     public Utf8TextEntity metrics() throws Exception {
         final PrometheusText out = new PrometheusText();
         server(out, vpnServer_.getStats(), vpnServer_.getUnknownAuthFailures());
         clients(out, vpnServer_.getActivity(), connected(vpnServer_.listSas()));
         jvm(out);
 
-        return new Utf8TextEntity.Builder(PrometheusText.MEDIA_TYPE).setBody(out.toString()).build();
+        return new Utf8TextEntity.Builder(PrometheusText.MEDIA_TYPE)
+                .setBody(out.toString())
+                .build();
     }
 
     private static void server(
@@ -220,10 +220,10 @@ public final class Metrics {
     }
 
     private static Set<String> connected(
-            final List<VpnServer.SaView> sas) {
+            final List<SaView> sas) {
         return sas.stream()
                 .filter(sa -> "ESTABLISHED".equals(sa.state()) && sa.identity() != null)
-                .map(VpnServer.SaView::identity)
+                .map(SaView::identity)
                 .collect(ImmutableSet.toImmutableSet());
     }
 

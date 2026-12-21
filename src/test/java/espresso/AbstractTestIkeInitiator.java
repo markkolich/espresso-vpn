@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -200,17 +200,20 @@ abstract class AbstractTestIkeInitiator extends AbstractTestIkePeer {
         final byte[] childProposal = espProposal(childSuite_, 0, ourSpi).encode();
         final byte[] tsi = everything().encode();
         final byte[] tsr = everything().encode();
-        final List<Payload> payloads = edit.apply(ImmutableList.<Payload>builder().addAll(ImmutableList.of(
-                Payload.of(PayloadType.IDI, idi.encode()),
-                Payload.of(PayloadType.AUTH, new AuthPayload(AuthPayload.SHARED_KEY, auth).encode()),
-                Payload.of(PayloadType.CP, new CpPayload(CpPayload.CFG_REQUEST, ImmutableList.of(
+        final List<Payload> usual = ImmutableList.<Payload>builder()
+                .add(Payload.of(PayloadType.IDI, idi.encode()))
+                .add(Payload.of(PayloadType.AUTH, new AuthPayload(AuthPayload.SHARED_KEY, auth).encode()))
+                .add(Payload.of(PayloadType.CP, new CpPayload(CpPayload.CFG_REQUEST, ImmutableList.of(
                         new CpPayload.Attribute(CpPayload.INTERNAL_IP4_ADDRESS, new byte[0]),
-                        new CpPayload.Attribute(CpPayload.INTERNAL_IP4_DNS, new byte[0]))).encode()),
-                Payload.of(PayloadType.SA, childProposal),
-                Payload.of(PayloadType.TSI, tsi),
-                Payload.of(PayloadType.TSR, tsr),
-                notify(NotifyPayload.of(NotifyType.INITIAL_CONTACT)),
-                notify(NotifyPayload.of(NotifyType.MOBIKE_SUPPORTED)))).addAll(ppkPayloads).build());
+                        new CpPayload.Attribute(CpPayload.INTERNAL_IP4_DNS, new byte[0]))).encode()))
+                .add(Payload.of(PayloadType.SA, childProposal))
+                .add(Payload.of(PayloadType.TSI, tsi))
+                .add(Payload.of(PayloadType.TSR, tsr))
+                .add(notify(NotifyPayload.of(NotifyType.INITIAL_CONTACT)))
+                .add(notify(NotifyPayload.of(NotifyType.MOBIKE_SUPPORTED)))
+                .addAll(ppkPayloads)
+                .build();
+        final List<Payload> payloads = edit.apply(usual);
         nextMessageId_ = 1L;
         final IkeMessage authResponse = request(ExchangeType.IKE_AUTH, payloads);
         ppkUsed_ = ppkAgreed_ && authResponse.findNotify(NotifyType.PPK_IDENTITY).isPresent();

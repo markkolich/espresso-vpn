@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -34,6 +34,8 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
+import static com.google.common.base.Preconditions.checkNotNull;
+
 /**
  * The Identification payloads, IDi and IDr (RFC 7296 3.5).
  *
@@ -51,6 +53,10 @@ public record IdPayload(
 
     private static final int FIXED_LENGTH = 4;
     private static final int IPV4_LENGTH = 4;
+
+    public IdPayload {
+        checkNotNull(data, "Data cannot be null.");
+    }
 
     public static IdPayload parse(
             final byte[] body) {

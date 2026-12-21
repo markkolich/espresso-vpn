@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -26,26 +26,48 @@
 
 package espresso.entities.api.response.v1;
 
+import com.fasterxml.jackson.annotation.JsonValue;
 import espresso.components.config.ConfigSummary;
+import espresso.components.vpn.SaView;
 import espresso.components.vpn.VpnServer;
 import espresso.engine.metrics.Activity;
+import espresso.engine.metrics.ThroughputMeter;
+import espresso.entities.api.response.ApiResponse;
 
 import java.util.List;
+
+import static com.google.common.base.Preconditions.checkNotNull;
 
 public record StatusResponse(
         String version,
         String buildNumber,
-        Ike ike) {
+        Ike ike) implements ApiResponse {
+
+    public StatusResponse {
+        checkNotNull(version, "Version cannot be null.");
+        checkNotNull(buildNumber, "Build number cannot be null.");
+        checkNotNull(ike, "IKE cannot be null.");
+    }
 
     public record Ike(
             String listenAddress,
             String natTraversalListenAddress,
             VpnServer.Stats stats) {
 
+        public Ike {
+            checkNotNull(listenAddress, "Listen address cannot be null.");
+            checkNotNull(natTraversalListenAddress, "NAT traversal listen address cannot be null.");
+            checkNotNull(stats, "Stats cannot be null.");
+        }
+
     }
 
     public record Sas(
-            List<VpnServer.SaView> sas) {
+            List<SaView> sas) implements ApiResponse {
+
+        public Sas {
+            checkNotNull(sas, "Sas cannot be null.");
+        }
 
     }
 
@@ -55,7 +77,11 @@ public record StatusResponse(
      * <p>{@code sections}: the groups of settings.
      */
     public record Configuration(
-            List<ConfigSummary.Section> sections) {
+            List<ConfigSummary.Section> sections) implements ApiResponse {
+
+        public Configuration {
+            checkNotNull(sections, "Sections cannot be null.");
+        }
 
     }
 
@@ -63,7 +89,23 @@ public record StatusResponse(
      * Connection and authentication events, newest first.
      */
     public record Events(
-            List<Activity.Event> events) {
+            List<Activity.Event> events) implements ApiResponse {
+
+        public Events {
+            checkNotNull(events, "Events cannot be null.");
+        }
+
+    }
+
+    /**
+     * The live throughput, as is: {@code engine/} knows nothing of API responses.
+     */
+    public record Throughput(
+            @JsonValue ThroughputMeter.Live live) implements ApiResponse {
+
+        public Throughput {
+            checkNotNull(live, "Live cannot be null.");
+        }
 
     }
 
@@ -71,7 +113,11 @@ public record StatusResponse(
      * Why a request was refused.
      */
     public record Error(
-            String error) {
+            String error) implements ApiResponse {
+
+        public Error {
+            checkNotNull(error, "Error cannot be null.");
+        }
 
     }
 

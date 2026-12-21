@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -34,6 +34,8 @@ import espresso.engine.ike.payload.SaPayload.Transform;
 
 import java.util.List;
 
+import static com.google.common.base.Preconditions.checkNotNull;
+
 /**
  * The algorithms negotiated for one ESP Child SA. Extended sequence numbers are never used.
  *
@@ -48,6 +50,11 @@ public record ChildSuite(
         int dhGroup) {
 
     private static final int ESN_NONE = 0;
+
+    public ChildSuite {
+        checkNotNull(encryption, "Encryption cannot be null.");
+        checkNotNull(integrity, "Integrity cannot be null.");
+    }
 
     public int encryptionKeyMaterialLength() {
         return encryption.keyMaterialLength(keyBits);

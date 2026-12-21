@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -34,6 +34,8 @@ import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.util.List;
 
+import static com.google.common.base.Preconditions.checkNotNull;
+
 /**
  * The Configuration payload (RFC 7296 3.15), which hands the client its virtual IP and DNS.
  *
@@ -55,6 +57,10 @@ public record CpPayload(
     private static final int ATTRIBUTE_HEADER_LENGTH = 4;
     private static final int ATTRIBUTE_TYPE_MASK = 0x7FFF;
 
+    public CpPayload {
+        checkNotNull(attributes, "Attributes cannot be null.");
+    }
+
     /**
      * One configuration attribute.
      *
@@ -64,6 +70,10 @@ public record CpPayload(
     public record Attribute(
             int type,
             byte[] value) {
+
+        public Attribute {
+            checkNotNull(value, "Value cannot be null.");
+        }
 
     }
 

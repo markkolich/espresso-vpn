@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -45,7 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public final class ChartsTest {
 
-    private static final View.Chart SMALL = new View.Chart(96, 192, 28);
+    private static final Chart SMALL = new Chart(96, 192, 28);
 
     @Test
     public void drawsChartsScaledToTheBusierDirectionTest() {
@@ -56,7 +56,7 @@ public final class ChartsTest {
             busy.set(i, 1024L);
         }
 
-        final View.Sparkline line = Charts.chart(new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS,
+        final Sparkline line = Charts.chart(new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS,
                 quiet, busy), SMALL);
         final String[] down = line.down().split(" ");
         assertEquals(96, down.length);
@@ -88,7 +88,7 @@ public final class ChartsTest {
         assertTrue(Charts.latencyPath(new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, minutes), SMALL)
                 .startsWith("M0.0,6.2 L0.0,6.2 L2.0,6.2 L4.0,16.6 M192.0,16.6"));
         final List<Long> quiet = Collections.nCopies(TrafficHistory.BUCKETS, 0L);
-        final View.Sparkline line = Charts.chart(new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, quiet,
+        final Sparkline line = Charts.chart(new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, quiet,
                 quiet), latency, null, SMALL);
         assertEquals("Last 24 hours: 0 B down, 0 B up; typical latency 25 ms to the device", line.summary());
         assertEquals("", Charts.latencyPath(new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS,
@@ -102,7 +102,7 @@ public final class ChartsTest {
         device.set(0, 10_000L);
         internet.set(0, 40_000L);
         final List<Long> quiet = Collections.nCopies(TrafficHistory.BUCKETS, 0L);
-        final View.Sparkline line = Charts.chart(new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, quiet,
+        final Sparkline line = Charts.chart(new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, quiet,
                 quiet), new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, device),
                 new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, internet), SMALL);
         // Both scaled to 40 ms x 1.25, in a height of 26: 40 ms at y 6.2, 10 ms at y 21.8.
@@ -121,7 +121,7 @@ public final class ChartsTest {
         sent[5] = 10L;
         resent[5] = 5L;
         sent[TrafficHistory.BUCKETS - 1] = 200L;
-        final View.LossChart loss = Charts.lossChart(counters(sent, resent), Charts.STRIP_CHART);
+        final LossChart loss = Charts.lossChart(counters(sent, resent), Charts.STRIP_CHART);
         // Height 46 inside the margins, scaled to the worst point's 10%.
         assertEquals("M0.0,47.0 V1.0", loss.bars());
         assertEquals("4.8% resent in the last 24 hours; worst 5 minutes 10%", loss.summary());
@@ -142,7 +142,7 @@ public final class ChartsTest {
         final List<Long> peaks = Lists.newArrayList(Collections.nCopies(TrafficHistory.BUCKETS, 0L));
         peaks.set(0, 2L);
         peaks.set(1, 6L);
-        final View.ConnectionsChart connections = Charts.connectionsChart(counters(opened),
+        final ConnectionsChart connections = Charts.connectionsChart(counters(opened),
                 new GaugeHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, peaks, 1L), Charts.STRIP_CHART);
 
         // Scaled to the 6 open: 15 opened in point 0's five minutes is 3 a minute, half way up.
@@ -160,11 +160,11 @@ public final class ChartsTest {
         tcp[0] = 600L;
         udp[0] = 4L;
         quic[TrafficHistory.BUCKETS - 1] = 396L;
-        final List<View.Share> mix = Charts.mix(counters(tcp, udp, quic, new long[TrafficHistory.BUCKETS]));
+        final List<Share> mix = Charts.mix(counters(tcp, udp, quic, new long[TrafficHistory.BUCKETS]));
         assertEquals(ImmutableList.of(
-                new View.Share("TCP", "tcp", "60%", "60.0%", "600 B"),
-                new View.Share("QUIC", "quic", "40%", "39.6%", "396 B"),
-                new View.Share("UDP", "udp", "<1%", "0.4%", "4 B")), mix);
+                new Share("TCP", "tcp", "60%", "60.0%", "600 B"),
+                new Share("QUIC", "quic", "40%", "39.6%", "396 B"),
+                new Share("UDP", "udp", "<1%", "0.4%", "4 B")), mix);
         final long[] none = new long[TrafficHistory.BUCKETS];
 
         assertTrue(Charts.mix(counters(none, none, none, none)).isEmpty());

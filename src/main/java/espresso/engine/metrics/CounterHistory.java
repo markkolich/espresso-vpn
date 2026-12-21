@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -29,7 +29,10 @@ package espresso.engine.metrics;
 import com.google.common.collect.ImmutableList;
 import com.google.common.primitives.Longs;
 
+import javax.annotation.Nullable;
 import java.util.List;
+
+import static com.google.common.base.Preconditions.checkNotNull;
 
 /**
  * A few counters over the last 24 hours, in one-minute buckets: like {@link TrafficHistory}, a
@@ -56,7 +59,11 @@ public final class CounterHistory {
     public record Snapshot(
             long bucketMillis,
             List<List<Long>> series,
-            List<Long> totals) {
+            @Nullable List<Long> totals) {
+
+        public Snapshot {
+            checkNotNull(series, "Series cannot be null.");
+        }
 
         /**
          * One series' buckets, oldest first.

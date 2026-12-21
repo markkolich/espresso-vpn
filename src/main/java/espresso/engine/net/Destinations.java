@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -37,6 +37,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.IntFunction;
 import java.util.stream.Collectors;
+
+import static com.google.common.base.Preconditions.checkNotNull;
 
 /**
  * Where the packets clients send a {@link NetStack} may go, and what their destinations are
@@ -269,6 +271,11 @@ final class Destinations {
     private record Blocked(
             Cidr range,
             String reason) {
+
+        private Blocked {
+            checkNotNull(range, "Range cannot be null.");
+            checkNotNull(reason, "Reason cannot be null.");
+        }
 
     }
 

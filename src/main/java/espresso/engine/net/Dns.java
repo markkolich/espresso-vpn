@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -66,7 +66,7 @@ final class Dns {
      * <p>{@code name}: the name it asked for, lower case. {@code address}: the IPv4 address.
      */
     /* package */ record Answer(
-            String name,
+            @Nullable String name,
             int address) {
 
     }

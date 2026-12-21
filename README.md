@@ -291,9 +291,9 @@ bind high ports and have your router forward external UDP 500 → 15500 and 4500
 
 ## Licensing
 
-Copyright (c) 2026 <a href="https://mark.koli.ch">Mark S. Kolich</a>.
+Copyright (c) 2027 <a href="https://mark.koli.ch">Mark S. Kolich</a>.
 
 All code in this project is freely available for use and redistribution under the
-<a href="http://opensource.org/comment/991">MIT License</a>.
+<a href="https://opensource.org/license/mit">MIT License</a>.
 
 See [LICENSE](LICENSE) for details.

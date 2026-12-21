@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -35,12 +35,15 @@ import espresso.engine.metrics.Protocol;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.annotation.Nullable;
 import java.net.InetSocketAddress;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+
+import static com.google.common.base.Preconditions.checkNotNull;
 
 /**
  * One crypto thread: seals and opens ESP for the Child SAs pinned to it. The event loop queues
@@ -226,6 +229,12 @@ final class CryptoThread {
             byte[] packet,
             InetSocketAddress source) {
 
+        private Inbound {
+            checkNotNull(child, "Child cannot be null.");
+            checkNotNull(packet, "Packet cannot be null.");
+            checkNotNull(source, "Source cannot be null.");
+        }
+
     }
 
     private record Outbound(
@@ -233,12 +242,23 @@ final class CryptoThread {
             ChildSa child,
             byte[] packet) {
 
+        private Outbound {
+            checkNotNull(sa, "SA cannot be null.");
+            checkNotNull(child, "Child cannot be null.");
+            checkNotNull(packet, "Packet cannot be null.");
+        }
+
     }
 
     private record OpenedPacket(
             ChildSa child,
-            ChildSa.Opened opened,
+            @Nullable ChildSa.Opened opened,
             InetSocketAddress source) {
+
+        private OpenedPacket {
+            checkNotNull(child, "Child cannot be null.");
+            checkNotNull(source, "Source cannot be null.");
+        }
 
     }
 
@@ -247,6 +267,12 @@ final class CryptoThread {
             byte[] esp,
             int length,
             Protocol protocol) {
+
+        private SealedPacket {
+            checkNotNull(sa, "SA cannot be null.");
+            checkNotNull(esp, "Esp cannot be null.");
+            checkNotNull(protocol, "Protocol cannot be null.");
+        }
 
     }
 

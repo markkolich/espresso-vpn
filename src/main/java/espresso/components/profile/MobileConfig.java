@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -26,9 +26,12 @@
 
 package espresso.components.profile;
 
+import javax.annotation.Nullable;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.UUID;
+
+import static com.google.common.base.Preconditions.checkNotNull;
 
 /**
  * Generates an Apple configuration profile ({@code .mobileconfig}) that sets up the built-in
@@ -72,7 +75,7 @@ public record MobileConfig(
         String deadPeerDetectionRate,
         boolean killSwitch,
         boolean killSwitchAllowLan,
-        byte[] ppk,
+        @Nullable byte[] ppk,
         boolean ppkMandatory) {
 
     /**
@@ -89,6 +92,16 @@ public record MobileConfig(
      * a second copy of the key.
      */
     private static final String UNUSED_PASSWORD = "unused";
+
+    public MobileConfig {
+        checkNotNull(displayName, "Display name cannot be null.");
+        checkNotNull(remoteAddress, "Remote address cannot be null.");
+        checkNotNull(serverId, "Server ID cannot be null.");
+        checkNotNull(clientId, "Client ID cannot be null.");
+        checkNotNull(psk, "PSK cannot be null.");
+        checkNotNull(encryption, "Encryption cannot be null.");
+        checkNotNull(deadPeerDetectionRate, "Dead peer detection rate cannot be null.");
+    }
 
     public String toXml() {
         // Stable UUIDs, so installing a regenerated profile replaces the old one.

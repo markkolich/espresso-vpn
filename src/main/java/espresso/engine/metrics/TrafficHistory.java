@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -30,6 +30,8 @@ import com.google.common.collect.ImmutableList;
 
 import java.util.List;
 
+import static com.google.common.base.Preconditions.checkNotNull;
+
 /**
  * One client's traffic over the last 24 hours, in one-minute buckets: a fixed ring of 1,440
  * buckets per direction, so it never grows, and nothing survives a restart.
@@ -59,6 +61,11 @@ public final class TrafficHistory {
             long bucketMillis,
             List<Long> received,
             List<Long> sent) {
+
+        public Snapshot {
+            checkNotNull(received, "Received cannot be null.");
+            checkNotNull(sent, "Sent cannot be null.");
+        }
 
     }
 

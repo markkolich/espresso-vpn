@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -30,8 +30,10 @@ import com.google.common.collect.ImmutableList;
 import espresso.engine.ike.Payload;
 import espresso.engine.ike.payload.NotifyPayload;
 
+import javax.annotation.Nullable;
 import java.util.List;
 
+import static com.google.common.base.Preconditions.checkNotNull;
 import static espresso.engine.ike.sa.ResponderUtils.notifyPayload;
 
 /**
@@ -39,7 +41,11 @@ import static espresso.engine.ike.sa.ResponderUtils.notifyPayload;
  */
 record Response(
         List<Payload> payloads,
-        Runnable afterSend) {
+        @Nullable Runnable afterSend) {
+
+    /* package */ Response {
+        checkNotNull(payloads, "Payloads cannot be null.");
+    }
 
     /* package */ static Response of(
             final List<Payload> payloads) {

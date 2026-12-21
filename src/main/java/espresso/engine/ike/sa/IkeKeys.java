@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -31,6 +31,7 @@ import espresso.engine.crypto.Bytes;
 import espresso.engine.crypto.PacketCipher;
 import espresso.engine.crypto.PrfAlgorithm;
 
+import static com.google.common.base.Preconditions.checkNotNull;
 import static com.google.common.primitives.Bytes.concat;
 
 /**
@@ -48,6 +49,14 @@ public record IkeKeys(
         byte[] skPr,
         PacketCipher inbound,
         PacketCipher outbound) {
+
+    public IkeKeys {
+        checkNotNull(skD, "Sk d cannot be null.");
+        checkNotNull(skPi, "Sk pi cannot be null.");
+        checkNotNull(skPr, "Sk pr cannot be null.");
+        checkNotNull(inbound, "Inbound cannot be null.");
+        checkNotNull(outbound, "Outbound cannot be null.");
+    }
 
     /**
      * Derives the keys of a new IKE SA from IKE_SA_INIT.

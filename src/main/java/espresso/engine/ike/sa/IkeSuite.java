@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -35,6 +35,8 @@ import espresso.engine.ike.payload.SaPayload.Transform;
 
 import java.util.List;
 
+import static com.google.common.base.Preconditions.checkNotNull;
+
 /**
  * The algorithms negotiated for one IKE SA.
  *
@@ -48,6 +50,12 @@ public record IkeSuite(
         IntegrityAlgorithm integrity,
         PrfAlgorithm prf,
         int dhGroup) {
+
+    public IkeSuite {
+        checkNotNull(encryption, "Encryption cannot be null.");
+        checkNotNull(integrity, "Integrity cannot be null.");
+        checkNotNull(prf, "Prf cannot be null.");
+    }
 
     public int encryptionKeyMaterialLength() {
         return encryption.keyMaterialLength(keyBits);

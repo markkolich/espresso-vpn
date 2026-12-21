@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -26,7 +26,13 @@
 
 package espresso.entities.api.response.v1;
 
+import com.fasterxml.jackson.annotation.JsonValue;
+import espresso.engine.metrics.Activity;
+import espresso.entities.api.response.ApiResponse;
+
 import java.util.List;
+
+import static com.google.common.base.Preconditions.checkNotNull;
 
 /**
  * The configured clients (ids only; never keys) and where their profiles point.
@@ -37,10 +43,20 @@ import java.util.List;
 public record ClientsResponse(
         List<String> clients,
         String serverId,
-        String remoteAddress) {
+        String remoteAddress) implements ApiResponse {
+
+    public ClientsResponse {
+        checkNotNull(clients, "Clients cannot be null.");
+        checkNotNull(serverId, "Server ID cannot be null.");
+        checkNotNull(remoteAddress, "Remote address cannot be null.");
+    }
 
     public record Psk(
-            String psk) {
+            String psk) implements ApiResponse {
+
+        public Psk {
+            checkNotNull(psk, "PSK cannot be null.");
+        }
 
     }
 
@@ -51,12 +67,23 @@ public record ClientsResponse(
      */
     public record Enabled(
             String id,
-            boolean enabled) {
+            boolean enabled) implements ApiResponse {
+
+        public Enabled {
+            checkNotNull(id, "ID cannot be null.");
+        }
 
     }
 
-    public record Error(
-            String error) {
+    /**
+     * A client's activity, as is: {@code engine/} knows nothing of API responses.
+     */
+    public record ClientActivity(
+            @JsonValue Activity.ClientSnapshot activity) implements ApiResponse {
+
+        public ClientActivity {
+            checkNotNull(activity, "Activity cannot be null.");
+        }
 
     }
 

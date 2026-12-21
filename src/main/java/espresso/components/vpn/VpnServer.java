@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -53,6 +53,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+
+import static com.google.common.base.Preconditions.checkNotNull;
 
 /**
  * The VPN server: the two UDP listeners (IKE on 500, NAT-T on 4500), the IKE responder, ESP,
@@ -373,6 +375,11 @@ public final class VpnServer implements CuracaoComponent {
             int dnsLookups,
             List<Activity.Refused> refused) {
 
+        public Connections {
+            checkNotNull(connections, "Connections cannot be null.");
+            checkNotNull(refused, "Refused cannot be null.");
+        }
+
     }
 
     /**
@@ -434,50 +441,6 @@ public final class VpnServer implements CuracaoComponent {
             long tcpFlowsOpened,
             long udpFlowsOpened,
             long netRefused) {
-
-    }
-
-    /**
-     * One IKE SA, for the admin API.
-     *
-     * <p>{@code identity}: the client identity, once authenticated. {@code peer}: the client's
-     * current address. {@code virtualIp}: the client's tunnel address. {@code state}: the SA state.
-     * {@code suite}: the negotiated IKE algorithms. {@code mobike}: whether MOBIKE was negotiated.
-     * {@code postQuantum}: whether a post-quantum preshared key (RFC 8784) is mixed into its keys.
-     * {@code created}: when the SA was created. {@code idleSeconds}: seconds since the client was
-     * last heard from. {@code children}: the Child SAs.
-     */
-    public record SaView(
-            String identity,
-            String peer,
-            String virtualIp,
-            String state,
-            String suite,
-            boolean mobike,
-            boolean postQuantum,
-            Instant created,
-            long idleSeconds,
-            List<Child> children) {
-
-        /**
-         * One Child SA.
-         *
-         * <p>{@code inboundSpi}: our SPI. {@code outboundSpi}: the client's SPI. {@code suite}: the
-         * negotiated ESP algorithms. {@code retired}: whether a rekey has replaced it.
-         * {@code packetsIn}: packets received. {@code bytesIn}: inner bytes received.
-         * {@code packetsOut}: packets sent. {@code bytesOut}: inner bytes sent.
-         */
-        public record Child(
-                String inboundSpi,
-                String outboundSpi,
-                String suite,
-                boolean retired,
-                long packetsIn,
-                long bytesIn,
-                long packetsOut,
-                long bytesOut) {
-
-        }
 
     }
 

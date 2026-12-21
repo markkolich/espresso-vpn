@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -26,14 +26,10 @@
 
 package espresso.mappers.response.api;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import curacao.annotations.Injectable;
 import curacao.annotations.Mapper;
-import curacao.core.servlet.AsyncContext;
-import curacao.core.servlet.HttpResponse;
-import curacao.mappers.response.AbstractControllerReturnTypeMapper;
+import curacao.jackson.mappers.AbstractJacksonExceptionMapper;
 import espresso.components.EspressoJacksonObjectMapper;
-import espresso.entities.api.response.ApiResponseEntity;
 import espresso.entities.api.response.v1.StatusResponse;
 import espresso.exceptions.api.EspressoApiException;
 import org.apache.commons.lang3.StringUtils;
@@ -44,26 +40,20 @@ import javax.annotation.Nonnull;
  * Answers an {@link EspressoApiException} with its status and a JSON error: {"error": "..."}.
  */
 @Mapper
-public final class EspressoApiExceptionResponseMapper
-        extends AbstractControllerReturnTypeMapper<EspressoApiException> {
-
-    private final ObjectMapper objectMapper_;
+public final class EspressoApiExceptionResponseMapper extends AbstractJacksonExceptionMapper<EspressoApiException> {
 
     @Injectable
     public EspressoApiExceptionResponseMapper(
             final EspressoJacksonObjectMapper espressoJacksonObjectMapper) {
-        objectMapper_ = espressoJacksonObjectMapper.getObjectMapper();
+        super(espressoJacksonObjectMapper.getObjectMapper());
     }
 
+    @Nonnull
     @Override
-    public void render(
-            final AsyncContext context,
-            final HttpResponse response,
-            @Nonnull final EspressoApiException exception) throws Exception {
-        final int status = exception.getEntity().getStatus();
+    protected StatusResponse.Error toError(
+            @Nonnull final EspressoApiException exception) {
         final String message = StringUtils.defaultString(exception.getMessage());
-
-        renderEntity(response, new ApiResponseEntity<>(objectMapper_, status, new StatusResponse.Error(message)));
+        return new StatusResponse.Error(message);
     }
 
 }

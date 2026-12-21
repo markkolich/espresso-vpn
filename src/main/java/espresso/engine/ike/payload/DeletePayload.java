@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -33,6 +33,8 @@ import espresso.engine.ike.IkeParseException;
 import java.nio.ByteBuffer;
 import java.util.List;
 
+import static com.google.common.base.Preconditions.checkNotNull;
+
 /**
  * The Delete payload (RFC 7296 3.11).
  *
@@ -46,6 +48,10 @@ public record DeletePayload(
 
     private static final int FIXED_LENGTH = 4;
     private static final int ESP_SPI_LENGTH = 4;
+
+    public DeletePayload {
+        checkNotNull(spis, "SPIs cannot be null.");
+    }
 
     public static DeletePayload parse(
             final byte[] body) {

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -44,6 +44,8 @@ import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.function.Predicate;
+
+import static com.google.common.base.Preconditions.checkNotNull;
 
 /**
  * The IKEv2 responder (RFC 7296): IKE_SA_INIT, IKE_AUTH with pre-shared keys, CREATE_CHILD_SA
@@ -203,6 +205,14 @@ public final class IkeResponder {
             int keyExchangeRatePerAddress,
             Predicate<String> disabled) {
 
+        public Settings {
+            checkNotNull(serverIdentity, "Server identity cannot be null.");
+            checkNotNull(psks, "Psks cannot be null.");
+            checkNotNull(routes, "Routes cannot be null.");
+            checkNotNull(ppks, "Ppks cannot be null.");
+            checkNotNull(disabled, "Disabled cannot be null.");
+        }
+
     }
 
     /**
@@ -213,6 +223,10 @@ public final class IkeResponder {
     public record Ppk(
             byte[] key,
             boolean required) {
+
+        public Ppk {
+            checkNotNull(key, "Key cannot be null.");
+        }
 
     }
 

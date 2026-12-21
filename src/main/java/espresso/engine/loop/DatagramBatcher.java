@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -36,6 +36,8 @@ import io.netty.channel.unix.SegmentedDatagramPacket;
 
 import java.net.InetSocketAddress;
 import java.util.List;
+
+import static com.google.common.base.Preconditions.checkNotNull;
 
 /**
  * Sends datagrams in batches: those queued during one event-loop task go out after it, in as
@@ -83,6 +85,11 @@ public final class DatagramBatcher {
     /* package */ record Datagram(
             byte[] data,
             InetSocketAddress to) {
+
+        /* package */ Datagram {
+            checkNotNull(data, "Data cannot be null.");
+            checkNotNull(to, "To cannot be null.");
+        }
 
     }
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -37,6 +37,7 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import espresso.engine.metrics.Activity;
 
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -94,16 +95,16 @@ public final class StateFile {
      * {@code activity}: the devices' activity.
      */
     public record Snapshot(
-            Instant savedAt,
-            Activity.Saved activity) {
+            @Nullable Instant savedAt,
+            @Nullable Activity.Saved activity) {
 
     }
 
     private record FileJson(
-            String format,
+            @Nullable String format,
             int version,
-            Instant savedAt,
-            Activity.Saved activity) {
+            @Nullable Instant savedAt,
+            @Nullable Activity.Saved activity) {
 
     }
 

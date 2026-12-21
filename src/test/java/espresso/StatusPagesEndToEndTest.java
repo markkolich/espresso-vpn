@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -163,7 +163,9 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
         assertEquals(200, get("/clients/" + bob + "/mobileconfig").statusCode());
         final HttpResponse<String> missing = get("/devices/mallory");
         assertEquals(404, missing.statusCode());
-        assertTrue(missing.body().contains("No client 'mallory'"));
+        assertEquals("{\"error\":\"No client 'mallory' in espresso.clients\"}", missing.body());
+        assertEquals("application/json;charset=utf-8",
+                missing.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse(""));
         assertEquals(404, get("/devices/mallory/connections").statusCode());
     }
 
@@ -180,7 +182,13 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
         assertTrue(getJson("/config").get("sections").size() > 0);
         assertTrue(getJson("/diagnostics").get("server").size() > 0);
         assertTrue(getJson("/diagnostics").get("counters").size() > 0);
-        final JsonNode live = getJson("/throughput");
+
+        final HttpResponse<String> throughput = get("/throughput");
+        assertEquals("application/json;charset=utf-8",
+                throughput.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse(""));
+        // The meter's own record, not wrapped in another.
+        final JsonNode live = MAPPER.readTree(throughput.body());
+        assertEquals(ImmutableList.of("second", "down", "up"), ImmutableList.copyOf(live.fieldNames()));
         assertEquals(ThroughputMeter.LIVE_SECONDS, live.get("down").size());
         assertEquals(ThroughputMeter.LIVE_SECONDS, live.get("up").size());
         assertTrue(live.get("second").isNumber());

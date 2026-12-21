@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -28,12 +28,15 @@ package espresso.engine.net;
 
 import espresso.engine.loop.NettyLoop;
 
+import javax.annotation.Nullable;
 import java.net.InetSocketAddress;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
+
+import static com.google.common.base.Preconditions.checkNotNull;
 
 /**
  * The userspace network stack: turns the IPv4 packets VPN clients send through the tunnel into
@@ -150,8 +153,13 @@ public final class NetStack {
             String protocol,
             int destination,
             int port,
-            String host,
+            @Nullable String host,
             String reason) {
+
+        public Refusal {
+            checkNotNull(protocol, "Protocol cannot be null.");
+            checkNotNull(reason, "Reason cannot be null.");
+        }
 
     }
 
@@ -193,7 +201,7 @@ public final class NetStack {
             int clientPort,
             int remoteIp,
             int remotePort,
-            String host,
+            @Nullable String host,
             String hostSource,
             long bytesFromClient,
             long bytesToClient,
@@ -206,6 +214,12 @@ public final class NetStack {
 
         public static final String FROM_TLS = "tls";
         public static final String FROM_DNS = "dns";
+
+        public Connection {
+            checkNotNull(protocol, "Protocol cannot be null.");
+            checkNotNull(state, "State cannot be null.");
+            checkNotNull(hostSource, "Host source cannot be null.");
+        }
 
     }
 
@@ -240,8 +254,14 @@ public final class NetStack {
             long maxBufferedBytes,
             long maxBufferedBytesPerDevice,
             boolean dnsClientSubnet,
-            Supplier<InetSocketAddress> admin,
+            @Nullable Supplier<InetSocketAddress> admin,
             List<Forward> forwards) {
+
+        public Settings {
+            checkNotNull(pool, "Pool cannot be null.");
+            checkNotNull(dnsUpstream, "DNS upstream cannot be null.");
+            checkNotNull(forwards, "Forwards cannot be null.");
+        }
 
     }
 
@@ -261,9 +281,14 @@ public final class NetStack {
             int port,
             InetSocketAddress target,
             Set<String> clients,
-            String name,
-            String path,
+            @Nullable String name,
+            @Nullable String path,
             boolean https) {
+
+        public Forward {
+            checkNotNull(target, "Target cannot be null.");
+            checkNotNull(clients, "Clients cannot be null.");
+        }
 
         public boolean allows(
                 final String identity) {
@@ -283,6 +308,10 @@ public final class NetStack {
             int open,
             long opened,
             long refused) {
+
+        public ForwardStats {
+            checkNotNull(forward, "Forward cannot be null.");
+        }
 
     }
 

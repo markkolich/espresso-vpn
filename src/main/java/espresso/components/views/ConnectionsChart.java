@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -24,30 +24,26 @@
  * OTHER DEALINGS IN THE SOFTWARE.
  */
 
-package espresso.controllers.api;
+package espresso.components.views;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import espresso.components.EspressoJacksonObjectMapper;
-import espresso.entities.api.response.ApiResponseEntity;
+import static com.google.common.base.Preconditions.checkNotNull;
 
-public abstract class AbstractApiController {
+/**
+ * A device page's connections chart: TCP connections open (a line) and opened (bars), on one
+ * scale.
+ *
+ * <p>{@code open}: the points of the line of the most open at once. {@code opened}: the bars'
+ * path of connections opened per minute. {@code summary}: what it shows, in words.
+ */
+public record ConnectionsChart(
+        String open,
+        String opened,
+        String summary) {
 
-    protected final ObjectMapper objectMapper_;
-
-    protected AbstractApiController(
-            final EspressoJacksonObjectMapper espressoJacksonObjectMapper) {
-        objectMapper_ = espressoJacksonObjectMapper.getObjectMapper();
-    }
-
-    protected final <T> ApiResponseEntity<T> ok(
-            final T body) {
-        return new ApiResponseEntity<>(objectMapper_, body);
-    }
-
-    protected final <T> ApiResponseEntity<T> status(
-            final int status,
-            final T body) {
-        return new ApiResponseEntity<>(objectMapper_, status, body);
+    public ConnectionsChart {
+        checkNotNull(open, "Open cannot be null.");
+        checkNotNull(opened, "Opened cannot be null.");
+        checkNotNull(summary, "Summary cannot be null.");
     }
 
 }

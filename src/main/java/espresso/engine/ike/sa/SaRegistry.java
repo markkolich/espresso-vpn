@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -36,6 +36,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import static com.google.common.base.Preconditions.checkNotNull;
+
 /**
  * Every live IKE and Child SA, indexed the ways the packet paths look them up. Confined to the
  * event loop.
@@ -67,6 +69,10 @@ public final class SaRegistry {
     private record HalfOpenKey(
             long initiatorSpi,
             InetSocketAddress peer) {
+
+        private HalfOpenKey {
+            checkNotNull(peer, "Peer cannot be null.");
+        }
 
     }
 

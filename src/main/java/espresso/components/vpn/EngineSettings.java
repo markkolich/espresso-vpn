@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -138,11 +138,15 @@ final class EngineSettings {
             final NetworkConfig networkConfig) {
         final List<Cidr> routes = networkConfig.getRoutes();
         final Cidr pool = networkConfig.getPool();
-        final List<Cidr> withPool = routes.stream().anyMatch(route -> route.covers(pool))
-                ? routes : ImmutableList.<Cidr>builder().addAll(routes).add(pool).build();
-        LOG.info("Clients send {} through the tunnel", withPool);
+        final List<Cidr> withPool = ImmutableList.<Cidr>builder()
+                .addAll(routes)
+                .add(pool)
+                .build();
+        final boolean covered = routes.stream().anyMatch(route -> route.covers(pool));
+        final List<Cidr> tunnelRoutes = covered ? routes : withPool;
+        LOG.info("Clients send {} through the tunnel", tunnelRoutes);
 
-        return withPool;
+        return tunnelRoutes;
     }
 
 }

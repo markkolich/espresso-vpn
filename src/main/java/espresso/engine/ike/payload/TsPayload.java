@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -34,6 +34,8 @@ import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.util.List;
 
+import static com.google.common.base.Preconditions.checkNotNull;
+
 /**
  * The Traffic Selector payloads, TSi and TSr (RFC 7296 3.13).
  *
@@ -51,6 +53,10 @@ public record TsPayload(
     private static final int IPV6_LENGTH = 16;
     private static final int MAX_PORT = 0xFFFF;
 
+    public TsPayload {
+        checkNotNull(selectors, "Selectors cannot be null.");
+    }
+
     /**
      * One traffic selector: an address range, an IP protocol (0 for any) and a port range.
      *
@@ -66,6 +72,11 @@ public record TsPayload(
             int endPort,
             byte[] startAddress,
             byte[] endAddress) {
+
+        public TrafficSelector {
+            checkNotNull(startAddress, "Start address cannot be null.");
+            checkNotNull(endAddress, "End address cannot be null.");
+        }
 
         /**
          * An IPv4 selector covering the addresses {@code start..end} (inclusive), any protocol

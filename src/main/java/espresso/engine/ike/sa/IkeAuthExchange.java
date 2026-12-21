@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -413,8 +413,8 @@ final class IkeAuthExchange {
      * post-quantum preshared key is mixed in.
      */
     private record PpkDecision(
-            IkeKeys keys,
-            byte[] authData,
+            @Nullable IkeKeys keys,
+            @Nullable byte[] authData,
             boolean used) {
 
     }
@@ -426,18 +426,18 @@ final class IkeAuthExchange {
      * CVE-2023-23009 and CVE-2023-38710).
      */
     private record AuthRequest(
-            IdPayload idi,
-            AuthPayload auth,
-            String requestedServerId,
-            CpPayload cp,
-            SaPayload sa,
-            TsPayload tsi,
-            TsPayload tsr,
+            @Nullable IdPayload idi,
+            @Nullable AuthPayload auth,
+            @Nullable String requestedServerId,
+            @Nullable CpPayload cp,
+            @Nullable SaPayload sa,
+            @Nullable TsPayload tsi,
+            @Nullable TsPayload tsr,
             boolean initialContact,
             boolean mobike,
             boolean transportMode,
-            byte[] ppkIdentity,
-            byte[] noPpkAuth) {
+            @Nullable byte[] ppkIdentity,
+            @Nullable byte[] noPpkAuth) {
 
         public static AuthRequest parse(
                 final IkeMessage request) {

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -41,7 +41,7 @@ public final class ViewsTest {
 
     @Test
     public void tilesShowNowAndThePeakTest() {
-        final List<View.Tile> tiles = Views.tiles(new ThroughputMeter.Snapshot(74_300_000L, 2_100_000L,
+        final List<Tile> tiles = Views.tiles(new ThroughputMeter.Snapshot(74_300_000L, 2_100_000L,
                 148_200_000L, 6_100_000L));
         assertEquals("Down now", tiles.get(0).label());
         assertEquals("74.3", tiles.get(0).value());
@@ -61,13 +61,13 @@ public final class ViewsTest {
         final NetStack.Connection lossy = new NetStack.Connection("TCP", "closing", 51_002,
                 Ipv4.parse("151.101.1.140"), 443, "reddit.com", NetStack.Connection.FROM_DNS, 100L, 50_000L, 40_000L,
                 90_000L, 200L, 8L, 60_000L, 1_000L);
-        final View.OpenConnections open = Views.openConnections(true,
+        final OpenConnections open = ConnectionsPage.openConnections(true,
                 new VpnServer.Connections(ImmutableList.of(quiet, busy, lossy), 2, ImmutableList.of()));
         assertEquals("3 open: 1 QUIC, 2 TCP; 2 DNS lookups in flight", open.summary());
         assertEquals(ImmutableList.of("quic-51001-142.250.72.14-443", "tcp-51002-151.101.1.140-443",
-                "tcp-51000-17.253.144.10-443"), open.connections().stream().map(View.Connection::id)
+                "tcp-51000-17.253.144.10-443"), open.connections().stream().map(Connection::id)
                 .collect(ImmutableList.toImmutableList()));
-        final View.Connection first = open.connections().get(2);
+        final Connection first = open.connections().get(2);
         assertEquals("gateway.icloud.com", first.host());
         assertEquals("TLS", first.hostSource());
         assertEquals("17.253.144.10:443", first.destination());
@@ -79,7 +79,7 @@ public final class ViewsTest {
         assertEquals(187L, first.ageSeconds());
         assertEquals("4.0%", open.connections().get(1).retransmitted());
         assertEquals("", open.connections().get(0).server(), "UDP has no connect");
-        assertEquals("Not connected", Views.openConnections(false,
+        assertEquals("Not connected", ConnectionsPage.openConnections(false,
                 new VpnServer.Connections(ImmutableList.of(), 0, ImmutableList.of())).summary());
     }
 

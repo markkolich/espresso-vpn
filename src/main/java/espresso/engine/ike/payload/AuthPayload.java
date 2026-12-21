@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -31,6 +31,8 @@ import espresso.engine.ike.IkeParseException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
+import static com.google.common.base.Preconditions.checkNotNull;
+
 /**
  * The Authentication payload (RFC 7296 3.8).
  *
@@ -44,6 +46,10 @@ public record AuthPayload(
     public static final int SHARED_KEY = 2;
 
     private static final int FIXED_LENGTH = 4;
+
+    public AuthPayload {
+        checkNotNull(data, "Data cannot be null.");
+    }
 
     public static AuthPayload parse(
             final byte[] body) {

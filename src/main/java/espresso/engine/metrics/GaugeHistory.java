@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -29,6 +29,7 @@ package espresso.engine.metrics;
 import com.google.common.collect.ImmutableList;
 import com.google.common.primitives.Longs;
 
+import javax.annotation.Nullable;
 import java.util.List;
 
 /**
@@ -56,7 +57,7 @@ public final class GaugeHistory {
      */
     public record Snapshot(
             long bucketMillis,
-            List<Long> peaks,
+            @Nullable List<Long> peaks,
             long current) {
 
     }

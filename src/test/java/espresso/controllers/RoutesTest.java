@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -35,52 +35,62 @@ import espresso.filters.ApiAuthenticationFilter;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Every page and API route answers only an allowed host, then only a user who logged in: the
+ * filters {@link AbstractController} gives every controller that extends it. That they run is
+ * {@code LoginEndToEndTest}'s and {@code AdminOverTunnelEndToEndTest}'s to show.
+ */
 public final class RoutesTest {
 
-    private static final int ROUTES = 20;
-
-    /**
-     * Every page and API route answers only an allowed host, then only a user who logged in:
-     * {@code @Controller} has no filters of its own, so a route that forgot them would be open to
-     * anyone.
-     */
     @Test
-    public void everyRouteChecksTheHostThenTheLoginTest() throws Exception {
-        final List<Class<?>> expected = ImmutableList.of(AllowedHostFilter.class,
-                ApiAuthenticationFilter.class);
-        int routes = 0;
-        for (final Method method : routeMethods()) {
-            final Route route = method.getAnnotation(Route.class);
-            final List<Class<?>> filters = ImmutableList.copyOf(route.filters());
-            assertEquals(expected, filters, method.toString());
-            routes++;
-        }
-
-        assertEquals(ROUTES, routes, "every route was found");
+    public void theBaseControllerChecksTheHostThenTheLoginTest() {
+        final Controller controller = AbstractController.class.getAnnotation(Controller.class);
+        final List<Class<?>> expected = ImmutableList.of(AllowedHostFilter.class, ApiAuthenticationFilter.class);
+        assertEquals(expected, ImmutableList.copyOf(controller.filters()));
     }
 
-    private static List<Method> routeMethods() throws Exception {
+    @Test
+    public void everyControllerExtendsTheBaseControllerTest() throws Exception {
+        final List<Class<?>> controllers = controllers();
+        for (final Class<?> controller : controllers) {
+            assertTrue(AbstractController.class.isAssignableFrom(controller), controller.getName());
+        }
+
+        assertEquals(5, controllers.size(), "every controller was found");
+    }
+
+    /**
+     * The concrete classes under {@code espresso.controllers} with a route.
+     */
+    private static List<Class<?>> controllers() throws Exception {
         final ClassLoader loader = RoutesTest.class.getClassLoader();
-        final ImmutableList.Builder<Method> methods = ImmutableList.builder();
+        final ImmutableList.Builder<Class<?>> controllers = ImmutableList.builder();
         final ClassPath classPath = ClassPath.from(loader);
         for (final ClassPath.ClassInfo info : classPath.getTopLevelClassesRecursive("espresso.controllers")) {
             final Class<?> type = info.load();
-            if (!type.isAnnotationPresent(Controller.class)) {
-                continue;
-            }
-
-            for (final Method method : type.getDeclaredMethods()) {
-                if (method.isAnnotationPresent(Route.class)) {
-                    methods.add(method);
-                }
+            if (!Modifier.isAbstract(type.getModifiers()) && hasRoute(type)) {
+                controllers.add(type);
             }
         }
 
-        return methods.build();
+        return controllers.build();
+    }
+
+    private static boolean hasRoute(
+            final Class<?> type) {
+        for (final Method method : type.getDeclaredMethods()) {
+            if (method.isAnnotationPresent(Route.class)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -36,6 +36,7 @@ import espresso.engine.net.Ipv4;
 import espresso.engine.net.NetStack;
 import espresso.util.Logs;
 
+import javax.annotation.Nullable;
 import java.net.InetSocketAddress;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -46,6 +47,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.LongSupplier;
+
+import static com.google.common.base.Preconditions.checkNotNull;
 
 /**
  * What each configured client has done since startup: traffic totals and history, its traffic
@@ -115,6 +118,14 @@ public final class Activity implements IkeResponder.Listener {
             String peer,
             String detail) {
 
+        public Event {
+            checkNotNull(time, "Time cannot be null.");
+            checkNotNull(client, "Client cannot be null.");
+            checkNotNull(kind, "Kind cannot be null.");
+            checkNotNull(peer, "Peer cannot be null.");
+            checkNotNull(detail, "Detail cannot be null.");
+        }
+
     }
 
     /**
@@ -129,6 +140,12 @@ public final class Activity implements IkeResponder.Listener {
             Instant first,
             Instant last,
             long count) {
+
+        public Refused {
+            checkNotNull(refusal, "Refusal cannot be null.");
+            checkNotNull(first, "First cannot be null.");
+            checkNotNull(last, "Last cannot be null.");
+        }
 
         /* package */ boolean sameAs(
                 final NetStack.Refusal other) {
@@ -164,14 +181,18 @@ public final class Activity implements IkeResponder.Listener {
             long packetsSent,
             long connections,
             long authFailures,
-            List<Event> events,
-            TrafficHistory.Snapshot traffic,
-            LatencyHistory.Snapshot latency,
-            LatencyHistory.Snapshot internetLatency,
-            CounterHistory.Snapshot segments,
-            CounterHistory.Snapshot connectionsOpened,
-            GaugeHistory.Snapshot connectionsOpen,
-            CounterHistory.Snapshot mix) {
+            @Nullable List<Event> events,
+            @Nullable TrafficHistory.Snapshot traffic,
+            @Nullable LatencyHistory.Snapshot latency,
+            @Nullable LatencyHistory.Snapshot internetLatency,
+            @Nullable CounterHistory.Snapshot segments,
+            @Nullable CounterHistory.Snapshot connectionsOpened,
+            @Nullable GaugeHistory.Snapshot connectionsOpen,
+            @Nullable CounterHistory.Snapshot mix) {
+
+        public ClientSnapshot {
+            checkNotNull(id, "ID cannot be null.");
+        }
 
     }
 
@@ -185,11 +206,11 @@ public final class Activity implements IkeResponder.Listener {
      * last 24 hours' peak rates, every client together.
      */
     public record Saved(
-            List<ClientSnapshot> clients,
-            Map<String, List<Refused>> refused,
-            List<Event> unknown,
+            @Nullable List<ClientSnapshot> clients,
+            @Nullable Map<String, List<Refused>> refused,
+            @Nullable List<Event> unknown,
             long unknownAuthFailures,
-            ThroughputMeter.Peaks peaks) {
+            @Nullable ThroughputMeter.Peaks peaks) {
 
     }
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -29,8 +29,11 @@ package espresso.engine.ike;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
 
+import javax.annotation.Nullable;
 import java.nio.ByteBuffer;
 import java.util.List;
+
+import static com.google.common.base.Preconditions.checkNotNull;
 
 /**
  * One IKEv2 payload: its type, critical bit, and body (everything after the 4 byte generic
@@ -54,6 +57,10 @@ public record Payload(
 
     private static final int CRITICAL_BIT = 0x80;
     private static final int MAX_LENGTH = 0xFFFF;
+
+    public Payload {
+        checkNotNull(body, "Body cannot be null.");
+    }
 
     public static Payload of(
             final int type,
@@ -117,7 +124,11 @@ public record Payload(
      */
     public record Chain(
             List<Payload> payloads,
-            Encrypted encrypted) {
+            @Nullable Encrypted encrypted) {
+
+        public Chain {
+            checkNotNull(payloads, "Payloads cannot be null.");
+        }
 
     }
 
@@ -132,6 +143,10 @@ public record Payload(
             int firstInnerType,
             int headerOffset,
             byte[] body) {
+
+        public Encrypted {
+            checkNotNull(body, "Body cannot be null.");
+        }
 
     }
 

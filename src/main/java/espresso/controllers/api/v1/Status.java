@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -30,46 +30,37 @@ import com.kolich.buildversion.BuildVersion;
 import curacao.annotations.Controller;
 import curacao.annotations.Injectable;
 import curacao.annotations.Route;
-import espresso.components.EspressoJacksonObjectMapper;
 import espresso.components.config.ConfigSummary;
 import espresso.components.vpn.VpnServer;
-import espresso.controllers.api.AbstractApiController;
-import espresso.entities.api.response.ApiResponseEntity;
+import espresso.controllers.AbstractController;
 import espresso.entities.api.response.v1.StatusResponse;
-import espresso.filters.AllowedHostFilter;
-import espresso.filters.ApiAuthenticationFilter;
 
 import static curacao.annotations.Route.Method.GET;
 
 @Controller
-public final class Status extends AbstractApiController {
+public final class Status extends AbstractController {
 
     private final VpnServer vpnServer_;
     private final ConfigSummary configSummary_;
 
     @Injectable
     public Status(
-            final EspressoJacksonObjectMapper espressoJacksonObjectMapper,
             final VpnServer vpnServer,
             final ConfigSummary configSummary) {
-        super(espressoJacksonObjectMapper);
         vpnServer_ = vpnServer;
         configSummary_ = configSummary;
     }
 
     @Route(value = "^/api/v1/status$",
-            methods = GET,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
-    public ApiResponseEntity<StatusResponse> status() throws Exception {
+            methods = GET)
+    public StatusResponse status() throws Exception {
         final BuildVersion buildVersion = BuildVersion.getInstance();
+        final StatusResponse.Ike ike = new StatusResponse.Ike(
+                vpnServer_.getListenAddress().toString(),
+                vpnServer_.getNatTraversalListenAddress().toString(),
+                vpnServer_.getStats());
 
-        return ok(new StatusResponse(
-                buildVersion.getVersion(),
-                buildVersion.getBuildNumber(),
-                new StatusResponse.Ike(
-                        vpnServer_.getListenAddress().toString(),
-                        vpnServer_.getNatTraversalListenAddress().toString(),
-                        vpnServer_.getStats())));
+        return new StatusResponse(buildVersion.getVersion(), buildVersion.getBuildNumber(), ike);
     }
 
     /**
@@ -77,10 +68,9 @@ public final class Status extends AbstractApiController {
      * each setting with where its value came from ("default" or the config file). No keys.
      */
     @Route(value = "^/api/v1/config$",
-            methods = GET,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
-    public ApiResponseEntity<StatusResponse.Configuration> config() {
-        return ok(new StatusResponse.Configuration(configSummary_.getSections()));
+            methods = GET)
+    public StatusResponse.Configuration config() {
+        return new StatusResponse.Configuration(configSummary_.getSections());
     }
 
     /**
@@ -88,17 +78,15 @@ public final class Status extends AbstractApiController {
      * unknown identities, newest first. Kept in memory only.
      */
     @Route(value = "^/api/v1/events$",
-            methods = GET,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
-    public ApiResponseEntity<StatusResponse.Events> events() throws Exception {
-        return ok(new StatusResponse.Events(vpnServer_.getRecentEvents(Integer.MAX_VALUE)));
+            methods = GET)
+    public StatusResponse.Events events() throws Exception {
+        return new StatusResponse.Events(vpnServer_.getRecentEvents(Integer.MAX_VALUE));
     }
 
     @Route(value = "^/api/v1/sas$",
-            methods = GET,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
-    public ApiResponseEntity<StatusResponse.Sas> sas() throws Exception {
-        return ok(new StatusResponse.Sas(vpnServer_.listSas()));
+            methods = GET)
+    public StatusResponse.Sas sas() throws Exception {
+        return new StatusResponse.Sas(vpnServer_.listSas());
     }
 
 }

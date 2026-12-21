@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -31,6 +31,7 @@ import espresso.engine.crypto.Bytes;
 import espresso.engine.net.Ipv4;
 import espresso.engine.net.TcpSegment;
 
+import javax.annotation.Nullable;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Iterator;
@@ -341,7 +342,7 @@ final class TunnelTcpClient {
      */
     /* package */ record Collected(
             long bytes,
-            TcpSegment last) {
+            @Nullable TcpSegment last) {
 
     }
 

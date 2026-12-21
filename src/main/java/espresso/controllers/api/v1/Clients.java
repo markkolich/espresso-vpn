@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -27,27 +27,21 @@
 package espresso.controllers.api.v1;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.net.HttpHeaders;
 import com.kolich.security.encrypt.SecretKeys;
 import curacao.annotations.Controller;
 import curacao.annotations.Injectable;
 import curacao.annotations.Route;
 import curacao.annotations.parameters.Path;
-import curacao.core.servlet.HttpResponse;
-import curacao.entities.CuracaoEntity;
-import espresso.components.EspressoJacksonObjectMapper;
 import espresso.components.clients.ClientsConfig;
 import espresso.components.ike.IkeConfig;
 import espresso.components.profile.MobileConfig;
 import espresso.components.profile.ProfileConfig;
 import espresso.components.vpn.VpnServer;
-import espresso.controllers.api.AbstractApiController;
+import espresso.controllers.AbstractController;
 import espresso.engine.metrics.Activity;
-import espresso.entities.api.response.ApiResponseEntity;
 import espresso.entities.api.response.MobileConfigEntity;
 import espresso.entities.api.response.v1.ClientsResponse;
-import espresso.filters.AllowedHostFilter;
-import espresso.filters.ApiAuthenticationFilter;
+import espresso.exceptions.api.ApiNotFoundException;
 import espresso.util.PathSegments;
 
 import java.util.List;
@@ -56,7 +50,6 @@ import java.util.Optional;
 import static curacao.annotations.Route.Method.DELETE;
 import static curacao.annotations.Route.Method.GET;
 import static curacao.annotations.Route.Method.PUT;
-import static curacao.core.servlet.HttpStatus.SC_NOT_FOUND;
 
 /**
  * Client provisioning, and disabling and enabling clients.
@@ -74,7 +67,7 @@ import static curacao.core.servlet.HttpStatus.SC_NOT_FOUND;
  * {@code espresso.network.admin.enabled} is false.
  */
 @Controller
-public final class Clients extends AbstractApiController {
+public final class Clients extends AbstractController {
 
     private final ClientsConfig clientsConfig_;
     private final IkeConfig ikeConfig_;
@@ -83,12 +76,10 @@ public final class Clients extends AbstractApiController {
 
     @Injectable
     public Clients(
-            final EspressoJacksonObjectMapper espressoJacksonObjectMapper,
             final ClientsConfig clientsConfig,
             final IkeConfig ikeConfig,
             final ProfileConfig profileConfig,
             final VpnServer vpnServer) {
-        super(espressoJacksonObjectMapper);
         clientsConfig_ = clientsConfig;
         ikeConfig_ = ikeConfig;
         profileConfig_ = profileConfig;
@@ -100,20 +91,18 @@ public final class Clients extends AbstractApiController {
      * is stored: add it to the config and restart.
      */
     @Route(value = "^/api/v1/psk$",
-            methods = GET,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
-    public ApiResponseEntity<ClientsResponse.Psk> psk() {
-        return ok(new ClientsResponse.Psk(SecretKeys.toBase64(SecretKeys.random())));
+            methods = GET)
+    public ClientsResponse.Psk psk() {
+        return new ClientsResponse.Psk(SecretKeys.toBase64(SecretKeys.random()));
     }
 
     @Route(value = "^/api/v1/clients$",
-            methods = GET,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
-    public ApiResponseEntity<ClientsResponse> clients() {
+            methods = GET)
+    public ClientsResponse clients() {
         final List<String> ids = clientsConfig_.getClients().stream()
                 .map(ClientsConfig.Client::id)
                 .collect(ImmutableList.toImmutableList());
-        return ok(new ClientsResponse(ids, ikeConfig_.getServerId(), profileConfig_.getRemoteAddress()));
+        return new ClientsResponse(ids, ikeConfig_.getServerId(), profileConfig_.getRemoteAddress());
     }
 
     /**
@@ -122,17 +111,16 @@ public final class Clients extends AbstractApiController {
      * only, so it starts empty after a restart.
      */
     @Route(value = "^/api/v1/clients/(?<id>[^/]+)/activity$",
-            methods = GET,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
-    public CuracaoEntity activity(
+            methods = GET)
+    public ClientsResponse.ClientActivity activity(
             @Path("id") final String encodedId) throws Exception {
         final String id = PathSegments.decode(encodedId);
         final Optional<Activity.ClientSnapshot> activity = vpnServer_.getActivity(id);
         if (activity.isEmpty()) {
-            return status(SC_NOT_FOUND, new ClientsResponse.Error("No client '" + id + "' in espresso.clients"));
+            throw new ApiNotFoundException("No client '" + id + "' in espresso.clients");
         }
 
-        return ok(activity.get());
+        return new ClientsResponse.ClientActivity(activity.get());
     }
 
     /**
@@ -145,9 +133,8 @@ public final class Clients extends AbstractApiController {
      * stops a page that points its own host name at the gateway (DNS rebinding) to get around that.
      */
     @Route(value = "^/api/v1/clients/(?<id>[^/]+)/disabled$",
-            methods = PUT,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
-    public CuracaoEntity disable(
+            methods = PUT)
+    public ClientsResponse.Enabled disable(
             @Path("id") final String encodedId) throws Exception {
         return setEnabled(encodedId, false);
     }
@@ -156,9 +143,8 @@ public final class Clients extends AbstractApiController {
      * Enables the client again: it may connect (with on-demand, it soon does).
      */
     @Route(value = "^/api/v1/clients/(?<id>[^/]+)/disabled$",
-            methods = DELETE,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
-    public CuracaoEntity enable(
+            methods = DELETE)
+    public ClientsResponse.Enabled enable(
             @Path("id") final String encodedId) throws Exception {
         return setEnabled(encodedId, true);
     }
@@ -168,15 +154,13 @@ public final class Clients extends AbstractApiController {
      * in Settings.
      */
     @Route(value = "^/api/v1/clients/(?<id>[^/]+)/mobileconfig$",
-            methods = GET,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
-    public CuracaoEntity getMobileConfigForClient(
-            @Path("id") final String encodedId,
-            final HttpResponse response) {
+            methods = GET)
+    public MobileConfigEntity getMobileConfigForClient(
+            @Path("id") final String encodedId) {
         final String id = PathSegments.decode(encodedId);
         final Optional<ClientsConfig.Client> client = clientsConfig_.find(id);
         if (client.isEmpty()) {
-            return status(SC_NOT_FOUND, new ClientsResponse.Error("No client '" + id + "' in espresso.clients"));
+            throw new ApiNotFoundException("No client '" + id + "' in espresso.clients");
         }
 
         final String deadPeerDetectionRate = profileConfig_.getDeadPeerDetection().getProfileValue();
@@ -194,23 +178,21 @@ public final class Clients extends AbstractApiController {
                 profileConfig_.isKillSwitchAllowLan(),
                 ppk,
                 client.get().ppkRequired());
-        // Saved as <id>.mobileconfig, not as the URL's last segment ("mobileconfig").
-        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, MobileConfigEntity.contentDisposition(client.get().id()));
 
-        return new MobileConfigEntity(profile.toXml());
+        return new MobileConfigEntity(client.get().id(), profile.toXml());
     }
 
-    private CuracaoEntity setEnabled(
+    private ClientsResponse.Enabled setEnabled(
             final String encodedId,
             final boolean enabled) throws Exception {
         final String id = PathSegments.decode(encodedId);
         final Optional<ClientsConfig.Client> client = clientsConfig_.find(id);
         if (client.isEmpty()) {
-            return status(SC_NOT_FOUND, new ClientsResponse.Error("No client '" + id + "' in espresso.clients"));
+            throw new ApiNotFoundException("No client '" + id + "' in espresso.clients");
         }
 
-        return ok(new ClientsResponse.Enabled(client.get().id(),
-                vpnServer_.setEnabled(client.get().id(), enabled)));
+        return new ClientsResponse.Enabled(client.get().id(),
+                vpnServer_.setEnabled(client.get().id(), enabled));
     }
 
 }

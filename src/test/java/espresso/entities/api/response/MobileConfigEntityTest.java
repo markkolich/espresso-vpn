@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -26,6 +26,8 @@
 
 package espresso.entities.api.response;
 
+import com.google.common.collect.ImmutableListMultimap;
+import com.google.common.net.HttpHeaders;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -34,17 +36,22 @@ public final class MobileConfigEntityTest {
 
     @Test
     public void savesAsTheDeviceNameTest() {
-        assertEquals("attachment; filename=\"foo-bar_1.mobileconfig\"",
-                MobileConfigEntity.contentDisposition("foo-bar_1"));
+        assertEquals(contentDisposition("attachment; filename=\"foo-bar_1.mobileconfig\""),
+                new MobileConfigEntity("foo-bar_1", "<plist/>").getHeaders());
     }
 
     @Test
     public void replacesAnythingElseWithUnderscoresTest() {
-        assertEquals("attachment; filename=\"foo_example_com.mobileconfig\"",
-                MobileConfigEntity.contentDisposition("foo@example.com"));
+        assertEquals(contentDisposition("attachment; filename=\"foo_example_com.mobileconfig\""),
+                new MobileConfigEntity("foo@example.com", "<plist/>").getHeaders());
         // Quotes can't break out of the quoted file name.
-        assertEquals("attachment; filename=\"foo_bar_.mobileconfig\"",
-                MobileConfigEntity.contentDisposition("foo \"bar\""));
+        assertEquals(contentDisposition("attachment; filename=\"foo_bar_.mobileconfig\""),
+                new MobileConfigEntity("foo \"bar\"", "<plist/>").getHeaders());
+    }
+
+    private static ImmutableListMultimap<String, String> contentDisposition(
+            final String value) {
+        return ImmutableListMultimap.of(HttpHeaders.CONTENT_DISPOSITION, value);
     }
 
 }

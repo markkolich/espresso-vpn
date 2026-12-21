@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -42,7 +42,7 @@ import java.util.Locale;
 import java.util.OptionalLong;
 
 /**
- * The status pages' charts, drawn as SVG paths and polylines in a {@link View.Chart}'s viewBox:
+ * The status pages' charts, drawn as SVG paths and polylines in a {@link Chart}'s viewBox:
  * each device's traffic with its latency to the device and to the internet, the share of TCP data
  * resent, its connections, and its traffic mix. Also the numbers that come with them.
  */
@@ -52,24 +52,24 @@ public final class Charts {
      * The overview's charts: 96 points (15 minutes each) across the last 24 hours, stretched to
      * the page's width, so every device's chart lines up with the next.
      */
-    /* package */ static final View.Chart OVERVIEW_CHART = new View.Chart(96, 288, 36);
+    /* package */ static final Chart OVERVIEW_CHART = new Chart(96, 288, 36);
 
     /**
      * A device's own page: 288 points, 5 minutes each.
      */
-    /* package */ static final View.Chart DEVICE_CHART = new View.Chart(288, 720, 160);
+    /* package */ static final Chart DEVICE_CHART = new Chart(288, 720, 160);
 
     /**
      * The overview's chart of every device together: the same 96 points as each device's, so the
      * three line up, drawn taller.
      */
-    /* package */ static final View.Chart TOTAL_CHART = new View.Chart(96, 288, 72);
+    /* package */ static final Chart TOTAL_CHART = new Chart(96, 288, 72);
 
     /**
      * A device page's smaller charts, retransmissions and connections: the same 288 points as its
      * traffic chart, so they line up under it.
      */
-    /* package */ static final View.Chart STRIP_CHART = new View.Chart(288, 720, 48);
+    /* package */ static final Chart STRIP_CHART = new Chart(288, 720, 48);
 
     /**
      * Fewer data segments than this in a chart point say nothing about loss: one resent of three
@@ -105,25 +105,25 @@ public final class Charts {
      * Sums the per-minute history into the chart's points and scales both lines to the busier
      * one's peak, so they compare.
      */
-    /* package */ static View.Sparkline chart(
+    /* package */ static Sparkline chart(
             final TrafficHistory.Snapshot traffic,
-            final View.Chart chart) {
+            final Chart chart) {
         return chart(traffic, null, null, chart);
     }
 
     /**
-     * As {@link #chart(TrafficHistory.Snapshot, View.Chart)}, with the device's latency drawn over it,
+     * As {@link #chart(TrafficHistory.Snapshot, Chart)}, with the device's latency drawn over it,
      * to the device and to the internet, both on one scale of their own: where the two lines part
      * shows which half of the path is slow.
      *
      * <p>{@code latency}: the device's round trips, or null for no latency lines. {@code internet}:
      * the round trips to the internet, or null for no such line.
      */
-    /* package */ static View.Sparkline chart(
+    /* package */ static Sparkline chart(
             final TrafficHistory.Snapshot traffic,
             final LatencyHistory.Snapshot latency,
             final LatencyHistory.Snapshot internet,
-            final View.Chart chart) {
+            final Chart chart) {
         final long[] down = downsample(traffic.sent(), chart.points());
         final long[] up = downsample(traffic.received(), chart.points());
         long peak = 0L;
@@ -151,7 +151,7 @@ public final class Charts {
         final long[] lowestInternet = internet != null ? lowestPerPoint(internet, chart.points()) : new long[0];
         final long highest = Math.max(highest(lowest), highest(lowestInternet));
 
-        return new View.Sparkline(points(down, peak, chart), points(up, peak, chart),
+        return new Sparkline(points(down, peak, chart), points(up, peak, chart),
                 latencyLine(lowest, highest, chart), latencyLine(lowestInternet, highest, chart), summary, peakRate);
     }
 
@@ -169,7 +169,7 @@ public final class Charts {
      * A device's traffic over the last 24 hours by protocol, biggest first, leaving out what it
      * didn't use.
      */
-    /* package */ static List<View.Share> mix(
+    /* package */ static List<Share> mix(
             final CounterHistory.Snapshot mix) {
         final long total = Arrays.stream(Protocol.values()).mapToLong(p -> mix.day(p.ordinal())).sum();
         if (total == 0L) {
@@ -184,7 +184,7 @@ public final class Charts {
                     final double percent = fraction * Formats.PERCENT;
                     final String name = p == Protocol.OTHER ? "Other" : p.name();
                     final String key = p.name().toLowerCase(Locale.US);
-                    return new View.Share(name, key,
+                    return new Share(name, key,
                             percent < 1.0 ? "<1%" : String.format(Locale.US, "%.0f%%", percent),
                             String.format(Locale.US, "%.1f%%", percent), Formats.bytes(mix.day(p.ordinal())));
                 })
@@ -195,9 +195,9 @@ public final class Charts {
      * Bars of each chart point's share of TCP data resent to the device, scaled to the worst of
      * them but never below {@link #MIN_LOSS_SCALE}. Points with too little data to tell have none.
      */
-    /* package */ static View.LossChart lossChart(
+    /* package */ static LossChart lossChart(
             final CounterHistory.Snapshot segments,
-            final View.Chart chart) {
+            final Chart chart) {
         final long[] sent = downsample(segments.series(Activity.SEGMENTS), chart.points());
         final long[] resent = downsample(segments.series(Activity.RETRANSMITTED), chart.points());
         double worst = 0.0;
@@ -235,17 +235,17 @@ public final class Charts {
                     + " minutes " + Formats.percent(worst);
         }
 
-        return new View.LossChart(bars.toString(), summary);
+        return new LossChart(bars.toString(), summary);
     }
 
     /**
      * Each chart point's most TCP connections open at once (a line) and connections opened per
      * minute (bars), on one scale.
      */
-    /* package */ static View.ConnectionsChart connectionsChart(
+    /* package */ static ConnectionsChart connectionsChart(
             final CounterHistory.Snapshot opened,
             final GaugeHistory.Snapshot open,
-            final View.Chart chart) {
+            final Chart chart) {
         final List<Long> openedMinutes = opened.series(0);
         final int perPoint = Math.max(1, openedMinutes.size() / chart.points());
         final long[] openedPerPoint = downsample(openedMinutes, chart.points());
@@ -286,15 +286,15 @@ public final class Charts {
         final String summary = open.current() + " open now, at most " + peakOpen + " at once; " + day
                 + " opened in the last 24 hours" + (busiest > 0 ? ", " + busiest + " in the busiest minute" : "");
 
-        return new View.ConnectionsChart(line.toString(), bars.toString(), summary);
+        return new ConnectionsChart(line.toString(), bars.toString(), summary);
     }
 
     /**
-     * A latency line on its own scale: see {@link #latencyLine(long[], long, View.Chart)}.
+     * A latency line on its own scale: see {@link #latencyLine(long[], long, Chart)}.
      */
     /* package */ static String latencyPath(
             final LatencyHistory.Snapshot latency,
-            final View.Chart chart) {
+            final Chart chart) {
         final long[] lowest = lowestPerPoint(latency, chart.points());
         return latencyLine(lowest, highest(lowest), chart);
     }
@@ -362,7 +362,7 @@ public final class Charts {
     private static String latencyLine(
             final long[] lowest,
             final long highest,
-            final View.Chart chart) {
+            final Chart chart) {
         if (highest == LatencyHistory.NONE || Arrays.stream(lowest).allMatch(micros -> micros == LatencyHistory.NONE)) {
             return "";
         }
@@ -412,7 +412,7 @@ public final class Charts {
     private static String points(
             final long[] values,
             final long peak,
-            final View.Chart chart) {
+            final Chart chart) {
         // A 1 unit margin top and bottom, so a line at either edge isn't clipped.
         final double height = chart.height() - 2.0;
         final double step = (double) chart.width() / (values.length - 1);

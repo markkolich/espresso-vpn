@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -34,6 +34,8 @@ import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.util.List;
 
+import static com.google.common.base.Preconditions.checkNotNull;
+
 /**
  * The Security Association payload (RFC 7296 3.3): proposals, each a set of transforms.
  *
@@ -60,6 +62,10 @@ public record SaPayload(
 
     private static final int ATTRIBUTE_FORMAT_TV = 0x8000;
     private static final int ATTRIBUTE_KEY_LENGTH = 14;
+
+    public SaPayload {
+        checkNotNull(proposals, "Proposals cannot be null.");
+    }
 
     /**
      * One transform. Only the Key Length attribute is understood; a transform carrying any
@@ -106,6 +112,11 @@ public record SaPayload(
             int protocolId,
             byte[] spi,
             List<Transform> transforms) {
+
+        public Proposal {
+            checkNotNull(spi, "SPI cannot be null.");
+            checkNotNull(transforms, "Transforms cannot be null.");
+        }
 
         public List<Transform> ofType(
                 final int type) {

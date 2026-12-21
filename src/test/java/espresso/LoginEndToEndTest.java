@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -51,8 +51,8 @@ public final class LoginEndToEndTest extends AbstractEndToEndTest {
 
     @Test
     public void asksAnyoneNotLoggedInForAUsernameAndPasswordTest() throws Exception {
-        for (final String path : new String[] {"/api/v1/status", "/api/v1/psk", "/api/v1/clients/alice/mobileconfig",
-                "/metrics", "/"}) {
+        for (final String path : new String[] {"/api/v1/status", "/api/v1/overview", "/api/v1/psk",
+                "/api/v1/clients/alice/mobileconfig", "/metrics", "/"}) {
             for (final String authorization : new String[] {null, basic("foobar", "wrong"),
                     basic("nobody", "foobar-test-password")}) {
                 final HttpResponse<String> response = send(path, authorization);
@@ -67,8 +67,8 @@ public final class LoginEndToEndTest extends AbstractEndToEndTest {
 
     @Test
     public void letsAUserInTest() throws Exception {
-        for (final String path : new String[] {"/api/v1/status", "/api/v1/clients/alice/mobileconfig", "/metrics",
-                "/"}) {
+        for (final String path : new String[] {"/api/v1/status", "/api/v1/overview",
+                "/api/v1/clients/alice/mobileconfig", "/metrics", "/"}) {
             final HttpResponse<String> response = send(path, AUTHORIZATION);
             assertEquals(200, response.statusCode(), path);
             assertTrue(response.headers().firstValue(HttpHeaders.WWW_AUTHENTICATE).isEmpty(), path);

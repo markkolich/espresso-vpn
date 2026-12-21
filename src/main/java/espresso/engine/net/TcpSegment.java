@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -29,6 +29,7 @@ package espresso.engine.net;
 import javax.annotation.Nullable;
 import java.nio.ByteBuffer;
 
+import static com.google.common.base.Preconditions.checkNotNull;
 import static espresso.engine.crypto.Bytes.u16;
 
 /**
@@ -71,6 +72,10 @@ public record TcpSegment(
     /**
      * Writes a segment's payload into the packet being built, at {@code offset}.
      */
+    public TcpSegment {
+        checkNotNull(payload, "Payload cannot be null.");
+    }
+
     @FunctionalInterface
     public interface PayloadWriter {
 

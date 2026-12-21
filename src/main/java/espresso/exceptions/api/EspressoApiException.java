@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -26,6 +26,7 @@
 
 package espresso.exceptions.api;
 
+import com.google.common.collect.Multimap;
 import curacao.exceptions.CuracaoException;
 
 /**
@@ -37,7 +38,17 @@ public class EspressoApiException extends CuracaoException.WithStatus {
     public EspressoApiException(
             final int status,
             final String message) {
-        super(status, message, null);
+        super(status, message);
+    }
+
+    /**
+     * With headers for the response, e.g. a 401's {@code WWW-Authenticate}.
+     */
+    public EspressoApiException(
+            final int status,
+            final Multimap<String, String> headers,
+            final String message) {
+        super(status, headers, message);
     }
 
 }

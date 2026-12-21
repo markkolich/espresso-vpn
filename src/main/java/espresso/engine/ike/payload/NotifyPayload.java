@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -32,6 +32,8 @@ import espresso.engine.ike.NotifyType;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
+import static com.google.common.base.Preconditions.checkNotNull;
+
 /**
  * The Notify payload (RFC 7296 3.10).
  *
@@ -46,6 +48,11 @@ public record NotifyPayload(
         byte[] data) {
 
     private static final int FIXED_LENGTH = 4;
+
+    public NotifyPayload {
+        checkNotNull(spi, "SPI cannot be null.");
+        checkNotNull(data, "Data cannot be null.");
+    }
 
     public static NotifyPayload of(
             final int type,

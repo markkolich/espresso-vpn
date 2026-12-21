@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -30,6 +30,8 @@ import com.google.common.collect.ImmutableList;
 
 import java.util.Arrays;
 import java.util.List;
+
+import static com.google.common.base.Preconditions.checkNotNull;
 
 /**
  * Every device's traffic together, as rates: the current one (the average over the last
@@ -93,6 +95,11 @@ public final class ThroughputMeter {
             List<Long> down,
             List<Long> up) {
 
+        public Peaks {
+            checkNotNull(down, "Down cannot be null.");
+            checkNotNull(up, "Up cannot be null.");
+        }
+
     }
 
     /**
@@ -106,6 +113,11 @@ public final class ThroughputMeter {
             long second,
             List<Long> down,
             List<Long> up) {
+
+        public Live {
+            checkNotNull(down, "Down cannot be null.");
+            checkNotNull(up, "Up cannot be null.");
+        }
 
     }
 

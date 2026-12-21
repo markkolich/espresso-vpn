@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -30,26 +30,26 @@ import curacao.annotations.Controller;
 import curacao.annotations.Injectable;
 import curacao.annotations.Route;
 import curacao.annotations.parameters.Path;
-import curacao.entities.CuracaoEntity;
-import espresso.components.EspressoJacksonObjectMapper;
-import espresso.components.views.View;
+import espresso.components.views.ActivityLog;
+import espresso.components.views.DeviceDetail;
+import espresso.components.views.Devices;
+import espresso.components.views.Diagnostics;
+import espresso.components.views.Forwarding;
+import espresso.components.views.OpenConnections;
+import espresso.components.views.Overview;
 import espresso.components.views.Views;
 import espresso.components.vpn.VpnServer;
-import espresso.controllers.api.AbstractApiController;
-import espresso.engine.metrics.ThroughputMeter;
-import espresso.entities.api.response.ApiResponseEntity;
-import espresso.entities.api.response.v1.ClientsResponse;
-import espresso.filters.AllowedHostFilter;
-import espresso.filters.ApiAuthenticationFilter;
+import espresso.controllers.AbstractController;
+import espresso.entities.api.response.v1.StatusResponse;
+import espresso.exceptions.api.ApiNotFoundException;
 import espresso.util.PathSegments;
 
 import java.util.Optional;
 
 import static curacao.annotations.Route.Method.GET;
-import static curacao.core.servlet.HttpStatus.SC_NOT_FOUND;
 
 /**
- * The status pages as JSON: each route serves the record its page draws ({@link View}). The Vue
+ * The status pages as JSON: each route serves the record its page draws (a record in {@code components/views}). The Vue
  * front end in {@code src/main/webapp} renders the pages from these, and anything else that
  * reads them sees exactly what the pages show. Numbers come formatted for display, and
  * charts as SVG path data for the chart size each record names; the raw numbers behind them are
@@ -68,26 +68,23 @@ import static curacao.core.servlet.HttpStatus.SC_NOT_FOUND;
  * <p>The configuration page's JSON is {@code /api/v1/config}.
  */
 @Controller
-public final class Dashboard extends AbstractApiController {
+public final class Dashboard extends AbstractController {
 
     private final Views views_;
     private final VpnServer vpnServer_;
 
     @Injectable
     public Dashboard(
-            final EspressoJacksonObjectMapper espressoJacksonObjectMapper,
             final Views views,
             final VpnServer vpnServer) {
-        super(espressoJacksonObjectMapper);
         views_ = views;
         vpnServer_ = vpnServer;
     }
 
     @Route(value = "^/api/v1/overview$",
-            methods = GET,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
-    public ApiResponseEntity<View.Overview> overview() throws Exception {
-        return ok(views_.overview());
+            methods = GET)
+    public Overview overview() throws Exception {
+        return views_.overview();
     }
 
     /**
@@ -95,69 +92,62 @@ public final class Dashboard extends AbstractApiController {
      * first: the overview's live chart, which draws them itself and so takes plain numbers.
      */
     @Route(value = "^/api/v1/throughput$",
-            methods = GET,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
-    public ApiResponseEntity<ThroughputMeter.Live> throughput() throws Exception {
-        return ok(vpnServer_.getLiveThroughput());
+            methods = GET)
+    public StatusResponse.Throughput throughput() throws Exception {
+        return new StatusResponse.Throughput(vpnServer_.getLiveThroughput());
     }
 
     @Route(value = "^/api/v1/devices$",
-            methods = GET,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
-    public ApiResponseEntity<View.Devices> devices() throws Exception {
-        return ok(views_.devices());
+            methods = GET)
+    public Devices devices() throws Exception {
+        return views_.devices();
     }
 
     @Route(value = "^/api/v1/devices/(?<id>[^/]+)$",
-            methods = GET,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
-    public CuracaoEntity device(
+            methods = GET)
+    public DeviceDetail device(
             @Path("id") final String encodedId) throws Exception {
         final String id = PathSegments.decode(encodedId);
-        final Optional<View.DeviceDetail> device = views_.device(id);
+        final Optional<DeviceDetail> device = views_.device(id);
         if (device.isEmpty()) {
-            return status(SC_NOT_FOUND, new ClientsResponse.Error("No client '" + id + "' in espresso.clients"));
+            throw new ApiNotFoundException("No client '" + id + "' in espresso.clients");
         }
 
-        return ok(device.get());
+        return device.get();
     }
 
     /**
      * The device's connections open right now, as its page's live table shows them.
      */
     @Route(value = "^/api/v1/devices/(?<id>[^/]+)/connections$",
-            methods = GET,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
-    public CuracaoEntity connections(
+            methods = GET)
+    public OpenConnections connections(
             @Path("id") final String encodedId) throws Exception {
         final String id = PathSegments.decode(encodedId);
-        final Optional<View.OpenConnections> connections = views_.connections(id);
+        final Optional<OpenConnections> connections = views_.connections(id);
         if (connections.isEmpty()) {
-            return status(SC_NOT_FOUND, new ClientsResponse.Error("No client '" + id + "' in espresso.clients"));
+            throw new ApiNotFoundException("No client '" + id + "' in espresso.clients");
         }
 
-        return ok(connections.get());
+        return connections.get();
     }
 
     @Route(value = "^/api/v1/activity$",
-            methods = GET,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
-    public ApiResponseEntity<View.ActivityLog> activity() throws Exception {
-        return ok(views_.activity());
+            methods = GET)
+    public ActivityLog activity() throws Exception {
+        return views_.activity();
     }
 
     @Route(value = "^/api/v1/forwarding$",
-            methods = GET,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
-    public ApiResponseEntity<View.Forwarding> forwarding() throws Exception {
-        return ok(views_.forwarding());
+            methods = GET)
+    public Forwarding forwarding() throws Exception {
+        return views_.forwarding();
     }
 
     @Route(value = "^/api/v1/diagnostics$",
-            methods = GET,
-            filters = {AllowedHostFilter.class, ApiAuthenticationFilter.class})
-    public ApiResponseEntity<View.Diagnostics> diagnostics() throws Exception {
-        return ok(views_.diagnostics());
+            methods = GET)
+    public Diagnostics diagnostics() throws Exception {
+        return views_.diagnostics();
     }
 
 }

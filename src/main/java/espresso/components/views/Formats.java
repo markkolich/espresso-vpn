@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -30,6 +30,9 @@ import com.google.common.net.InetAddresses;
 
 import java.net.InetSocketAddress;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import java.util.OptionalLong;
 
@@ -51,8 +54,18 @@ public final class Formats {
     /* package */ static final double PERCENT = 100.0;
     private static final double ONE_DECIMAL_BELOW_PERCENT = 10.0;
     private static final double TRACE_PERCENT = 0.1;
+    private static final DateTimeFormatter EVENT_TIME = DateTimeFormatter.ofPattern("MMM d HH:mm:ss", Locale.US)
+            .withZone(ZoneId.systemDefault());
 
     private Formats() {
+    }
+
+    /**
+     * When an event happened, by the server's clock, e.g. "Nov 28 22:52:48".
+     */
+    /* package */ static String eventTime(
+            final Instant time) {
+        return EVENT_TIME.format(time);
     }
 
     /**

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Mark S. Kolich
+ * Copyright (c) 2027 Mark S. Kolich
  * https://mark.koli.ch
  *
  * Permission is hereby granted, free of charge, to any person
@@ -31,6 +31,8 @@ import com.google.common.collect.ImmutableList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.OptionalLong;
+
+import static com.google.common.base.Preconditions.checkNotNull;
 
 /**
  * One client's round-trip times over the last 24 hours: the lowest TCP round trip to the device
@@ -66,6 +68,10 @@ public final class LatencyHistory {
     public record Snapshot(
             long bucketMillis,
             List<Long> lowestMicros) {
+
+        public Snapshot {
+            checkNotNull(lowestMicros, "Lowest micros cannot be null.");
+        }
 
         /**
          * The lowest round trip in the newest {@code minutes} buckets, if any was measured.
