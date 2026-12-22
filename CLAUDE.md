@@ -4,7 +4,7 @@ This file provides guidance to Claude Code when working with this repository.
 
 ## Project Overview
 
-Espresso: a userspace IKEv2 VPN server for the iOS/macOS built-in VPN client. Java 25, Curacao 9.0.0 on
+Espresso: a userspace IKEv2 VPN server for the iOS/macOS built-in VPN client. Java 25, Curacao 9.1.0 on
 Jetty 12 (EE11), Netty 4.2 for all VPN I/O, single fat JAR, with Curacao's usual bootstrap and the build
 from kolich-parent. IKEv2, ESP and egress networking all run in userspace; there is deliberately no
 kernel IPsec (XFRM), TUN device or NAT rules.
