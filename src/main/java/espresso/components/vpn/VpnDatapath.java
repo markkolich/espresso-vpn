@@ -194,6 +194,8 @@ final class VpnDatapath {
                 ike.getRekeysRefused(),
                 ike.getCookiesSent(),
                 ike.getHalfOpenEvicted(),
+                ike.getHalfOpenRefused(),
+                ike.getKeyExchangeCeilingRefused(),
                 ike.getUnknownSpiNotifies(),
                 net.getTcpFlows(),
                 net.getUdpFlows(),

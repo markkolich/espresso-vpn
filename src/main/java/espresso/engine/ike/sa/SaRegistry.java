@@ -49,6 +49,14 @@ public final class SaRegistry {
      */
     private static final int MIN_ESP_SPI = 256;
 
+    /**
+     * A half-open IKE SA younger than this is never evicted: a real client sends IKE_AUTH within a
+     * round trip or two of its IKE_SA_INIT, far sooner. Evicting the longest waiting whatever its
+     * age, enough networks answering COOKIEs turned the table over faster than that, and every
+     * client's IKE_AUTH found its SA gone.
+     */
+    public static final long MIN_EVICTION_AGE_MILLIS = 2_000L;
+
     // In the order they arrived, so the oldest can be evicted when every slot is taken.
     private final Map<HalfOpenKey, IkeSa> halfOpen_;
     private final Map<Long, IkeSa> byResponderSpi_;
@@ -87,22 +95,49 @@ public final class SaRegistry {
     }
 
     /**
-     * Half-open SAs from one source IP address (any port) that did, or did not, answer a COOKIE.
+     * Half-open SAs from {@code address}'s network ({@link SourcePrefix}: any address in its /24 or
+     * /64, any port) that did, or did not, answer a COOKIE.
      */
     public int halfOpenCount(
             final InetAddress address,
             final boolean cookieVerified) {
+        final InetAddress network = SourcePrefix.of(address);
         return (int) halfOpen_.values().stream()
                 .filter(sa -> sa.isCookieVerified() == cookieVerified)
-                .filter(sa -> isFrom(sa, address))
+                .filter(sa -> network.equals(networkOf(sa)))
                 .count();
     }
 
     /**
-     * The half-open IKE SA that has waited longest for IKE_AUTH, if any.
+     * The half-open IKE SA to evict for a new one, if any may be: of those created at or before
+     * {@code createdBy}, the one waiting longest from the network holding the most half-open SAs.
+     * A younger one is never chosen, so a client between IKE_SA_INIT and IKE_AUTH keeps its slot
+     * however fast others arrive; and a network holding many slots loses one before a network
+     * holding one, so a real client isn't the one evicted when a few networks hold the rest.
      */
-    public Optional<IkeSa> oldestHalfOpen() {
-        return halfOpen_.values().stream().findFirst();
+    public Optional<IkeSa> evictableHalfOpen(
+            final long createdBy) {
+        final Map<InetAddress, Integer> perNetwork = Maps.newHashMap();
+        for (final IkeSa sa : halfOpen_.values()) {
+            perNetwork.merge(networkOf(sa), 1, Integer::sum);
+        }
+
+        // Oldest first: on a tie, the one that has waited longest.
+        IkeSa chosen = null;
+        int chosenCount = 0;
+        for (final IkeSa sa : halfOpen_.values()) {
+            if (sa.getCreatedAt() > createdBy) {
+                continue;
+            }
+
+            final int count = perNetwork.get(networkOf(sa));
+            if (count > chosenCount) {
+                chosen = sa;
+                chosenCount = count;
+            }
+        }
+
+        return Optional.ofNullable(chosen);
     }
 
     public Optional<IkeSa> findByResponderSpi(
@@ -226,11 +261,10 @@ public final class SaRegistry {
         return spi;
     }
 
-    private static boolean isFrom(
-            final IkeSa sa,
-            final InetAddress address) {
+    private static InetAddress networkOf(
+            final IkeSa sa) {
         final InetSocketAddress peer = sa.getInitPeer();
-        return address.equals(peer.getAddress());
+        return SourcePrefix.of(peer.getAddress());
     }
 
 }

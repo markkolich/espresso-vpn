@@ -145,7 +145,7 @@ final class RetransmitTimer {
      */
     /* package */ boolean isTimedBy(
             final int ack) {
-        return timing_ && seqGt(ack, timedSeq_);
+        return timing_ && TcpSegment.seqGt(ack, timedSeq_);
     }
 
     /**
@@ -260,12 +260,6 @@ final class RetransmitTimer {
             final long delayMillis) {
         retransmitTimerAt_ = stack_.now() + delayMillis;
         retransmitTimer_ = stack_.schedule(delayMillis, this::onRetransmitTimer);
-    }
-
-    private static boolean seqGt(
-            final int a,
-            final int b) {
-        return a - b > 0;
     }
 
 }

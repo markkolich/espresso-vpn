@@ -27,6 +27,7 @@
 package espresso.engine.ike.sa;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import espresso.engine.crypto.EncryptionAlgorithm;
 import espresso.engine.crypto.IntegrityAlgorithm;
 import espresso.engine.crypto.KeyExchange;
@@ -40,6 +41,7 @@ import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 
 /**
  * Picks the first acceptable proposal from an initiator's SA payload (RFC 7296 2.7). Within a
@@ -58,6 +60,17 @@ public final class ProposalSelector {
      */
     private static final int MIN_ESP_SPI = 256;
     private static final int IKE_SPI_LENGTH = 8;
+
+    /**
+     * The DH groups agreed to, for IKE and Child SAs: ECP-256 (what generated profiles pin),
+     * Curve25519 and MODP-2048. The larger NIST curves {@link KeyExchange} also supports, ECP-384
+     * and ECP-521, cost several times as much each, and IKE_SA_INIT's key exchange is the one
+     * costly thing anyone may ask for before authenticating, on the event loop every tunnel shares.
+     */
+    private static final Set<Integer> ACCEPTED_GROUPS = ImmutableSet.of(
+            KeyExchange.ECP_256,
+            KeyExchange.CURVE25519,
+            KeyExchange.MODP_2048);
 
     private ProposalSelector() {
     }
@@ -240,7 +253,7 @@ public final class ProposalSelector {
         return proposal.ofType(SaPayload.TRANSFORM_DH).stream()
                 .filter(t -> !t.unknownAttributes())
                 .map(Transform::id)
-                .filter(KeyExchange::isSupported)
+                .filter(ACCEPTED_GROUPS::contains)
                 .collect(ImmutableList.toImmutableList());
     }
 

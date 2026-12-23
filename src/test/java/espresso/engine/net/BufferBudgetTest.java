@@ -43,7 +43,7 @@ public final class BufferBudgetTest {
     private final BufferBudget budget_;
 
     public BufferBudgetTest() {
-        budget_ = new BufferBudget(TOTAL, PER_DEVICE, 3);
+        budget_ = new BufferBudget(TOTAL, PER_DEVICE, 3, 1024);
     }
 
     /**
@@ -101,7 +101,7 @@ public final class BufferBudgetTest {
 
     @Test
     public void shareLargerThanTheTotalIsTheTotalTest() {
-        final BufferBudget budget = new BufferBudget(TOTAL, 10L * TOTAL, 3);
+        final BufferBudget budget = new BufferBudget(TOTAL, 10L * TOTAL, 3, 1024);
         final BufferBudget.Device alice = budget.device("alice");
         assertEquals(TOTAL, budget.remaining(alice));
     }
@@ -124,31 +124,83 @@ public final class BufferBudgetTest {
     @Test
     public void flowsAreLimitedPerDeviceTest() {
         final BufferBudget.Device alice = budget_.device("alice");
-        assertTrue(budget_.openFlow(alice));
-        assertTrue(budget_.openFlow(budget_.device("alice")));
-        assertTrue(budget_.openFlow(alice));
-        assertFalse(budget_.openFlow(alice), "at its limit of 3");
-        assertFalse(budget_.openFlow(budget_.device("alice")), "from any of its addresses");
-        assertTrue(budget_.openFlow(budget_.device("bob")), "another device is not affected");
+        assertTrue(budget_.openFlow(alice, true));
+        assertTrue(budget_.openFlow(budget_.device("alice"), true));
+        assertTrue(budget_.openFlow(alice, true));
+        assertFalse(budget_.openFlow(alice, true), "at its limit of 3");
+        assertFalse(budget_.openFlow(budget_.device("alice"), true), "from any of its addresses");
+        assertTrue(budget_.openFlow(budget_.device("bob"), true), "another device is not affected");
 
-        budget_.closeFlow(alice);
-        assertTrue(budget_.openFlow(alice), "a closed flow frees a place");
+        budget_.closeFlow(alice, true);
+        assertTrue(budget_.openFlow(alice, true), "a closed flow frees a place");
         assertEquals(3, alice.getFlows());
+    }
+
+    /**
+     * Every device's TCP flows together are held to a limit too: each upstream TCP socket can hold
+     * kernel memory the budget doesn't see. UDP flows, one for each DNS lookup, don't count.
+     */
+    @Test
+    public void tcpFlowsAreLimitedInAllTest() {
+        final BufferBudget budget = new BufferBudget(TOTAL, PER_DEVICE, 3, 4);
+        final BufferBudget.Device alice = budget.device("alice");
+        final BufferBudget.Device bob = budget.device("bob");
+        assertTrue(budget.openFlow(alice, true));
+        assertTrue(budget.openFlow(alice, true));
+        assertTrue(budget.openFlow(bob, true));
+        assertTrue(budget.openFlow(bob, true));
+        assertFalse(budget.openFlow(budget.device("carol"), true), "every device together is at 4");
+        assertEquals(4, budget.getTcpFlows());
+        assertTrue(budget.openFlow(alice, false), "UDP doesn't count against it, only the device's limit");
+        assertFalse(budget.openFlow(alice, false), "alice is at her 3");
+        budget.closeFlow(alice, false);
+        assertEquals(4, budget.getTcpFlows());
+
+        budget.closeFlow(alice, true);
+        assertTrue(budget.openFlow(budget.device("carol"), true), "a closed flow frees a place for anyone");
+        budget.closeFlow(budget.device("dave"), true);
+        assertEquals(4, budget.getTcpFlows(), "closing a flow a device doesn't have changes nothing");
+    }
+
+    /**
+     * Data drained past the budget after a server's close is held to half the budget, in all and
+     * per device, and never counts against what the others may buffer.
+     */
+    @Test
+    public void drainedDataHasAnAllowanceOfItsOwnTest() {
+        final BufferBudget.Device alice = budget_.device("alice");
+        final BufferBudget.Device bob = budget_.device("bob");
+        final BufferBudget.Device carol = budget_.device("carol");
+        assertTrue(budget_.reserveDrained(alice, PER_DEVICE / 2));
+        assertFalse(budget_.reserveDrained(alice, 1L), "half its share");
+        assertEquals(PER_DEVICE, budget_.remaining(alice), "not counted against its share");
+        assertEquals(PER_DEVICE, budget_.remaining(bob));
+        assertTrue(budget_.reserveDrained(bob, PER_DEVICE / 2));
+        assertTrue(budget_.reserveDrained(carol, TOTAL / 2 - PER_DEVICE));
+        assertFalse(budget_.reserveDrained(budget_.device("dave"), 1L), "half the total");
+        assertEquals(TOTAL / 2, budget_.getDrained());
+        assertEquals(TOTAL / 2, budget_.getBuffered(), "but counted as held");
+
+        budget_.releaseDrained(alice, PER_DEVICE);
+        budget_.releaseDrained(bob, TOTAL);
+        budget_.releaseDrained(carol, TOTAL);
+        assertEquals(0L, budget_.getDrained());
+        assertEquals(1, budget_.getDevices(), "dave, created by the lookup, is all that is left");
     }
 
     @Test
     public void deviceWithNothingLeftIsForgottenTest() {
         final BufferBudget.Device alice = budget_.device("alice");
-        assertTrue(budget_.openFlow(alice));
+        assertTrue(budget_.openFlow(alice, true));
         budget_.reserve(alice, 10L);
-        budget_.closeFlow(alice);
+        budget_.closeFlow(alice, true);
         assertSame(alice, budget_.device("alice"), "still holding data");
         budget_.release(alice, 10L);
 
         assertEquals(0, budget_.getDevices());
         // A closed flow's late release (a write that completes after it closed) is harmless.
         budget_.release(alice, 10L);
-        budget_.closeFlow(alice);
+        budget_.closeFlow(alice, true);
         assertEquals(0, alice.getFlows());
         assertEquals(0L, budget_.getBuffered());
     }
@@ -225,13 +277,13 @@ public final class BufferBudgetTest {
     public void forgottenWaiterIsNeverWokenTest() {
         final BufferBudget.Device alice = budget_.device("alice");
         final Waiter waiter = new Waiter();
-        assertTrue(budget_.openFlow(alice));
+        assertTrue(budget_.openFlow(alice, true));
         budget_.reserve(alice, PER_DEVICE);
         budget_.await(alice, waiter);
         budget_.forget(alice, waiter);
         budget_.release(alice, PER_DEVICE);
         assertEquals(0, waiter.woken());
-        budget_.closeFlow(alice);
+        budget_.closeFlow(alice, true);
 
         assertEquals(0, budget_.getDevices());
     }

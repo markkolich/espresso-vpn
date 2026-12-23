@@ -71,6 +71,31 @@ public final class ProposalSelectorTest {
         assertEquals(19, selection.invalidKeGroup());
     }
 
+    /**
+     * ECP-384 and ECP-521 cost several times what ECP-256 does, and IKE_SA_INIT's key exchange is
+     * open to anyone: only 19, 31 and 14 are agreed to.
+     */
+    @Test
+    public void refusesTheLargerNistCurvesTest() {
+        for (final int group : new int[] {20, 21}) {
+            final SaPayload only = new SaPayload(ImmutableList.of(ike(1,
+                    Transform.withKeyLength(SaPayload.TRANSFORM_ENCR, 20, 256),
+                    Transform.of(SaPayload.TRANSFORM_PRF, 5),
+                    Transform.of(SaPayload.TRANSFORM_DH, group))));
+            assertFalse(ProposalSelector.selectIke(only, group, false).isSelected());
+
+            final SaPayload withFallback = new SaPayload(ImmutableList.of(ike(1,
+                    Transform.withKeyLength(SaPayload.TRANSFORM_ENCR, 20, 256),
+                    Transform.of(SaPayload.TRANSFORM_PRF, 5),
+                    Transform.of(SaPayload.TRANSFORM_DH, group),
+                    Transform.of(SaPayload.TRANSFORM_DH, 31))));
+            final ProposalSelector.Selection<IkeSuite> selection =
+                    ProposalSelector.selectIke(withFallback, group, false);
+            assertFalse(selection.isSelected());
+            assertEquals(31, selection.invalidKeGroup(), "asked to retry with Curve25519");
+        }
+    }
+
     @Test
     public void skipsUnsupportedProposalsTest() {
         // 3DES / HMAC-MD5 / MODP-1024: nothing Espresso accepts.

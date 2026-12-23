@@ -243,6 +243,8 @@ public final class IkeResponder {
         private final LongAdder cookiesSent_;
         private final LongAdder unknownSpiNotifies_;
         private final LongAdder halfOpenEvicted_;
+        private final LongAdder halfOpenRefused_;
+        private final LongAdder keyExchangeCeilingRefused_;
 
         public Stats() {
             established_ = new LongAdder();
@@ -253,6 +255,8 @@ public final class IkeResponder {
             cookiesSent_ = new LongAdder();
             unknownSpiNotifies_ = new LongAdder();
             halfOpenEvicted_ = new LongAdder();
+            halfOpenRefused_ = new LongAdder();
+            keyExchangeCeilingRefused_ = new LongAdder();
         }
 
         public long getEstablished() {
@@ -287,6 +291,22 @@ public final class IkeResponder {
          */
         public long getHalfOpenEvicted() {
             return halfOpenEvicted_.sum();
+        }
+
+        /**
+         * IKE_SA_INIT requests refused because every half-open slot was taken by IKE SAs too young
+         * to evict.
+         */
+        public long getHalfOpenRefused() {
+            return halfOpenRefused_.sum();
+        }
+
+        /**
+         * IKE_SA_INIT requests refused because every key exchange allowed in a second, COOKIE or
+         * not, was already spent: what a flood that answers COOKIEs from many networks looks like.
+         */
+        public long getKeyExchangeCeilingRefused() {
+            return keyExchangeCeilingRefused_.sum();
         }
 
         /**
@@ -327,6 +347,14 @@ public final class IkeResponder {
 
         /* package */ void countHalfOpenEvicted() {
             halfOpenEvicted_.increment();
+        }
+
+        /* package */ void countHalfOpenRefused() {
+            halfOpenRefused_.increment();
+        }
+
+        /* package */ void countKeyExchangeCeilingRefused() {
+            keyExchangeCeilingRefused_.increment();
         }
 
     }

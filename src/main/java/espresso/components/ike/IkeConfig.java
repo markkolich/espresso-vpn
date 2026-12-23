@@ -84,8 +84,9 @@ public interface IkeConfig {
     int getCookieThreshold();
 
     /**
-     * The most half-open IKE SAs one source IP address may hold, counted separately for requests
-     * that answered a COOKIE and ones that did not; past it, the address must answer a COOKIE.
+     * The most half-open IKE SAs one source network (a /24 or a /64) may hold, counted separately
+     * for requests that answered a COOKIE and ones that did not; past it, the network must answer
+     * a COOKIE.
      */
     int getHalfOpenPerAddress();
 
@@ -96,8 +97,8 @@ public interface IkeConfig {
     int getKeyExchangeRate();
 
     /**
-     * The most IKE_SA_INIT key exchanges per second for one source address that answered a
-     * COOKIE.
+     * The most IKE_SA_INIT key exchanges per second for one source network (a /24 or a /64) that
+     * answered a COOKIE.
      */
     int getKeyExchangeRatePerAddress();
 

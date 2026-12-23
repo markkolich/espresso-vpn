@@ -43,7 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Just enough of a TCP client, speaking through the tunnel, to drive the server's
  * userspace TCP endpoint: in-order data only, an ACK for every segment.
  */
-final class TunnelTcpClient {
+public final class TunnelTcpClient {
 
     private final TestIkeInitiator phone_;
     private final int client_;
@@ -59,7 +59,7 @@ final class TunnelTcpClient {
     private int rcvNxt_;
     private boolean finReceived_;
 
-    /* package */ TunnelTcpClient(
+    public TunnelTcpClient(
             final TestIkeInitiator phone,
             final int client,
             final int clientPort,
@@ -98,7 +98,16 @@ final class TunnelTcpClient {
         return this;
     }
 
-    /* package */ void connect() throws IOException {
+    public void connect() throws IOException {
+        connectAckingAfter(0L);
+    }
+
+    /**
+     * As {@link #connect()}, waiting {@code millis} between the SYN-ACK and the ACK that completes
+     * the handshake, as a client on a slow link would.
+     */
+    /* package */ void connectAckingAfter(
+            final long millis) throws IOException {
         sendSyn();
         sndNxt_++;
         final TcpSegment synAck = next();
@@ -109,10 +118,11 @@ final class TunnelTcpClient {
         assertTrue(synAck.mss() > 0, "SYN-ACK must carry an MSS option");
         rcvNxt_ = synAck.sequence() + 1;
         synAck_ = synAck;
+        sleep(millis);
         sendSegment(TcpSegment.ACK, new byte[0], -1);
     }
 
-    /* package */ void send(
+    public void send(
             final byte[] data) throws IOException {
         for (int offset = 0; offset < data.length; offset += 1000) {
             final byte[] chunk = Bytes.slice(data, offset, Math.min(1000, data.length - offset));
@@ -202,7 +212,7 @@ final class TunnelTcpClient {
     /**
      * Aborts the connection with a RST.
      */
-    /* package */ void reset() throws IOException {
+    public void reset() throws IOException {
         sendSegment(TcpSegment.RST | TcpSegment.ACK, new byte[0], -1);
     }
 
@@ -226,28 +236,17 @@ final class TunnelTcpClient {
     /* package */ byte[] readToFinSlowly(
             final int segmentsPerPause) throws IOException {
         final ByteArrayOutputStream received = new ByteArrayOutputStream();
-        int segments = 0;
-        while (!finReceived_) {
-            final TcpSegment segment = next();
-            if (segment.payload().length > 0 && segment.sequence() == rcvNxt_) {
-                received.writeBytes(segment.payload());
-                rcvNxt_ += segment.payload().length;
-                if (segmentsPerPause > 0 && ++segments % segmentsPerPause == 0) {
-                    pause();
-                }
-            }
-
-            if (segment.has(TcpSegment.FIN) && segment.sequence() + segment.payload().length == rcvNxt_) {
-                rcvNxt_++;
-                finReceived_ = true;
-            }
-
-            if (segment.payload().length > 0 || segment.has(TcpSegment.FIN)) {
-                sendSegment(TcpSegment.ACK, new byte[0], -1);
-            }
-        }
+        receiveToFin(segmentsPerPause, received);
 
         return received.toByteArray();
+    }
+
+    /**
+     * As {@link #readToFin()}, keeping nothing: how many bytes came before the FIN. For downloads
+     * too large to hold.
+     */
+    public long drainToFin() throws IOException {
+        return receiveToFin(0, null);
     }
 
     /* package */ boolean awaitFin() throws IOException {
@@ -291,6 +290,39 @@ final class TunnelTcpClient {
     }
 
     /**
+     * Where the next in-order byte from the server goes.
+     */
+    /* package */ int getRcvNxt() {
+        return rcvNxt_;
+    }
+
+    /**
+     * Takes in nothing for {@code millis}, acknowledging nothing, as a client whose receive
+     * buffer is full drops what still arrives, window probes too. Returns how many segments came.
+     */
+    /* package */ int dropFor(
+            final long millis) throws IOException {
+        int segments = 0;
+        final long deadline = System.currentTimeMillis() + millis;
+        while (true) {
+            final long left = deadline - System.currentTimeMillis();
+            if (left <= 0L) {
+                return segments;
+            }
+
+            phone_.setTimeout((int) left);
+            try {
+                next();
+                segments++;
+            } catch (final IOException e) {
+                // Quiet until the deadline.
+            } finally {
+                phone_.setTimeout(5_000);
+            }
+        }
+    }
+
+    /**
      * Takes in-order data until {@code quietMillis} pass without any, without acknowledging it.
      */
     /* package */ Collected collect(
@@ -326,9 +358,46 @@ final class TunnelTcpClient {
                 1));
     }
 
+    private long receiveToFin(
+            final int segmentsPerPause,
+            @Nullable final ByteArrayOutputStream received) throws IOException {
+        long bytes = 0L;
+        int segments = 0;
+        while (!finReceived_) {
+            final TcpSegment segment = next();
+            if (segment.payload().length > 0 && segment.sequence() == rcvNxt_) {
+                if (received != null) {
+                    received.writeBytes(segment.payload());
+                }
+
+                bytes += segment.payload().length;
+                rcvNxt_ += segment.payload().length;
+                if (segmentsPerPause > 0 && ++segments % segmentsPerPause == 0) {
+                    pause();
+                }
+            }
+
+            if (segment.has(TcpSegment.FIN) && segment.sequence() + segment.payload().length == rcvNxt_) {
+                rcvNxt_++;
+                finReceived_ = true;
+            }
+
+            if (segment.payload().length > 0 || segment.has(TcpSegment.FIN)) {
+                sendSegment(TcpSegment.ACK, new byte[0], -1);
+            }
+        }
+
+        return bytes;
+    }
+
     private static void pause() throws IOException {
+        sleep(1L);
+    }
+
+    private static void sleep(
+            final long millis) throws IOException {
         try {
-            Thread.sleep(1L);
+            Thread.sleep(millis);
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted", e);

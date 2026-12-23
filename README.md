@@ -35,8 +35,10 @@ iOS and macOS (Settings → VPN). No app needed.
 - **Status pages and metrics.** Live throughput, each device's last 24 hours of traffic and latency,
   connections and failed logins, configuration and diagnostics, also reachable from inside the tunnel;
   Prometheus metrics too.
-- **Hardened for the internet.** Cookies and half-open limits, overall and per address, against
-  IKE_SA_INIT floods; only authenticated packets can move a tunnel to a new address.
+- **Hardened for the internet.** Cookies and half-open limits, overall and per source network, against
+  IKE_SA_INIT floods, and a client between IKE_SA_INIT and IKE_AUTH is never evicted; only
+  authenticated packets can move a tunnel to a new address. Buffer memory and open connections are
+  capped per device and in all, so no device can take the server's memory from the others.
 - **Fast on Linux.** Netty's native epoll transport, batching datagrams with `recvmmsg`, `sendmmsg` and
   UDP GSO.
 

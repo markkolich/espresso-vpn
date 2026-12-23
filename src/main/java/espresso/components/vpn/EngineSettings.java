@@ -67,6 +67,7 @@ final class EngineSettings {
                 networkConfig.getDnsUpstream(),
                 networkConfig.getTcpMss(),
                 networkConfig.getMaxFlowsPerClient(),
+                networkConfig.getMaxTcpFlows(),
                 (int) networkConfig.getConnectTimeout().toMillis(),
                 tcpIdleMillis,
                 udpIdleMillis,

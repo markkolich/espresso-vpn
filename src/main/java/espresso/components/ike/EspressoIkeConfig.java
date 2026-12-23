@@ -31,6 +31,8 @@ import com.typesafe.config.Config;
 import curacao.annotations.Component;
 import curacao.annotations.Injectable;
 import espresso.components.config.EspressoConfig;
+import espresso.engine.ike.sa.KeyExchangeLimiter;
+import espresso.engine.ike.sa.SaRegistry;
 import espresso.exceptions.EspressoException;
 import org.apache.commons.lang3.StringUtils;
 
@@ -90,6 +92,23 @@ public final class EspressoIkeConfig implements IkeConfig {
         if (keyExchangeRate_ < 1 || keyExchangeRatePerAddress_ < 1) {
             throw new EspressoException("'espresso.ike.key-exchange-rate' and 'key-exchange-rate-per-address' must be"
                     + " at least 1");
+        }
+
+        checkHalfOpenLimit(halfOpenLimit_, keyExchangeRate_);
+    }
+
+    /**
+     * Refuses a half-open limit that the key exchanges allowed while an IKE SA is too young to
+     * evict could fill: then a flood at the ceiling keeps every slot young, and each new client is
+     * refused for as long as it lasts.
+     */
+    /* package */ static void checkHalfOpenLimit(
+            final int halfOpenLimit,
+            final int keyExchangeRate) {
+        final long young = KeyExchangeLimiter.mostWithin(keyExchangeRate, SaRegistry.MIN_EVICTION_AGE_MILLIS);
+        if (halfOpenLimit <= young) {
+            throw new EspressoException("'espresso.ike.half-open-limit' must be more than " + young
+                    + " with this 'key-exchange-rate'");
         }
     }
 

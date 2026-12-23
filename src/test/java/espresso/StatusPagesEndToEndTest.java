@@ -129,10 +129,10 @@ public final class StatusPagesEndToEndTest extends AbstractEndToEndTest {
                 assertEquals(96, device.get("traffic").get("down").asText().split(" ").length, device.toString());
             }
 
-            // Headline numbers: now, both ways, and the peak.
+            // Headline numbers: now and the peak, both ways.
             final ImmutableList.Builder<String> tiles = ImmutableList.builder();
             overview.get("tiles").forEach(tile -> tiles.add(text(tile, "label")));
-            assertEquals(ImmutableList.of("Down now", "Up now", "Peak, 24 hours"), tiles.build());
+            assertEquals(ImmutableList.of("Down now", "Up now", "Peak down", "Peak up"), tiles.build());
             // And every device together.
             assertTrue(overview.get("total").get("down").asText().length() > 0);
             assertTrue(overview.get("totalChart").get("height").asInt() > overview.get("chart").get("height").asInt());

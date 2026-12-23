@@ -115,7 +115,7 @@ final class CongestionControl {
             final int acked,
             final int ack,
             final int mss) {
-        final boolean partial = inRecovery_ && seqGt(recover_, ack);
+        final boolean partial = inRecovery_ && TcpSegment.seqGt(recover_, ack);
         if (partial) {
             // A partial ACK (RFC 6582 3.2 step 5): the next segment after it was lost too.
             // Resend it now, deflating the window by what was acknowledged.
@@ -173,12 +173,6 @@ final class CongestionControl {
         cwnd_ = mss;
         dupAcks_ = 0;
         inRecovery_ = false;
-    }
-
-    private static boolean seqGt(
-            final int a,
-            final int b) {
-        return a - b > 0;
     }
 
 }

@@ -27,7 +27,6 @@
 package espresso.engine.net;
 
 import espresso.engine.crypto.Bytes;
-import espresso.engine.loop.Scheduler.Cancellable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,7 +34,8 @@ import org.slf4j.LoggerFactory;
  * The sending half of a {@link TcpFlow}, toward the client: a small but real TCP sender. It keeps
  * sent bytes until they are acknowledged, retransmits on timeout ({@link RetransmitTimer}) and on
  * three duplicate ACKs, and limits what is in flight to the client's window and a congestion
- * window ({@link CongestionControl}), paced over the round trip ({@link Pacer}). Its round trips,
+ * window ({@link CongestionControl}), paced over the round trip ({@link Pacer}), keeping its place
+ * in the sequence space in a {@link SendSequence}. Its round trips,
  * the handshake's and those timed for the RTO, go to the client's {@link NetStack.Meter} as the
  * device's latency, and how many data segments it sent, and how many again, as its loss.
  *
@@ -55,7 +55,6 @@ final class TcpSender {
     private static final int MAX_RETRANSMITS = 12;
     private static final long NOT_ARMED = Long.MIN_VALUE;
     private static final long NANOS_PER_MICRO = 1_000L;
-    private static final long NANOS_PER_MILLI = 1_000_000L;
 
     private final TcpFlow flow_;
     private final ClientSegments segments_;
@@ -65,26 +64,14 @@ final class TcpSender {
     private final SendBuffer sendBuffer_;
     private final RetransmitTimer timer_;
     private final CongestionControl congestion_;
-
-    // The send buffer holds the bytes from sndUna onwards.
-    private final int iss_;
-    private int sndUna_;
-    private int sndNxt_;
-    // The highest sequence number sent so far: sndNxt goes back on a retransmission timeout.
-    private int sndMax_;
+    private final SendSequence seq_;
     private int clientWindow_;
 
     // The client's Window Scale shift (RFC 7323); 0 unless it offered the option.
     private final int clientWindowScale_;
     private final int mss_;
-    private boolean finSent_;
-    // Whether a FIN ever went: finSent_ is cleared when a timeout rewinds, finSeq_ is not.
-    private boolean finEverSent_;
-    private int finSeq_;
-    private boolean finAcked_;
 
     private final Pacer pacer_;
-    private Cancellable pacingTimer_;
     private long lastDataSentAt_;
     private int retransmits_;
 
@@ -115,10 +102,7 @@ final class TcpSender {
         clientWindowScale_ = syn.windowScale() >= 0 ? Math.min(syn.windowScale(), MAX_WINDOW_SCALE) : 0;
         mss_ = Math.min(Math.max(syn.mss(), DEFAULT_CLIENT_MSS), stack.getMss());
         congestion_ = new CongestionControl(mss_);
-        iss_ = Bytes.randomInt();
-        sndUna_ = iss_;
-        sndNxt_ = iss_ + 1;
-        sndMax_ = sndNxt_;
+        seq_ = new SendSequence(Bytes.randomInt());
     }
 
     /* package */ long getSegmentsSent() {
@@ -134,7 +118,7 @@ final class TcpSender {
     }
 
     /* package */ boolean isFinAcked() {
-        return finAcked_;
+        return seq_.isFinAcked();
     }
 
     /**
@@ -143,7 +127,7 @@ final class TcpSender {
     /* package */ boolean onHandshakeAck(
             final TcpSegment segment) {
         final int ack = segment.acknowledgment();
-        if (ack != iss_ + 1) {
+        if (ack != seq_.iss() + 1) {
             return false;
         }
 
@@ -151,7 +135,7 @@ final class TcpSender {
             roundTrip(timer_.getSynAckSentNanos());
         }
 
-        sndUna_ = ack;
+        seq_.acknowledgeSyn(ack);
         retransmits_ = 0;
         timer_.cancel();
         clientWindow_ = clientWindow(segment);
@@ -166,22 +150,33 @@ final class TcpSender {
     /* package */ boolean onAck(
             final TcpSegment segment) {
         final int ack = segment.acknowledgment();
-        if (seqGt(ack, highestSent())) {
-            // Acknowledges data we never sent. Not sndNxt_: after a timeout rewinds it, the client
+        if (TcpSegment.seqGt(ack, seq_.highestSent())) {
+            // Acknowledges data we never sent. Not nxt(): after a timeout rewinds it, the client
             // may acknowledge, at once, everything it had already received past the hole.
             sendAck();
             return false;
         }
 
-        if (seqGt(ack, sndUna_)) {
+        if (TcpSegment.seqGt(ack, seq_.una())) {
             onNewAck(ack);
         } else if (isDuplicateAck(segment, ack)
-                && congestion_.onDuplicateAck(sndNxt_ - sndUna_, mss_, highestSent())) {
+                && congestion_.onDuplicateAck(seq_.inFlight(), mss_, seq_.highestSent())) {
             // The third duplicate in a row: fast retransmit (RFC 5681 3.2).
             retransmitFirst();
         }
 
-        clientWindow_ = clientWindow(segment);
+        final int window = clientWindow(segment);
+        if (clientWindow_ == 0 && window > 0 && seq_.hasInFlight()) {
+            // The window reopened with a probe out: resend from it now. A full client drops the probe,
+            // and the hole past it waited for a timeout backed off by every probe: seconds.
+            timer_.stopTiming();
+            seq_.rewind();
+            timer_.resetBackoff();
+            retransmits_ = 0;
+            timer_.cancel();
+        }
+
+        clientWindow_ = window;
         trySend();
 
         return true;
@@ -192,11 +187,11 @@ final class TcpSender {
             return;
         }
 
-        if (finSent_) {
+        if (seq_.isFinSent()) {
             return;
         }
 
-        int inFlight = sndNxt_ - sndUna_;
+        int inFlight = seq_.inFlight();
         int unsent = sendBuffer_.readableBytes() - inFlight;
         if (inFlight == 0 && unsent > 0) {
             restartAfterIdle();
@@ -231,12 +226,12 @@ final class TcpSender {
 
         countSent(segments, retransmitted);
         if (unsent > 0 && inFlight < window && credit <= 0L) {
-            schedulePacing();
+            pacer_.resumeWhenDue(stack_, mss_, this::trySend);
         }
 
         maybeSendFin(unsent);
 
-        if (sndNxt_ != sndUna_ && !timer_.isArmed()) {
+        if (seq_.hasInFlight() && !timer_.isArmed()) {
             timer_.arm();
         }
     }
@@ -250,41 +245,29 @@ final class TcpSender {
      */
     /* package */ void stop() {
         timer_.stop();
-        cancelPacing();
+        pacer_.cancel();
     }
 
     /* package */ void sendSynAck() {
         timer_.synAckSent();
-        segments_.sendSynAck(iss_);
+        segments_.sendSynAck(seq_.iss());
     }
 
     /* package */ void sendAck() {
-        segments_.send(sndNxt_, TcpSegment.ACK, new byte[0]);
+        segments_.send(seq_.nxt(), TcpSegment.ACK, new byte[0]);
     }
 
     /**
      * Resets the connection toward the client.
      */
     /* package */ void sendReset() {
-        segments_.send(sndNxt_, TcpSegment.RST | TcpSegment.ACK, new byte[0]);
+        segments_.send(seq_.nxt(), TcpSegment.RST | TcpSegment.ACK, new byte[0]);
     }
 
     private void onNewAck(
             final int ack) {
-        int acked = ack - sndUna_;
-        if (finEverSent_ && ack == finSeq_ + 1) {
-            finAcked_ = true;
-            finSent_ = true;
-            acked--;
-        }
-
+        final int acked = seq_.acknowledge(ack);
         sendBuffer_.acknowledge(acked);
-        sndUna_ = ack;
-        if (seqGt(sndUna_, sndNxt_)) {
-            // The client already had it: carry on from there instead of resending it.
-            sndNxt_ = sndUna_;
-        }
-
         if (timer_.isTimedBy(ack)) {
             roundTrip(timer_.sampleTimed());
         }
@@ -303,7 +286,7 @@ final class TcpSender {
 
         retransmits_ = 0;
         timer_.cancel();
-        if (sndNxt_ != sndUna_) {
+        if (seq_.hasInFlight()) {
             timer_.arm();
         }
     }
@@ -315,12 +298,7 @@ final class TcpSender {
     private boolean isDuplicateAck(
             final TcpSegment segment,
             final int ack) {
-        return ack == sndUna_ && isBare(segment) && sndNxt_ != sndUna_ && clientWindow(segment) == clientWindow_;
-    }
-
-    private static boolean isBare(
-            final TcpSegment segment) {
-        return segment.payload().length == 0 && !segment.has(TcpSegment.FIN);
+        return ack == seq_.una() && segment.isBare() && seq_.hasInFlight() && clientWindow(segment) == clientWindow_;
     }
 
     /**
@@ -343,7 +321,7 @@ final class TcpSender {
 
     private boolean isZeroWindowProbe(
             final int unsent) {
-        return clientWindow_ == 0 && unsent > 0 && sndNxt_ == sndUna_;
+        return clientWindow_ == 0 && unsent > 0 && !seq_.hasInFlight();
     }
 
     private void countSent(
@@ -360,11 +338,8 @@ final class TcpSender {
     private void maybeSendFin(
             final int unsent) {
         if (flow_.isUpstreamEof() && unsent == 0) {
-            finSeq_ = sndNxt_;
-            finEverSent_ = true;
-            segments_.send(sndNxt_, TcpSegment.FIN | TcpSegment.ACK, new byte[0]);
-            sndNxt_++;
-            finSent_ = true;
+            segments_.send(seq_.nxt(), TcpSegment.FIN | TcpSegment.ACK, new byte[0]);
+            seq_.finSent();
         }
     }
 
@@ -376,8 +351,8 @@ final class TcpSender {
     private boolean sendData(
             final int length,
             final int offsetFromUna) {
-        final int seq = sndUna_ + offsetFromUna;
-        final boolean retransmission = seqGt(sndMax_, seq);
+        final int seq = seq_.una() + offsetFromUna;
+        final boolean retransmission = seq_.isRetransmission(seq);
         // Only new data is timed: the ACK of a retransmission can't say which copy arrived
         // (Karn's algorithm, RFC 6298 3).
         if (!retransmission) {
@@ -387,13 +362,7 @@ final class TcpSender {
         // Straight from the send buffer into the packet: no intermediate copy.
         segments_.sendData(seq, length,
                 (packet, offset) -> sendBuffer_.getBytes(offsetFromUna, packet, offset, length));
-        if (seqGt(seq + length, sndNxt_)) {
-            sndNxt_ = seq + length;
-        }
-
-        if (seqGt(seq + length, sndMax_)) {
-            sndMax_ = seq + length;
-        }
+        seq_.sentTo(seq + length);
 
         return retransmission;
     }
@@ -404,18 +373,18 @@ final class TcpSender {
         if (buffered > 0) {
             final byte[] payload = new byte[Math.min(mss_, buffered)];
             sendBuffer_.getBytes(0, payload, 0, payload.length);
-            segments_.send(sndUna_, TcpSegment.ACK | TcpSegment.PSH, payload);
+            segments_.send(seq_.una(), TcpSegment.ACK | TcpSegment.PSH, payload);
             segmentsSent_++;
             segmentsRetransmitted_++;
 
             meter_.segments(1, 1);
-        } else if (finSent_ && !finAcked_) {
-            segments_.send(finSeq_, TcpSegment.FIN | TcpSegment.ACK, new byte[0]);
+        } else if (seq_.isFinSent() && !seq_.isFinAcked()) {
+            segments_.send(seq_.finSeq(), TcpSegment.FIN | TcpSegment.ACK, new byte[0]);
         }
     }
 
     private void onRetransmitTimeout() {
-        if (flow_.isClosed() || sndNxt_ == sndUna_) {
+        if (flow_.isClosed() || !seq_.hasInFlight()) {
             return;
         }
 
@@ -435,48 +404,15 @@ final class TcpSender {
 
         // Go back to the oldest unacknowledged byte and resend one segment from there; the
         // window then reopens as ACKs arrive (RFC 6298 5.4, RFC 5681 3.1). A FIN that was
-        // outstanding is resent after the data, at the same sequence number.
-        congestion_.onTimeout(sndNxt_ - sndUna_, mss_);
+        // outstanding is resent after the data, at the same sequence number. A zero window's
+        // probes aren't loss: the client is slow, not its link.
+        if (clientWindow_ > 0) {
+            congestion_.onTimeout(seq_.inFlight(), mss_);
+        }
+
         timer_.stopTiming();
-        sndNxt_ = sndUna_;
-        finSent_ = false;
+        seq_.rewind();
         trySend();
-    }
-
-    /**
-     * The highest sequence number sent so far, data or FIN: sndNxt_ moves back when a timeout
-     * rewinds it, sndMax_ and the FIN do not.
-     */
-    private int highestSent() {
-        int highest = seqGt(sndMax_, sndNxt_) ? sndMax_ : sndNxt_;
-        if (finEverSent_ && seqGt(finSeq_ + 1, highest)) {
-            highest = finSeq_ + 1;
-        }
-
-        return highest;
-    }
-
-    /**
-     * Sends again once the pacer has credit for a segment: in a millisecond or more, the event
-     * loop's timer resolution.
-     */
-    private void schedulePacing() {
-        if (pacingTimer_ != null) {
-            return;
-        }
-
-        final long delayMillis = Math.max(1L, (pacer_.delayNanos(mss_) + NANOS_PER_MILLI - 1) / NANOS_PER_MILLI);
-        pacingTimer_ = stack_.schedule(delayMillis, () -> {
-            pacingTimer_ = null;
-            trySend();
-        });
-    }
-
-    private void cancelPacing() {
-        if (pacingTimer_ != null) {
-            pacingTimer_.cancel();
-            pacingTimer_ = null;
-        }
     }
 
     private void roundTrip(
@@ -484,12 +420,6 @@ final class TcpSender {
         final long micros = (stack_.nanoTime() - sentNanos) / NANOS_PER_MICRO;
         timer_.roundTrip(micros);
         meter_.roundTrip(micros);
-    }
-
-    private static boolean seqGt(
-            final int a,
-            final int b) {
-        return a - b > 0;
     }
 
 }

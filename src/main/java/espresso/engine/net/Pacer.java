@@ -26,6 +26,8 @@
 
 package espresso.engine.net;
 
+import espresso.engine.loop.Scheduler.Cancellable;
+
 /**
  * Paces a TCP sender toward its client, as Linux does: rather than send a whole congestion
  * window at once, at the server's line rate, it spreads the window over the round trip. A burst
@@ -36,7 +38,8 @@ package espresso.engine.net;
  * can still double each round trip) and 1.2 in congestion avoidance. Credit accrues at that rate
  * up to {@link #QUANTUM_NANOS} of data (at least {@link #MIN_BURST_SEGMENTS} segments): a sender
  * woken late by its timer still sends at the rate, in bursts of at most that much. Before the
- * first round-trip sample there is no rate, and the initial window goes unpaced.
+ * first round-trip sample there is no rate, and the initial window goes unpaced. A sender out of
+ * credit asks to be woken once it has some again ({@link #resumeWhenDue}).
  *
  * <p>Confined to its flow's event loop.
  */
@@ -53,11 +56,13 @@ final class Pacer {
     private static final double SLOW_START_GAIN = 2.0;
     private static final double CONGESTION_AVOIDANCE_GAIN = 1.2;
     private static final double NANOS_PER_MICRO = 1_000.0;
+    private static final long NANOS_PER_MILLI = 1_000_000L;
     private static final long NEVER = Long.MIN_VALUE;
 
     private double rate_;
     private double credit_;
     private long stampNanos_;
+    private Cancellable timer_;
 
     /* package */ Pacer() {
         stampNanos_ = NEVER;
@@ -109,6 +114,36 @@ final class Pacer {
         }
 
         return (long) Math.ceil((mss - credit_) / rate_);
+    }
+
+    /**
+     * Runs {@code resume} on {@code stack}'s loop once there is credit for a segment of {@code mss}
+     * bytes: in a millisecond or more, the event loop's timer resolution. Does nothing while a
+     * wake-up is already due.
+     */
+    /* package */ void resumeWhenDue(
+            final FlowManager stack,
+            final int mss,
+            final Runnable resume) {
+        if (timer_ != null) {
+            return;
+        }
+
+        final long delayMillis = Math.max(1L, (delayNanos(mss) + NANOS_PER_MILLI - 1) / NANOS_PER_MILLI);
+        timer_ = stack.schedule(delayMillis, () -> {
+            timer_ = null;
+            resume.run();
+        });
+    }
+
+    /**
+     * Cancels a wake-up that is due, if any.
+     */
+    /* package */ void cancel() {
+        if (timer_ != null) {
+            timer_.cancel();
+            timer_ = null;
+        }
     }
 
 }

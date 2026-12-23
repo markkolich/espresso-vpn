@@ -130,7 +130,7 @@ abstract class AbstractTestIkeInitiator extends AbstractTestIkePeer {
         return ppkUsed_;
     }
 
-    /* package */ int getVirtualIp() {
+    public int getVirtualIp() {
         return virtualIp_;
     }
 
@@ -349,7 +349,7 @@ abstract class AbstractTestIkeInitiator extends AbstractTestIkePeer {
         return request(ExchangeType.INFORMATIONAL, payloads);
     }
 
-    /* package */ void disconnect() throws IOException {
+    public void disconnect() throws IOException {
         request(ExchangeType.INFORMATIONAL, ImmutableList.of(Payload.of(PayloadType.DELETE,
                 new DeletePayload(SaPayload.PROTOCOL_IKE, ImmutableList.of()).encode())));
     }

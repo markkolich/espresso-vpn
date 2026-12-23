@@ -26,15 +26,7 @@
 
 package espresso.engine.net;
 
-import espresso.engine.loop.BatchedFlush;
 import io.netty.buffer.ByteBuf;
-import io.netty.channel.Channel;
-import io.netty.channel.ChannelException;
-import io.netty.channel.ChannelFuture;
-import io.netty.channel.ChannelHandlerContext;
-import io.netty.channel.ChannelInboundHandlerAdapter;
-import io.netty.channel.ChannelOption;
-import io.netty.channel.socket.ChannelInputShutdownEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -45,8 +37,9 @@ import java.net.InetSocketAddress;
  * One TCP connection from a VPN client, terminated in userspace and relayed over an ordinary
  * socket from the server ("slirp" style): the client's handshake is answered only once the
  * upstream connect succeeds, bytes are relayed both ways, and each side's FIN is passed on. Its
- * {@link TcpReceiver} takes the client's data to the socket, and its {@link TcpSender} sends the
- * server's to the client, in segments built by {@link ClientSegments}.
+ * {@link TcpUpstream} is the socket to the server, its {@link TcpReceiver} takes the client's data
+ * to it, and its {@link TcpSender} sends the server's to the client, in segments built by
+ * {@link ClientSegments}.
  *
  * <p>What it measures goes to its client's {@link NetStack.Meter}: its round-trip samples, the
  * handshake's and those RFC 6298 times for the RTO, as the device's latency (the time from a
@@ -78,7 +71,6 @@ final class TcpFlow implements BufferBudget.Waiter {
     /* package */ static final int WRITE_OVERHEAD = 256;
 
     private static final long CLOSED_LINGER_MILLIS = 10_000L;
-    private static final long NANOS_PER_MICRO = 1_000L;
 
     private enum State {
         CONNECTING,
@@ -90,7 +82,6 @@ final class TcpFlow implements BufferBudget.Waiter {
     private final FlowManager stack_;
     private final FlowKey key_;
     private final BufferBudget.Device device_;
-    private final InetSocketAddress upstream_;
     private final NetStack.Meter meter_;
     // Whether the upstream connect's time is a round trip to the internet.
     private final boolean timeConnect_;
@@ -98,19 +89,14 @@ final class TcpFlow implements BufferBudget.Waiter {
     private final TcpReceiver receiver_;
     private final ClientSegments segments_;
     private final TcpSender sender_;
+    private final TcpUpstream upstream_;
 
     private State state_;
-    private Channel channel_;
-    private BatchedFlush writer_;
-    private boolean readPending_;
-    private boolean upstreamEof_;
-
     private long lastActivity_;
 
     // For the live connections view.
     private final long openedAt_;
     private long bytesToClient_;
-    private long connectMicros_;
 
     /* package */ TcpFlow(
             final FlowManager stack,
@@ -121,18 +107,17 @@ final class TcpFlow implements BufferBudget.Waiter {
             final NetStack.Meter meter,
             final boolean timeConnect) {
         state_ = State.CONNECTING;
-        connectMicros_ = -1L;
 
         stack_ = stack;
         key_ = key;
         device_ = device;
         sendBuffer_ = new SendBuffer(stack.getBufferBudget(), device, MAX_SEND_BUFFER);
-        upstream_ = upstream;
         meter_ = meter;
         timeConnect_ = timeConnect;
         receiver_ = new TcpReceiver(stack, device, syn);
         segments_ = new ClientSegments(stack, key, receiver_);
         sender_ = new TcpSender(this, segments_, stack, key, sendBuffer_, meter, syn);
+        upstream_ = new TcpUpstream(this, stack, key, upstream, sendBuffer_);
         lastActivity_ = stack.now();
         openedAt_ = lastActivity_;
     }
@@ -164,7 +149,7 @@ final class TcpFlow implements BufferBudget.Waiter {
     }
 
     /* package */ boolean isHalfClosed() {
-        return receiver_.isFinReceived() || upstreamEof_;
+        return receiver_.isFinReceived() || upstream_.isEof();
     }
 
     /* package */ boolean isSynReceived() {
@@ -183,45 +168,86 @@ final class TcpFlow implements BufferBudget.Waiter {
      * Whether the server has sent its FIN, or the upstream socket is gone.
      */
     /* package */ boolean isUpstreamEof() {
-        return upstreamEof_;
+        return upstream_.isEof();
     }
 
     /* package */ void connect() {
-        final long started = stack_.nanoTime();
-        final ChannelFuture future = stack_.tcpBootstrap(new UpstreamHandler(), this::readAllowance)
-                .connect(upstream_);
-        channel_ = future.channel();
-        writer_ = new BatchedFlush(channel_);
-        receiver_.attach(channel_, writer_);
-        stack_.onLoop(future, f -> {
-            if (state_ == State.CLOSED) {
-                // Not a socket that was never created: closing Netty's stand-in for one throws.
-                if (channel_.isOpen()) {
-                    channel_.close();
-                }
-            } else if (f.isSuccess()) {
-                connectMicros_ = (stack_.nanoTime() - started) / NANOS_PER_MICRO;
-                if (timeConnect_) {
-                    meter_.internetRoundTrip(connectMicros_);
-                }
+        upstream_.connect(receiver_);
+    }
 
-                state_ = State.SYN_RECEIVED;
-                sender_.sendSynAck();
-                sender_.armRetransmitTimer();
-            } else {
-                LOG.debug("{}: connect to {} failed: {}", key_, upstream_, f.cause().getMessage());
-                // Refuse the client's connection, as the server would have.
-                segments_.send(0, TcpSegment.RST | TcpSegment.ACK, new byte[0]);
-                close(false);
-            }
-        });
+    /**
+     * The upstream connect succeeded, in {@code connectMicros}: answer the client's SYN.
+     */
+    /* package */ void onConnected(
+            final long connectMicros) {
+        if (timeConnect_) {
+            meter_.internetRoundTrip(connectMicros);
+        }
+
+        state_ = State.SYN_RECEIVED;
+        sender_.sendSynAck();
+        sender_.armRetransmitTimer();
+    }
+
+    /**
+     * The upstream connect failed: refuse the client's connection, as the server would have.
+     */
+    /* package */ void onConnectFailed() {
+        segments_.send(0, TcpSegment.RST | TcpSegment.ACK, new byte[0]);
+        close(false);
+    }
+
+    /**
+     * Data from the server, for the client.
+     */
+    /* package */ void onUpstreamData(
+            final ByteBuf data) {
+        if (state_ == State.CLOSED) {
+            return;
+        }
+
+        final int length = data.readableBytes();
+        if (!sendBuffer_.write(data)) {
+            // The server closed, leaving more than the drain allowance holds: cut short.
+            LOG.debug("{}: what the server left on close can't be held; aborting", key_);
+            abort();
+            return;
+        }
+
+        bytesToClient_ += length;
+        lastActivity_ = stack_.now();
+    }
+
+    /**
+     * The end of one read from the server: send what it brought, and pull the next.
+     */
+    /* package */ void onUpstreamReadComplete() {
+        sender_.trySend();
+        upstream_.requestRead();
+    }
+
+    /**
+     * The upstream socket takes writes again, so our window to the client reopened: tell it.
+     */
+    /* package */ void onUpstreamWritable() {
+        if (state_ == State.ESTABLISHED) {
+            sender_.sendAck();
+        }
+    }
+
+    /**
+     * The server sent its FIN, or the socket is gone: pass the FIN on after the server's data.
+     */
+    /* package */ void onUpstreamEof() {
+        sender_.trySend();
     }
 
     /* package */ void onSegment(
             final TcpSegment segment) {
         lastActivity_ = stack_.now();
         if (segment.has(TcpSegment.RST)) {
-            close(false);
+            // Reset upstream too: closed with a FIN, a socket with unsent data lingered an orphan.
+            close(true);
             return;
         }
 
@@ -280,7 +306,7 @@ final class TcpFlow implements BufferBudget.Waiter {
 
         return new NetStack.Connection("TCP", state, key_.clientPort(), key_.remoteIp(), key_.remotePort(),
                 host != null ? host : "", source, receiver_.getBytesFromClient(), bytesToClient_,
-                sender_.getLowestRttMicros(), connectMicros_, sender_.getSegmentsSent(),
+                sender_.getLowestRttMicros(), upstream_.getConnectMicros(), sender_.getSegmentsSent(),
                 sender_.getSegmentsRetransmitted(), now - openedAt_, now - lastActivity_);
     }
 
@@ -305,35 +331,19 @@ final class TcpFlow implements BufferBudget.Waiter {
     public void onBudgetAvailable() {
         if (state_ == State.ESTABLISHED) {
             sender_.sendAck();
-            requestRead();
+            upstream_.requestRead();
         }
     }
 
     /**
-     * Closes the flow and the upstream socket.
-     *
-     * <p>{@code resetUpstream}: true to abort the upstream connection rather than close it cleanly.
+     * Closes the flow and the upstream socket: with {@code resetUpstream}, aborts the upstream
+     * connection (RST) rather than closing it cleanly (FIN).
      */
     /* package */ void close(
             final boolean resetUpstream) {
         state_ = State.CLOSED;
         sender_.stop();
-        if (channel_ != null && channel_.isOpen()) {
-            if (resetUpstream) {
-                // SO_LINGER 0 makes close() send RST instead of FIN. Best effort: some systems
-                // refuse it on a socket that is already half closed.
-                try {
-                    channel_.config().setOption(ChannelOption.SO_LINGER, 0);
-                } catch (final ChannelException e) {
-                    LOG.debug("{}: could not set SO_LINGER: {}", key_, e.getMessage());
-                }
-            } else {
-                writer_.flushNow();
-            }
-
-            channel_.close();
-        }
-
+        upstream_.close(resetUpstream);
         sendBuffer_.release();
         stack_.removeTcp(this);
     }
@@ -354,43 +364,17 @@ final class TcpFlow implements BufferBudget.Waiter {
         if (state_ == State.SYN_RECEIVED) {
             if (sender_.onHandshakeAck(segment)) {
                 state_ = State.ESTABLISHED;
-                requestRead();
+                // Under epoll the server's data, and its FIN, may already be in: send them.
+                sender_.trySend();
+                upstream_.requestRead();
             }
 
             return;
         }
 
         if (sender_.onAck(segment)) {
-            requestRead();
+            upstream_.requestRead();
         }
-    }
-
-    private void requestRead() {
-        if (!wantsRead()) {
-            return;
-        }
-
-        if (sendBuffer_.allowance() <= 0L) {
-            // The send buffer is full, and this device, or every device together, holds as much as
-            // the stack allows: wait to be woken.
-            stack_.waitForBufferBudget(this);
-            return;
-        }
-
-        readPending_ = true;
-        channel_.read();
-    }
-
-    /**
-     * Whether to pull another read from the upstream socket: established, the server not done,
-     * no read pending, and room in the send buffer.
-     */
-    private boolean wantsRead() {
-        if (state_ != State.ESTABLISHED || upstreamEof_ || readPending_) {
-            return false;
-        }
-
-        return channel_.isActive() && sendBuffer_.readableBytes() < MAX_SEND_BUFFER;
     }
 
     private void maybeFinish() {
@@ -411,83 +395,9 @@ final class TcpFlow implements BufferBudget.Waiter {
             @Nullable final String resolvedName) {
         if (serverName != null) {
             return NetStack.Connection.FROM_TLS;
-        } else if (resolvedName != null) {
-            return NetStack.Connection.FROM_DNS;
         }
 
-        return "";
-    }
-
-    /**
-     * Receives from the upstream socket. Reads are pulled ({@code autoRead} is off) only while
-     * the send buffer has room, which is what applies the client's backpressure to the server.
-     */
-    private final class UpstreamHandler extends ChannelInboundHandlerAdapter {
-
-        @Override
-        public void channelRead(
-                final ChannelHandlerContext ctx,
-                final Object msg) {
-            final ByteBuf data = (ByteBuf) msg;
-            try {
-                if (state_ != State.CLOSED) {
-                    bytesToClient_ += data.readableBytes();
-                    sendBuffer_.write(data);
-                    lastActivity_ = stack_.now();
-                }
-            } finally {
-                data.release();
-            }
-        }
-
-        @Override
-        public void channelReadComplete(
-                final ChannelHandlerContext ctx) {
-            readPending_ = false;
-            sender_.trySend();
-            requestRead();
-        }
-
-        @Override
-        public void channelWritabilityChanged(
-                final ChannelHandlerContext ctx) {
-            if (ctx.channel().isWritable() && state_ == State.ESTABLISHED) {
-                // Our window reopened: tell the client.
-                sender_.sendAck();
-            }
-        }
-
-        @Override
-        public void userEventTriggered(
-                final ChannelHandlerContext ctx,
-                final Object event) {
-            if (event instanceof ChannelInputShutdownEvent) {
-                // The server sent FIN. Keep the socket open for whatever the client still
-                // sends, and pass the FIN on after the server's data.
-                upstreamEof_ = true;
-                readPending_ = false;
-                sender_.trySend();
-            }
-        }
-
-        @Override
-        public void channelInactive(
-                final ChannelHandlerContext ctx) {
-            upstreamEof_ = true;
-            readPending_ = false;
-            if (state_ == State.ESTABLISHED) {
-                sender_.trySend();
-            }
-        }
-
-        @Override
-        public void exceptionCaught(
-                final ChannelHandlerContext ctx,
-                final Throwable cause) {
-            LOG.debug("{}: upstream error: {}", key_, cause.getMessage());
-            abort();
-        }
-
+        return resolvedName != null ? NetStack.Connection.FROM_DNS : "";
     }
 
 }

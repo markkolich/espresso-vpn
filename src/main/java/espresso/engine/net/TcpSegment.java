@@ -110,6 +110,22 @@ public record TcpSegment(
     }
 
     /**
+     * Whether it carries neither data nor a FIN: a bare ACK, or a window update.
+     */
+    /* package */ boolean isBare() {
+        return payload.length == 0 && !has(FIN);
+    }
+
+    /**
+     * Whether sequence number {@code a} comes after {@code b}, modulo 2^32 (RFC 9293 3.4).
+     */
+    /* package */ static boolean seqGt(
+            final int a,
+            final int b) {
+        return a - b > 0;
+    }
+
+    /**
      * Parses the TCP segment in an IPv4 packet.
      *
      * <p>Returns the segment, or null if it is malformed.

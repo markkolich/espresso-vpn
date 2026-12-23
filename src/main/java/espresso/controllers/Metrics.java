@@ -121,6 +121,12 @@ public final class Metrics extends AbstractController {
                 .counter("espresso_ike_cookies_sent_total", "COOKIE challenges sent under load.", s.cookiesSent())
                 .counter("espresso_ike_half_open_evicted_total",
                         "Half-open IKE SAs evicted to make room when every slot was taken.", s.halfOpenEvicted())
+                .counter("espresso_ike_half_open_refused_total",
+                        "IKE_SA_INIT requests refused: every half-open slot was taken by IKE SAs too young to evict.",
+                        s.halfOpenRefused())
+                .counter("espresso_ike_key_exchange_ceiling_refused_total",
+                        "IKE_SA_INIT requests refused: every key exchange allowed that second was spent.",
+                        s.keyExchangeCeilingRefused())
                 .counter("espresso_ike_unknown_spi_notifies_total",
                         "INVALID_IKE_SPI and INVALID_SPI hints sent for SAs Espresso doesn't know.",
                         s.unknownSpiNotifies())

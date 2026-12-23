@@ -276,6 +276,10 @@
                         <user.timezone>America/Los_Angeles</user.timezone>
                     </systemPropertyVariables>
                     <argLine>-Xshare:off -javaagent:${settings.localRepository}/org/mockito/mockito-core/${mockito-core.version}/mockito-core-${mockito-core.version}.jar</argLine>
+                    <!-- The performance tests run only with -Pperf, from perf/run.sh. -->
+                    <excludes>
+                        <exclude>**/*PerfTest.java</exclude>
+                    </excludes>
                 </configuration>
                 <executions>
                     <!--
@@ -491,6 +495,38 @@
         </resources>
 
     </build>
+
+    <profiles>
+        <!--
+            -Pperf: only the performance tests (*PerfTest), against the JARs in -Despresso.perf.jars.
+            perf/run.sh runs them in a Linux container; see there.
+        -->
+        <profile>
+            <id>perf</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <includes>
+                                <include>**/*PerfTest.java</include>
+                            </includes>
+                            <excludes combine.self="override" />
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <id>crypto-threads</id>
+                                <configuration>
+                                    <skip>true</skip>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 
     <!--
         kolich-build-config is a dependency of the Checkstyle, PMD, duplicate-finder and versions

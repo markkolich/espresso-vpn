@@ -230,6 +230,7 @@ public final class NetStack {
      * {@code dnsUpstream}: where DNS sent to the gateway is forwarded. {@code mss}: the TCP MSS
      * advertised to clients; sized so segments fit the tunnel MTU. {@code maxFlowsPerClient}: the
      * most TCP plus UDP flows one device may have open, across all of its virtual IPs.
+     * {@code maxTcpFlows}: the most TCP flows every device together may have open.
      * {@code connectTimeoutMillis}: how long an upstream TCP connect may take.
      * {@code tcpIdleTimeoutMillis}: how long an established TCP flow may be idle.
      * {@code udpIdleTimeoutMillis}: how long a UDP flow may be idle. {@code dnsIdleTimeoutMillis}:
@@ -247,6 +248,7 @@ public final class NetStack {
             InetSocketAddress dnsUpstream,
             int mss,
             int maxFlowsPerClient,
+            int maxTcpFlows,
             int connectTimeoutMillis,
             long tcpIdleTimeoutMillis,
             long udpIdleTimeoutMillis,

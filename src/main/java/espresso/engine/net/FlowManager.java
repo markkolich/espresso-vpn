@@ -69,6 +69,19 @@ final class FlowManager {
      */
     private static final int UPSTREAM_UDP_RECEIVE_BUFFER = 1024 * 1024;
 
+    /**
+     * The receive and send buffer each upstream TCP socket asks for, so the kernel memory behind a
+     * flow is bounded: left to Linux's autotuning, each could grow to {@code net.ipv4.tcp_rmem}'s
+     * or {@code tcp_wmem}'s maximum (several megabytes) while its client or server wasn't reading,
+     * outside the buffer budget, and one device's flows could take the kernel's TCP memory from
+     * every service on the host. A megabyte still lets one flow run at about 160 Mbit/s to or from
+     * a server 50 ms away (256 KiB held uploads to about 40). Linux counts double the request, so
+     * a flow stalled both ways holds about 4 MiB: {@code network.max-tcp-flows} bounds the total.
+     * Setting it turns autotuning off, so on Linux {@code net.core.rmem_max} and {@code wmem_max}
+     * must be at least this, or the socket gets less.
+     */
+    /* package */ static final int UPSTREAM_TCP_SOCKET_BUFFER = 1024 * 1024;
+
     private static final long REAP_INTERVAL_MILLIS = 15_000L;
 
     private final NettyLoop loop_;
@@ -108,7 +121,7 @@ final class FlowManager {
         destinations_ = destinations;
         hostnames_ = hostnames;
         budget_ = new BufferBudget(settings.maxBufferedBytes(), settings.maxBufferedBytesPerDevice(),
-                settings.maxFlowsPerClient());
+                settings.maxFlowsPerClient(), settings.maxTcpFlows());
     }
 
     /* package */ void start() {
@@ -313,6 +326,8 @@ final class FlowManager {
                 .option(ChannelOption.ALLOW_HALF_CLOSURE, true)
                 .option(ChannelOption.TCP_NODELAY, true)
                 .option(ChannelOption.SO_KEEPALIVE, true)
+                .option(ChannelOption.SO_RCVBUF, UPSTREAM_TCP_SOCKET_BUFFER)
+                .option(ChannelOption.SO_SNDBUF, UPSTREAM_TCP_SOCKET_BUFFER)
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, settings_.connectTimeoutMillis())
                 .option(ChannelOption.WRITE_BUFFER_WATER_MARK,
                         new WriteBufferWaterMark(UPSTREAM_LOW_WATER_MARK, UPSTREAM_HIGH_WATER_MARK))
@@ -335,7 +350,7 @@ final class FlowManager {
         budget_.forget(flow.getDevice(), flow);
         if (tcp_.remove(flow.getKey(), flow)) {
             flow.getMeter().closed();
-            budget_.closeFlow(flow.getDevice());
+            budget_.closeFlow(flow.getDevice(), true);
             stats_.setTcpFlows(tcp_.size());
         }
     }
@@ -343,7 +358,7 @@ final class FlowManager {
     /* package */ void removeUdp(
             final UdpFlow flow) {
         if (udp_.remove(flow.getKey(), flow)) {
-            budget_.closeFlow(flow.getDevice());
+            budget_.closeFlow(flow.getDevice(), false);
             stats_.setUdpFlows(udp_.size());
         }
     }

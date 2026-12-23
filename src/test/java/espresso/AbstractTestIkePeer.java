@@ -78,7 +78,7 @@ abstract class AbstractTestIkePeer implements AutoCloseable {
         return socket_.getLocalPort();
     }
 
-    /* package */ void setTimeout(
+    public void setTimeout(
             final int timeoutMillis) throws IOException {
         socket_.setSoTimeout(timeoutMillis);
     }

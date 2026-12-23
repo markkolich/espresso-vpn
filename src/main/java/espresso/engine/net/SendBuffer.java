@@ -26,7 +26,10 @@
 
 package espresso.engine.net;
 
+import com.google.common.collect.Queues;
 import io.netty.buffer.ByteBuf;
+
+import java.util.Deque;
 
 /**
  * A TCP flow's data from the server, held until the client acknowledges it, and charged against
@@ -48,6 +51,12 @@ import io.netty.buffer.ByteBuf;
  * so a download that fills and drains it doesn't reallocate on every ACK; {@link #trim()}, from
  * the stack's periodic reaper, takes it below the floor, and frees it once empty.
  *
+ * <p>Past the ring, the overflow: what epoll reads after a server's FIN, whatever the budget, kept
+ * as the chunks it came in, after the ring's data, and counted against the budget's drain
+ * allowance ({@link BufferBudget#reserveDrained}). The ring used to double to take it in, charged
+ * against the budget: a flow overshot its limit and its device's share by up to the ring's size,
+ * and a device whose servers closed many flows at once stalled every other device's downloads.
+ *
  * <p>Confined to the event loop.
  */
 final class SendBuffer {
@@ -59,9 +68,23 @@ final class SendBuffer {
 
     private static final byte[] EMPTY = new byte[0];
 
+    /**
+     * What each overflow chunk is charged beyond its bytes: its array's header and its place in the
+     * queue, so many small reads can't hold more heap than they are charged for.
+     */
+    /* package */ static final int CHUNK_OVERHEAD = 32;
+
     private final BufferBudget budget_;
     private final BufferBudget.Device device_;
     private final int maxBytes_;
+
+    // The data after the ring's, in the order it came, and where the first chunk's unacknowledged
+    // bytes start; how many there are in all.
+    private final Deque<byte[]> overflow_;
+    private int overflowHead_;
+    private int overflowSize_;
+    // What the overflow is charged against the drain allowance: its bytes, and each chunk's overhead.
+    private long overflowCharged_;
 
     private byte[] array_;
     // Where the first unacknowledged byte is, and how many there are from there, wrapping around.
@@ -79,6 +102,7 @@ final class SendBuffer {
             final BufferBudget budget,
             final BufferBudget.Device device,
             final int maxBytes) {
+        overflow_ = Queues.newArrayDeque();
         array_ = EMPTY;
 
         budget_ = budget;
@@ -87,17 +111,24 @@ final class SendBuffer {
     }
 
     /**
-     * The data not yet acknowledged.
+     * The data not yet acknowledged, in the ring and past it.
      */
     /* package */ int readableBytes() {
-        return size_;
+        return size_ + overflowSize_;
     }
 
     /**
-     * What the buffer is charged against the budget, which is its capacity.
+     * What the ring is charged against the budget, which is its capacity.
      */
     /* package */ int capacity() {
         return array_.length;
+    }
+
+    /**
+     * The data held past the ring, charged against the budget's drain allowance. For tests.
+     */
+    /* package */ int overflowBytes() {
+        return overflowSize_;
     }
 
     /**
@@ -113,37 +144,50 @@ final class SendBuffer {
      * limit.
      */
     /* package */ long allowance() {
-        return Math.min(maxBytes_, grownCapacity()) - size_;
+        return Math.min(maxBytes_, grownCapacity()) - readableBytes();
     }
 
     /**
-     * Copies unacknowledged data out, from {@code offset} bytes past the first.
+     * Copies unacknowledged data out, from {@code offset} bytes past the first: from the ring, then
+     * the overflow.
      */
     /* package */ void getBytes(
             final int offset,
             final byte[] destination,
             final int destinationOffset,
             final int length) {
-        if (length == 0) {
-            return;
+        final int fromRing = Math.max(0, Math.min(length, size_ - offset));
+        if (fromRing > 0) {
+            final int start = (head_ + offset) % array_.length;
+            final int first = Math.min(fromRing, array_.length - start);
+            System.arraycopy(array_, start, destination, destinationOffset, first);
+            System.arraycopy(array_, 0, destination, destinationOffset + first, fromRing - first);
         }
 
-        final int start = (head_ + offset) % array_.length;
-        final int first = Math.min(length, array_.length - start);
-        System.arraycopy(array_, start, destination, destinationOffset, first);
-        System.arraycopy(array_, 0, destination, destinationOffset + first, length - first);
+        if (fromRing < length) {
+            getOverflowBytes(Math.max(0, offset - size_), destination, destinationOffset + fromRing,
+                    length - fromRing);
+        }
     }
 
     /**
      * Takes in what was read from the server: no more than {@link #allowance()}, but for a pull that
      * lost a race for the budget (a byte past it, taken in exactly) and epoll draining a socket the
-     * server closed (doubled for).
+     * server closed (into the overflow, past what the ring has room for).
+     *
+     * <p>Returns false, taking in nothing, if a drain is past the budget's drain allowance: the
+     * flow must then be aborted, since the data can't be held.
      */
-    /* package */ void write(
+    /* package */ boolean write(
             final ByteBuf data) {
         final int incoming = data.readableBytes();
         if (incoming == 0) {
-            return;
+            return true;
+        }
+
+        if (overflowSize_ > 0) {
+            // Once there is overflow, everything after it goes there too, in order.
+            return overflow(data, incoming);
         }
 
         if (size_ + incoming > array_.length) {
@@ -158,23 +202,20 @@ final class SendBuffer {
                 resize(size_ + incoming);
             } else {
                 // Further past it: epoll draining a socket the server closed, which it reads to the
-                // end whatever the budget. Doubled, not grown by what came in: grown a byte at a time,
-                // each byte copied the whole buffer, up to a megabyte, and kept the loop busy for
-                // minutes under fast.com.
-                resize((int) Math.max(size_ + incoming, 2L * array_.length));
+                // end whatever the budget. The ring takes what it has room for, the overflow the
+                // rest: never grown a byte at a time (each byte copied the whole buffer, up to a
+                // megabyte, and kept the loop busy for minutes under fast.com), nor doubled.
+                return fillThenOverflow(data, incoming);
             }
         }
 
-        final int tail = (head_ + size_) % array_.length;
-        final int first = Math.min(incoming, array_.length - tail);
-        data.readBytes(array_, tail, first);
-        data.readBytes(array_, 0, incoming - first);
-        size_ += incoming;
+        writeToRing(data, incoming);
+        return true;
     }
 
     /**
-     * Drops data the client acknowledged, and shrinks the buffer once it is at most a quarter full,
-     * not below {@link #FLOOR}.
+     * Drops data the client acknowledged, the ring's first and then the overflow's, and shrinks the
+     * ring once it is at most a quarter full, not below {@link #FLOOR}.
      */
     /* package */ void acknowledge(
             final int bytes) {
@@ -183,6 +224,10 @@ final class SendBuffer {
         head_ = size_ == 0 ? 0 : (head_ + acknowledged) % array_.length;
         if (4L * size_ <= array_.length && array_.length > FLOOR) {
             resize(Math.max(FLOOR, 2 * size_));
+        }
+
+        if (bytes > acknowledged) {
+            acknowledgeOverflow(bytes - acknowledged);
         }
     }
 
@@ -204,9 +249,14 @@ final class SendBuffer {
         if (!released_) {
             released_ = true;
             budget_.release(device_, array_.length);
+            budget_.releaseDrained(device_, overflowCharged_);
             array_ = EMPTY;
             head_ = 0;
             size_ = 0;
+            overflow_.clear();
+            overflowHead_ = 0;
+            overflowSize_ = 0;
+            overflowCharged_ = 0L;
         }
     }
 
@@ -225,6 +275,114 @@ final class SendBuffer {
         }
 
         return capacity < FLOOR ? (int) (capacity + left) : capacity;
+    }
+
+    /**
+     * A drain past the budget: fills what room the ring has, and keeps the rest in the overflow.
+     */
+    private boolean fillThenOverflow(
+            final ByteBuf data,
+            final int incoming) {
+        final int room = array_.length - size_;
+        final long charge = (long) incoming - room + CHUNK_OVERHEAD;
+        if (!budget_.reserveDrained(device_, charge)) {
+            return false;
+        }
+
+        writeToRing(data, room);
+        addOverflow(data, incoming - room, charge);
+
+        return true;
+    }
+
+    private boolean overflow(
+            final ByteBuf data,
+            final int incoming) {
+        final long charge = (long) incoming + CHUNK_OVERHEAD;
+        if (!budget_.reserveDrained(device_, charge)) {
+            return false;
+        }
+
+        addOverflow(data, incoming, charge);
+        return true;
+    }
+
+    /**
+     * Copies {@code length} bytes of {@code data} into the ring, which has room for them.
+     */
+    private void writeToRing(
+            final ByteBuf data,
+            final int length) {
+        if (length == 0) {
+            return;
+        }
+
+        final int tail = (head_ + size_) % array_.length;
+        final int first = Math.min(length, array_.length - tail);
+        data.readBytes(array_, tail, first);
+        data.readBytes(array_, 0, length - first);
+        size_ += length;
+    }
+
+    /**
+     * Copies {@code length} bytes of {@code data}, at least one, into a chunk of their own, already
+     * charged {@code charge}.
+     */
+    private void addOverflow(
+            final ByteBuf data,
+            final int length,
+            final long charge) {
+        final byte[] chunk = new byte[length];
+        data.readBytes(chunk);
+        overflow_.addLast(chunk);
+        overflowSize_ += length;
+        overflowCharged_ += charge;
+    }
+
+    private void getOverflowBytes(
+            final int offset,
+            final byte[] destination,
+            final int destinationOffset,
+            final int length) {
+        int skip = overflowHead_ + offset;
+        int copied = 0;
+        for (final byte[] chunk : overflow_) {
+            if (copied == length) {
+                return;
+            }
+
+            if (skip >= chunk.length) {
+                skip -= chunk.length;
+                continue;
+            }
+
+            final int take = Math.min(length - copied, chunk.length - skip);
+            System.arraycopy(chunk, skip, destination, destinationOffset + copied, take);
+            copied += take;
+            skip = 0;
+        }
+    }
+
+    private void acknowledgeOverflow(
+            final int bytes) {
+        final int acknowledged = Math.min(bytes, overflowSize_);
+        long released = acknowledged;
+        int left = acknowledged;
+        while (left > 0) {
+            final byte[] first = overflow_.peekFirst();
+            final int take = Math.min(left, first.length - overflowHead_);
+            overflowHead_ += take;
+            left -= take;
+            if (overflowHead_ == first.length) {
+                overflow_.removeFirst();
+                overflowHead_ = 0;
+                released += CHUNK_OVERHEAD;
+            }
+        }
+
+        overflowSize_ -= acknowledged;
+        overflowCharged_ -= released;
+        budget_.releaseDrained(device_, released);
     }
 
     /**

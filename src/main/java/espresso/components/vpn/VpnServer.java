@@ -406,6 +406,9 @@ public final class VpnServer implements CuracaoComponent {
      * {@code rekeysRefused}: CREATE_CHILD_SA requests refused because their device was rekeying too
      * often. {@code cookiesSent}: COOKIE challenges sent to IKE_SA_INIT requests under load.
      * {@code halfOpenEvicted}: half-open IKE SAs evicted to make room when every slot was taken.
+     * {@code halfOpenRefused}: IKE_SA_INIT requests refused because every half-open slot was taken
+     * by IKE SAs too young to evict. {@code keyExchangeCeilingRefused}: IKE_SA_INIT requests refused
+     * because every key exchange allowed that second was spent.
      * {@code unknownSpiNotifies}: INVALID_IKE_SPI and INVALID_SPI hints sent for SAs Espresso
      * doesn't know, e.g. to clients still connected from before a restart. {@code tcpFlows}: open
      * TCP flows. {@code udpFlows}: open UDP flows. {@code tcpFlowsOpened}: TCP flows opened since
@@ -435,6 +438,8 @@ public final class VpnServer implements CuracaoComponent {
             long rekeysRefused,
             long cookiesSent,
             long halfOpenEvicted,
+            long halfOpenRefused,
+            long keyExchangeCeilingRefused,
             long unknownSpiNotifies,
             int tcpFlows,
             int udpFlows,

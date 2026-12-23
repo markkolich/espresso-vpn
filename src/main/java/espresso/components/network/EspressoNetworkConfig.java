@@ -104,6 +104,7 @@ public final class EspressoNetworkConfig implements NetworkConfig {
     private final InetSocketAddress dnsUpstream_;
     private final int tcpMss_;
     private final int maxFlowsPerClient_;
+    private final int maxTcpFlows_;
     private final Duration connectTimeout_;
     private final Duration tcpIdleTimeout_;
     private final Duration udpIdleTimeout_;
@@ -139,6 +140,12 @@ public final class EspressoNetworkConfig implements NetworkConfig {
         }
 
         maxFlowsPerClient_ = config.getInt(MAX_FLOWS_PER_CLIENT_PROP);
+        maxTcpFlows_ = config.getInt(MAX_TCP_FLOWS_PROP);
+        if (maxFlowsPerClient_ < 1 || maxTcpFlows_ < 1) {
+            throw new EspressoException("'espresso.network.max-flows-per-client' and 'max-tcp-flows' must be at least"
+                    + " 1");
+        }
+
         connectTimeout_ = config.getDuration(CONNECT_TIMEOUT_PROP);
         tcpIdleTimeout_ = config.getDuration(TCP_IDLE_TIMEOUT_PROP);
         udpIdleTimeout_ = config.getDuration(UDP_IDLE_TIMEOUT_PROP);
@@ -280,6 +287,11 @@ public final class EspressoNetworkConfig implements NetworkConfig {
     @Override
     public int getMaxFlowsPerClient() {
         return maxFlowsPerClient_;
+    }
+
+    @Override
+    public int getMaxTcpFlows() {
+        return maxTcpFlows_;
     }
 
     @Override

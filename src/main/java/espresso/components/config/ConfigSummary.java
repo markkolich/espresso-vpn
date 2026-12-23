@@ -160,7 +160,7 @@ public final class ConfigSummary {
                         setting("ike.cookie-threshold", "COOKIEs past", ike.getCookieThreshold() + " half-open SAs"),
                         setting("ike.half-open-limit", "Half-open SAs, at most",
                                 String.valueOf(ike.getHalfOpenLimit())),
-                        setting("ike.half-open-per-address", "Half-open SAs per address",
+                        setting("ike.half-open-per-address", "Half-open SAs per network (/24 or /64)",
                                 String.valueOf(ike.getHalfOpenPerAddress())),
                         setting("ike.half-open-timeout", "Half-open SAs expire after", raw("ike.half-open-timeout")))),
                 new Section("Limits and timeouts", ImmutableList.of(
@@ -169,6 +169,8 @@ public final class ConfigSummary {
                                 network.isNativeTransport() ? "auto (epoll where available)" : "nio"),
                         setting("network.max-flows-per-client", "Flows per device, at most",
                                 String.valueOf(network.getMaxFlowsPerClient())),
+                        setting("network.max-tcp-flows", "TCP flows in all, at most",
+                                String.valueOf(network.getMaxTcpFlows())),
                         setting("network.max-buffered-bytes", "TCP buffer memory, at most",
                                 raw("network.max-buffered-bytes")),
                         setting("network.max-buffered-bytes-per-device", "TCP buffer memory per device, at most",

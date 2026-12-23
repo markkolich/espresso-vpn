@@ -32,6 +32,7 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Lists;
 import espresso.engine.ike.IkeMessage;
 import espresso.engine.ike.PayloadType;
+import espresso.engine.ike.sa.SaRegistry;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nullable;
@@ -44,13 +45,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * When every half-open slot is taken, a new client evicts the IKE SA that has waited longest for
  * IKE_AUTH instead of being refused. Refused, a handful of hosts that answer COOKIEs could hold
- * every slot, renewing each as it expired, and keep every device from connecting. Here there are
- * 4 slots, COOKIEs from 2 half-open, and no per-address limit to speak of, so one host can fill
- * them all.
+ * every slot, renewing each as it expired, and keep every device from connecting. But one younger
+ * than {@link SaRegistry#MIN_EVICTION_AGE_MILLIS} is never evicted: it may be a real client about to
+ * send IKE_AUTH, and evicting those let enough hosts lock every client out. The half-open limit must
+ * be more than the key exchanges allowed in that time, so some slot is always old enough. Here 1 key
+ * exchange a second (2 at most, COOKIE or not), so 7 slots; COOKIEs from 2 half-open, and no
+ * per-network limit to speak of, so one host can fill them all.
  */
 public final class HalfOpenEvictionEndToEndTest extends AbstractEndToEndTest {
 
-    private static final int SLOTS = 4;
+    private static final int SLOTS = 7;
+
+    /**
+     * Between holders: at most 2 in any second, the most key exchanges allowed in one.
+     */
+    private static final long HOLDER_SPACING_MILLIS = 600L;
 
     public HalfOpenEvictionEndToEndTest() {
         super("espresso-test.conf");
@@ -60,6 +69,7 @@ public final class HalfOpenEvictionEndToEndTest extends AbstractEndToEndTest {
     protected Map<String, String> systemProperties() {
         return ImmutableMap.of(
                 "espresso.ike.half-open-limit", String.valueOf(SLOTS),
+                "espresso.ike.key-exchange-rate", "1",
                 "espresso.ike.cookie-threshold", "2",
                 "espresso.ike.half-open-per-address", "100",
                 // Long enough that the holders' SAs don't expire on their own during the test.
@@ -76,17 +86,21 @@ public final class HalfOpenEvictionEndToEndTest extends AbstractEndToEndTest {
                 final TestIkeInitiator holder = new TestIkeInitiator(ikeAddress_, natTraversalAddress_);
                 holders.add(holder);
                 holder.initOnly();
+                Thread.sleep(HOLDER_SPACING_MILLIS);
             }
 
             assertEquals(SLOTS, stats().path("halfOpen").asInt());
             assertEquals(0L, stats().path("halfOpenEvicted").asLong());
 
+            Thread.sleep(SaRegistry.MIN_EVICTION_AGE_MILLIS + 100L);
             try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
                 final IkeMessage response = phone.connect("alice", "alice-test-key-0123456789abcdef");
                 assertTrue(response.first(PayloadType.AUTH).isPresent(), "a real client still connects");
 
                 assertEquals(1L, stats().path("halfOpenEvicted").asLong());
                 assertEquals("1", diagnosticsCounter("Half-open IKE SAs evicted"), "shown on the diagnostics page");
+                assertEquals(0L, stats().path("halfOpenRefused").asLong(), "nobody was refused");
+                assertEquals("0", diagnosticsCounter("Clients refused (half-open slots full)"));
                 final List<Integer> waiting = halfOpenPorts();
                 assertEquals(SLOTS - 1, waiting.size(), "the phone's SA is established, not half-open");
 

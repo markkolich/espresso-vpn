@@ -57,7 +57,7 @@ import java.util.function.UnaryOperator;
  * <p>It is built from Espresso's own codec and crypto, so it cannot catch a mistake both sides
  * share; interop against strongSwan and iOS covers that.
  */
-final class TestIkeInitiator extends AbstractTestIkeInitiator {
+public final class TestIkeInitiator extends AbstractTestIkeInitiator {
 
     /**
      * What Espresso's profiles pin.
@@ -85,7 +85,7 @@ final class TestIkeInitiator extends AbstractTestIkeInitiator {
     /* package */ static final ChildSuite CHACHA_CHILD_SUITE = new ChildSuite(EncryptionAlgorithm.CHACHA20_POLY1305,
             256, IntegrityAlgorithm.NONE, 0);
 
-    /* package */ TestIkeInitiator(
+    public TestIkeInitiator(
             final InetSocketAddress ikeAddress,
             final InetSocketAddress natTraversalAddress) throws IOException {
         this(ikeAddress, natTraversalAddress, PROFILE_SUITE, PROFILE_CHILD_SUITE);
@@ -198,7 +198,7 @@ final class TestIkeInitiator extends AbstractTestIkeInitiator {
      *
      * <p>Returns the IKE_AUTH response, decrypted.
      */
-    /* package */ IkeMessage connect(
+    public IkeMessage connect(
             final String identity,
             final String psk) throws IOException {
         return connect(identity, psk, true);

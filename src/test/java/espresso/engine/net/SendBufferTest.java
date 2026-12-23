@@ -34,6 +34,7 @@ import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public final class SendBufferTest {
@@ -46,7 +47,7 @@ public final class SendBufferTest {
     private final SendBuffer buffer_;
 
     public SendBufferTest() {
-        budget_ = new BufferBudget(32L * MAX, 16L * MAX, 1024);
+        budget_ = new BufferBudget(32L * MAX, 16L * MAX, 1024, 1024);
         device_ = budget_.device("alice");
         buffer_ = new SendBuffer(budget_, device_, MAX);
     }
@@ -125,7 +126,7 @@ public final class SendBufferTest {
      */
     @Test
     public void growsOnlyByDoublingWithinTheBudgetTest() {
-        final BufferBudget small = new BufferBudget(MAX, 300_000L, 1024);
+        final BufferBudget small = new BufferBudget(MAX, 300_000L, 1024, 1024);
         final BufferBudget.Device device = small.device("bob");
         final SendBuffer buffer = new SendBuffer(small, device, MAX);
         for (long allowance = buffer.allowance(); allowance > 0L; allowance = buffer.allowance()) {
@@ -147,7 +148,7 @@ public final class SendBufferTest {
      */
     @Test
     public void startsSmallerWhenTheBudgetIsAlmostUsedUpTest() {
-        final BufferBudget small = new BufferBudget(MAX, 100_000L, 1024);
+        final BufferBudget small = new BufferBudget(MAX, 100_000L, 1024, 1024);
         final BufferBudget.Device device = small.device("carol");
         small.reserve(device, 90_000L);
         final SendBuffer buffer = new SendBuffer(small, device, MAX);
@@ -248,9 +249,10 @@ public final class SendBufferTest {
     /**
      * Once a server's FIN arrives, epoll reads its socket to the end whatever the allowance, a byte
      * at a time with none left. Grown by each byte, the buffer copied itself whole for each, a
-     * megabyte per byte, which kept the loop busy for minutes under fast.com. Now the first byte past
-     * grows it by that byte (as for a race, below) and the rest double it, charged for it; it shrinks
-     * back once acknowledged.
+     * megabyte per byte, which kept the loop busy for minutes under fast.com; doubled instead, it
+     * overshot the device's share by up to a megabyte. Now the first byte past grows it by that
+     * byte (as for a race, below) and the rest wait in the overflow, charged to the drain allowance,
+     * not the budget: nothing is copied, and the ring stays as it was.
      */
     @Test
     public void bytesPastTheAllowanceCopyLittleTest() {
@@ -258,13 +260,15 @@ public final class SendBufferTest {
         assertEquals(0L, buffer_.allowance());
         final long copied = buffer_.bytesCopied();
         for (int i = 0; i < 1_000; i++) {
-            buffer_.write(Unpooled.wrappedBuffer(new byte[] {(byte) i}));
+            assertTrue(buffer_.write(Unpooled.wrappedBuffer(new byte[] {(byte) i})));
         }
 
         assertEquals(MAX + 1_000, buffer_.readableBytes());
-        assertTrue(buffer_.bytesCopied() - copied <= 2L * MAX + 1, "copied " + (buffer_.bytesCopied() - copied));
-        assertEquals(2 * (MAX + 1), buffer_.capacity(), "grown by a byte, then doubled");
-        assertEquals(buffer_.capacity(), device_.getBuffered(), "and charged for it");
+        assertTrue(buffer_.bytesCopied() - copied <= MAX + 1, "copied " + (buffer_.bytesCopied() - copied));
+        assertEquals(MAX + 1, buffer_.capacity(), "grown by a byte, not doubled");
+        assertEquals(999, buffer_.overflowBytes());
+        assertEquals(buffer_.capacity(), device_.getBuffered(), "the budget is charged for the ring alone");
+        assertEquals(999L * (1 + SendBuffer.CHUNK_OVERHEAD), budget_.getDrained(), "the drain for the rest");
         final byte[] tail = new byte[1_000];
         buffer_.getBytes(MAX, tail, 0, tail.length);
         for (int i = 0; i < tail.length; i++) {
@@ -273,6 +277,71 @@ public final class SendBufferTest {
 
         buffer_.acknowledge(MAX + 1_000);
         assertEquals(SendBuffer.FLOOR, buffer_.capacity());
+        assertEquals(0, buffer_.overflowBytes());
+        assertEquals(0L, budget_.getDrained());
+    }
+
+    /**
+     * A server that closed with more in the kernel than the drain allowance holds: the write past it
+     * is refused, taking nothing, so the flow can be aborted instead of overshooting.
+     */
+    @Test
+    public void drainPastItsAllowanceIsRefusedTest() {
+        fill(MAX);
+        final int half = 8 * MAX;
+        assertTrue(buffer_.write(Unpooled.wrappedBuffer(new byte[half - SendBuffer.CHUNK_OVERHEAD - 1])));
+        final long drained = budget_.getDrained();
+        final ByteBuf more = Unpooled.wrappedBuffer(new byte[READ]);
+        assertFalse(buffer_.write(more), "half the device's share is the most drained");
+        assertEquals(READ, more.readableBytes(), "and nothing was taken");
+        assertEquals(drained, budget_.getDrained());
+
+        buffer_.release();
+        assertEquals(0L, budget_.getBuffered());
+        assertEquals(0L, budget_.getDrained());
+    }
+
+    /**
+     * Data sent from the ring and the overflow together, and acknowledged partway into a chunk, comes
+     * out in order, and each chunk's charge is given back once it is all acknowledged.
+     */
+    @Test
+    public void readsAndAcknowledgesAcrossTheOverflowTest() {
+        final byte[] ring = new byte[MAX];
+        for (int i = 0; i < ring.length; i++) {
+            ring[i] = (byte) i;
+        }
+
+        int written = 0;
+        while (buffer_.allowance() > 0L) {
+            final int length = (int) Math.min(READ, buffer_.allowance());
+            buffer_.write(Unpooled.wrappedBuffer(ring, written, length));
+            written += length;
+        }
+
+        final byte[] past = new byte[3 * READ];
+        for (int i = 0; i < past.length; i++) {
+            past[i] = (byte) (written + i);
+        }
+
+        buffer_.write(Unpooled.wrappedBuffer(past, 0, READ));
+        buffer_.write(Unpooled.wrappedBuffer(past, READ, 2 * READ));
+        assertEquals(3 * READ, buffer_.overflowBytes());
+        final byte[] out = new byte[2 * READ];
+        buffer_.getBytes(written - READ, out, 0, out.length);
+        for (int i = 0; i < out.length; i++) {
+            assertEquals((byte) (written - READ + i), out[i], "byte " + i);
+        }
+
+        buffer_.acknowledge(written + READ / 2);
+        assertEquals(5 * READ / 2, buffer_.overflowBytes());
+        assertEquals(5L * READ / 2 + 2 * SendBuffer.CHUNK_OVERHEAD, budget_.getDrained(), "half the first chunk");
+        buffer_.acknowledge(READ / 2);
+        assertEquals(2L * READ + SendBuffer.CHUNK_OVERHEAD, budget_.getDrained(), "the first chunk is gone");
+
+        buffer_.getBytes(0, out, 0, out.length);
+        assertEquals(past[READ], out[0]);
+        assertEquals(past[3 * READ - 1], out[out.length - 1]);
     }
 
     /**

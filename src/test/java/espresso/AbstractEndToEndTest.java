@@ -64,7 +64,7 @@ public abstract class AbstractEndToEndTest {
     /**
      * The tunnel gateway: the first host address of the test pool.
      */
-    protected static final int GATEWAY = Ipv4.parse("10.77.0.1");
+    public static final int GATEWAY = Ipv4.parse("10.77.0.1");
 
     protected static final ObjectMapper MAPPER = new ObjectMapper();
     protected static final HttpClient HTTP = HttpClient.newHttpClient();
@@ -72,7 +72,7 @@ public abstract class AbstractEndToEndTest {
     /**
      * The {@code Authorization} header that logs in as the test configuration's user.
      */
-    protected static final String AUTHORIZATION = basic("foobar", "foobar-test-password");
+    public static final String AUTHORIZATION = basic("foobar", "foobar-test-password");
 
     private final String configResource_;
 
@@ -178,7 +178,7 @@ public abstract class AbstractEndToEndTest {
 
     // Tunnel helpers
 
-    protected static byte[] ping(
+    public static byte[] ping(
             final TestIkeInitiator phone,
             final int sequence) throws IOException {
         phone.sendPacket(echoRequest(phone, sequence));

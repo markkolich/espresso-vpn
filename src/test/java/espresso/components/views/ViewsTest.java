@@ -47,8 +47,13 @@ public final class ViewsTest {
         assertEquals("74.3", tiles.get(0).value());
         assertEquals("Mbit/s", tiles.get(0).unit());
         assertEquals("2.1", tiles.get(1).value());
+        assertEquals("Peak down", tiles.get(2).label());
         assertEquals("148.2", tiles.get(2).value());
-        assertEquals("down; 6.1 Mbit/s up", tiles.get(2).detail());
+        assertEquals("last 24 hours", tiles.get(2).detail());
+        assertEquals("Peak up", tiles.get(3).label());
+        assertEquals("6.1", tiles.get(3).value());
+        assertEquals("Mbit/s", tiles.get(3).unit());
+        assertEquals("last 24 hours", tiles.get(3).detail());
     }
 
     @Test

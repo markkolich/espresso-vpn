@@ -22,6 +22,18 @@ java -cp dist/espresso-vpn-0.1-runnable.jar tools/HashPassword.java   # bcrypt h
 cd src/main/webapp && PATH="$PWD/node:$PATH" npm run dev   # Vite dev server (HMR) on :5173
 ```
 
+Performance: `perf/run.sh [JAR ...]` measures built JARs in a Linux container (Docker, `--network none`,
+4 CPUs, 4 GiB), the first as the baseline: IKE logins a second, ping to the gateway, and download
+throughput for one device and for four at once (with no JARs, `dist/`'s). The test is
+`src/test/java/espresso/perf/ThroughputPerfTest` (with its `Perf*` helpers): each JAR runs as its own
+process with the service unit's JVM flags and `perf/espresso-perf.conf`, driven by the end-to-end
+tests' userspace IKE and TCP clients, after a warm-up pass and over two interleaved passes. Every build
+compiles and checks it, but surefire runs `*PerfTest` only with `-Pperf`, which `perf/run.sh` passes.
+`PERF_MAX_REGRESSION=0.25` fails the run if a later JAR is over 25% worse on a login or throughput
+metric (the pings only report); the report
+(`report.md`, `report.json`, each JAR's log) goes to `target/perf/`. Throughput varies about 5% from
+run to run, the ping 99th percentile about 20%: compare JARs within one run, never across runs.
+
 With the dev server running, start Espresso with `-Despresso.vite.dev-server=http://localhost:5173` and
 the pages load from it with hot module replacement.
 
@@ -58,7 +70,9 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   `recvmmsg`, 16 slots of `max-datagram-size` each: recvmmsg truncates what doesn't fit a slot.
   `EmbeddedChannel` runs pending tasks on every write, so test batching on a real loop
   (`BatchedFlushTest`, `DatagramBatcherTest`). macOS is always NIO: run the suite in a Linux
-  container to exercise epoll (`docker run ... maven:3.9-eclipse-temurin-25 mvn -o package`).
+  container to exercise epoll (`docker run ... maven:3.9-eclipse-temurin-25 mvn -o package`); always
+  `clean` there when the sources were copied in with their times kept (`rsync -a`, `cp -p`): an
+  older source than its class in `target/` isn't recompiled, and the run tests stale code.
 - `engine/` is the VPN itself, free of Curacao, Jetty and config (beyond `util/Logs` and the
   `EspressoException` base class); `components/` and `controllers/` wire it into the app.
 - `engine/ike/` is the IKE wire format, free of I/O: `IkeHeader`, `Payload` (generic chain),
@@ -69,15 +83,26 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   Child and IKE SAs, INFORMATIONAL incl. Delete and MOBIKE), `ProposalSelector`, `IkeKeys` (SKEYSEED /
   prf+), `IkeSa`, `ChildSa` (also the ESP packet format), `ReplayWindow`, `SaRegistry`.
 - `engine/crypto/` wraps JCA: `PacketCipher` (AES-GCM / AES-CBC+HMAC for both SK and ESP), `KeyExchange`
-  (MODP-2048 group 14, ECP 19/20/21, Curve25519), `PrfAlgorithm` (on kolich-security's `HmacSigner`).
+  (MODP-2048 group 14, ECP 19/20/21, Curve25519; `ProposalSelector` negotiates only 14, 19 and 31), `PrfAlgorithm` (on kolich-security's `HmacSigner`).
 - `engine/net/` is the userspace network stack: `NetStack` dispatches client IPv4 packets (`PacketDispatcher`, with
   `FlowManager` for the flow tables and `Destinations` for destination policy); `TcpFlow` terminates
-  each TCP connection and relays it over a Netty socket (backpressure via `AUTO_READ` off + write
-  water marks), pacing its window toward the client (`Pacer`, Linux's 2x/1.2x cwnd/srtt in 2 ms
-  bursts) and restarting it after idle (RFC 5681 4.1), so bursty flows don't flood Wi-Fi. ACKs are
-  bounded by the highest sequence ever sent (`TcpSender.highestSent()`), never `sndNxt_`, which a timeout rewinds:
+  each TCP connection (the state machine toward the device) and relays it over a Netty socket,
+  `TcpUpstream` (the connect, pulled reads, the close; its events come back as `TcpFlow.onUpstream*`;
+  backpressure via `AUTO_READ` off + write water marks). `TcpReceiver` takes the device's data to
+  it and `TcpSender` sends the server's to the device, its place in the sequence space in
+  `SendSequence` (una, nxt, highest sent, the FIN, `rewind()`), pacing its window toward the client
+  (`Pacer`, Linux's 2x/1.2x cwnd/srtt in 2 ms bursts, which also holds the wake-up timer) and
+  restarting it after idle (RFC 5681 4.1), so bursty flows don't flood Wi-Fi. Keep each of these
+  well under the 500-line limit: new TCP behaviour goes in the class it belongs to, or a new one. ACKs are
+  bounded by the highest sequence ever sent (`SendSequence.highestSent()`), never `nxt()`, which a timeout rewinds:
   the client may then acknowledge, at once, everything it held past the hole
-  (`LossyDownloadEndToEndTest`). Fast recovery is NewReno (RFC 6582); `UdpFlow` relays UDP; the pool's gateway address answers ping and forwards DNS. Each flow
+  (`LossyDownloadEndToEndTest`). A zero window is probed a byte at a time on the retransmission
+  timer, without shrinking cwnd (a slow client isn't loss); when the window reopens with a probe out,
+  `TcpSender.onAck` rewinds to `sndUna_` and drops the backoff: a client with a full buffer drops the
+  probe, and sending on past it left a hole that waited seconds for a backed-off timeout
+  (`ZeroWindowEndToEndTest`). Completing the handshake calls `trySend`: under epoll a server's data
+  and FIN can be read in SYN_RECEIVED, and nothing else would send them (`EarlyServerCloseEndToEndTest`,
+  epoll-only). `seqGt` lives in `TcpSegment`. Fast recovery is NewReno (RFC 6582); `UdpFlow` relays UDP; the pool's gateway address answers ping and forwards DNS. Each flow
   keeps its own counters for the device page's live connections (`NetStack.connections`): `TcpFlow`
   reads the TLS server name from its first bytes (`Sni`, buffering up to 8 KB: post-quantum ClientHellos
   span two segments), and DNS responses relayed from port 53 feed `Hostnames` (per client, LRU, from
@@ -168,12 +193,32 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   `HalfOpenPerAddressEndToEndTest`, `HalfOpenEvictionEndToEndTest`, `TunnelEndToEndTest`,
   `BufferBudgetEndToEndTest` or `DeviceLimitsEndToEndTest`: COOKIE challenges past
   `ike.cookie-threshold` half-open SAs (before any DH); past `ike.half-open-limit`, a new client (one
-  that passed every check, key exchange limits included) evicts the half-open SA waiting longest
-  instead of being refused, so a few hosts answering COOKIEs can't hold every slot (`SaRegistry`'s
-  half-open map is insertion ordered; evictions are counted on the diagnostics page); `ike.half-open-per-address`
-  half-open SAs per source IP, counted separately for requests that did and didn't answer a COOKIE (so
+  that passed every check, key exchange limits included) evicts a half-open SA instead of being
+  refused, so a few hosts answering COOKIEs can't hold every slot: `SaRegistry.evictableHalfOpen`
+  picks the longest waiting of the network holding the most, and never one younger than
+  `SaRegistry.MIN_EVICTION_AGE_MILLIS` (2 s), so a real client between IKE_SA_INIT and
+  IKE_AUTH keeps its slot; when every slot is that young the newcomer is refused before any DH
+  (evictions and refusals are counted on the diagnostics page). Source limits count per network
+  (`SourcePrefix`: /24 for IPv4, /64 for IPv6), not per address: `ike.half-open-per-address`
+  half-open SAs per network, counted separately for requests that did and didn't answer a COOKIE (so
   spoofing a victim's address can't lock it out; likewise only COOKIE-verified requests count toward
-  `key-exchange-rate-per-address`); at most 4 IKE SAs per client, enforced at IKE_AUTH
+  `key-exchange-rate-per-address`); `KeyExchangeLimiter` also caps all key exchanges at twice
+  `key-exchange-rate` a second, COOKIE or not, since many networks each within its allowance had no
+  limit together (and each DH runs on the event loop), each refused there counted apart
+  (`keyExchangeCeilingRefused`, `KeyExchangeCeilingEndToEndTest`). Past the ceiling a reserve of half
+  the rate a second is left for COOKIE-verified requests from a network granted no COOKIE-verified
+  key exchange in the last 10 s (`KeyExchangeLimiter.QUIET_MILLIS`): a storm from 8 or more networks
+  answering COOKIEs held the ceiling every second and kept every new device out; now each of its
+  networks takes one from the reserve per 10 s, so it needs ten times the reserve in networks.
+  Grants without a COOKIE never make a network recent (spoofable). `tryAcquire` returns an
+  `Outcome`; only loopback in tests, so the reserve is tested in `KeyExchangeLimiterTest` alone.
+  `ike.half-open-limit` must be more
+  than `KeyExchangeLimiter.mostWithin(key-exchange-rate, MIN_EVICTION_AGE_MILLIS)` (7.5x the rate, the
+  ceiling plus the reserve: windows start at a request and last a second, so 2 s touch at most 3), checked at load
+  (`EspressoIkeConfig.checkHalfOpenLimit`); smaller, a flood at the ceiling kept every slot younger
+  than 2 s and refused every new client. Default 256; `HalfOpenEvictionEndToEndTest` uses rate 1,
+  7 slots and holders 600 ms apart. `ProposalSelector` agrees only to DH groups
+  19, 31 and 14 (not ECP-384/521, several times costlier); at most 4 IKE SAs per client, enforced at IKE_AUTH
   *and* at IKE rekey (rekeyed SAs linger); 4 Child SAs per IKE SA; 10 CREATE_CHILD_SA requests per
   device at once, then one a minute (`RekeyLimiter`, before any Diffie-Hellman; `TEMPORARY_FAILURE`
   past it, counted on the diagnostics page; `RekeyLimitEndToEndTest`), since a rekey and a Delete of
@@ -190,12 +235,37 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   end in one read loop, in one task, whatever the allowance (`EpollRecvByteAllocatorHandle.continueReading`
   skips ours), with nothing else run on the loop until it is done. So `BudgetedRecvAllocator` reads the
   usual size once a loop goes on with nothing allowed (a pull with nothing allowed still reads a byte),
-  and `SendBuffer.write` grows by exactly a byte past the allowance (a pull that lost a race) but doubles
-  for anything further: a byte at a time, each copying the whole buffer, stalled the loop for minutes
-  under fast.com (`SendBufferTest.bytesPastTheAllowanceCopyLittle`,
+  and `SendBuffer.write` grows the ring by exactly a byte past the allowance (a pull that lost a race),
+  but puts anything further in an overflow of chunks after the ring, charged (bytes plus
+  `SendBuffer.CHUNK_OVERHEAD` each) to `BufferBudget`'s drain allowance, half the budget in all and per
+  device, never to the budget itself. Grown a byte at a time, each copying the whole buffer, the ring
+  stalled the loop for minutes under fast.com; doubled, it overshot the device's share by up to a
+  megabyte per flow, so a device whose servers all closed at once stalled every other device. A write
+  past the drain allowance returns false and `TcpFlow` aborts the flow (`SendBufferTest.bytesPastTheAllowanceCopyLittle`,
+  `drainPastItsAllowanceIsRefused`, `readsAndAcknowledgesAcrossTheOverflow`,
   `BudgetedRecvAllocatorTest.readLoopGoingOnWithNothingAllowedReadsTheUsualSize`,
-  `ServerCloseEndToEndTest`, which only fails under epoll: run it in the Linux container too).
+  `ServerCloseEndToEndTest`, which only fails under epoll: run it in the Linux container too). So the
+  heap holds at most 1.5x `max-buffered-bytes` of TCP data; `tools/espresso.service` runs with
+  `-XX:+ExitOnOutOfMemoryError` so a heap that runs out anyway restarts the service rather than
+  limping on, and `-XX:G1HeapRegionSize=4m`: with the default 1 MiB regions on a 256 MiB heap, a
+  ring of 512 KiB or more is a humongous allocation, taking whole regions (a 1 MiB + 1 byte ring
+  takes two), which roughly doubled what the budget's bytes cost in heap.
   A device is its identity: its limits, `max-flows-per-client` too, cover all of its IKE SAs' virtual IPs.
+  `network.max-tcp-flows` caps every device's TCP flows together (`BufferBudget.openFlow`; UDP flows
+  don't count: each DNS lookup is one, held 10 s), and each upstream TCP socket asks for a fixed 1 MiB
+  `SO_RCVBUF` and `SO_SNDBUF` (`FlowManager.UPSTREAM_TCP_SOCKET_BUFFER`):
+  left to Linux's autotuning, kernel socket memory, which the budget doesn't see, grew to
+  `tcp_rmem`'s maximum per socket, shared with every other service on the host. 1 MiB, not 256 KiB:
+  a fixed buffer turns autotuning off, and 256 KiB held one flow to about 40 Mbit/s at 50 ms RTT
+  (1 MiB: about 160). Linux needs `net.core.rmem_max`/`wmem_max` at least that, or the socket
+  gets less than autotuning would have given it. Linux counts double the request, so a flow whose
+  client stopped reading holds about 2 MiB of `tcp_mem`, which every service on the host shares:
+  the send buffer likewise for an upload whose server stopped reading. A 256 KiB send buffer was
+  tried and capped uploads at about 40 Mbit/s (fast.com, 2026-12-23), so both are 1 MiB and
+  `max-tcp-flows = 85` keeps every flow stalled both ways at once near 340 MiB, under `tcp_mem`'s
+  hard limit (about 353 MiB on a 4 GB host; 100 such flows were about 400). A device's RST resets the upstream connection too (`close(true)`): closed with a FIN, a
+  socket with unsent upload data lingered as a kernel orphan for about a minute, outside
+  `max-tcp-flows` (`ClientResetEndToEndTest`). Defaults: 256 flows per device, 85 TCP flows in all.
   Upstream reads are sized to what the flow may still buffer (`BudgetedRecvAllocator`; with `autoRead`
   off Netty reads one buffer per pull, which used to be up to 64 KiB past the budget), and each upstream
   write is charged `TcpFlow.WRITE_OVERHEAD` on top of its bytes.

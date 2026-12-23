@@ -174,20 +174,22 @@ public final class Views {
     }
 
     /**
-     * The overview's headline numbers: traffic down and up right now, and the 24-hour peak.
+     * The overview's headline numbers: traffic down and up right now, and the 24-hour peak of each.
      */
     /* package */ static List<Tile> tiles(
             final ThroughputMeter.Snapshot throughput) {
         final String window = "last " + ThroughputMeter.WINDOW_SECONDS + " seconds";
         final String[] down = Formats.bitRate(throughput.down());
         final String[] up = Formats.bitRate(throughput.up());
-        final String[] peak = Formats.bitRate(throughput.peakDown());
+        final String[] peakDown = Formats.bitRate(throughput.peakDown());
         final String[] peakUp = Formats.bitRate(throughput.peakUp());
+        final String day = "last 24 hours";
 
         return ImmutableList.of(
                 new Tile("Down now", down[0], down[1], window),
                 new Tile("Up now", up[0], up[1], window),
-                new Tile("Peak, 24 hours", peak[0], peak[1], "down; " + peakUp[0] + " " + peakUp[1] + " up"));
+                new Tile("Peak down", peakDown[0], peakDown[1], day),
+                new Tile("Peak up", peakUp[0], peakUp[1], day));
     }
 
     /**
@@ -322,6 +324,9 @@ public final class Views {
                 new Row("Virtual IPs in use", String.valueOf(s.addressesInUse())),
                 new Row("COOKIE challenges sent", String.valueOf(s.cookiesSent())),
                 new Row("Half-open IKE SAs evicted", String.valueOf(s.halfOpenEvicted())),
+                new Row("Clients refused (half-open slots full)", String.valueOf(s.halfOpenRefused())),
+                new Row("Clients refused (key exchanges per second used up)",
+                        String.valueOf(s.keyExchangeCeilingRefused())),
                 new Row("Unknown SPI notifications sent", String.valueOf(s.unknownSpiNotifies())),
                 new Row("TCP buffer memory", Formats.bytes(s.bufferedBytes())),
                 new Row("IKE SAs established", String.valueOf(s.ikeSasEstablished())),

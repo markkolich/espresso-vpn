@@ -36,8 +36,15 @@ import java.util.Set;
 
 /**
  * What the network stack may hold: TCP buffer memory in both directions, in all and per device,
- * and each device's open flows. A device is everything one identity has connected: with up to 4
- * IKE SAs it can have 4 virtual IPs, and its limits cover them together.
+ * open flows per device, and open TCP flows in all. A device is everything one identity has connected: with
+ * up to 4 IKE SAs it can have 4 virtual IPs, and its limits cover them together.
+ *
+ * <p>Data epoll reads after a server's FIN, whatever the budget (see {@link SendBuffer#write}), is
+ * counted apart, against a drain allowance of its own, half the budget, in all and per device.
+ * Counted against the budget, a device that had many servers close at once took far more than its
+ * share, and every other device's downloads stalled until those flows were gone. Past the drain
+ * allowance, the flow is aborted instead. So the heap holds at most one and a half times the
+ * budget.
  *
  * <p>A TCP flow that finds no budget left waits for it ({@link #await}): on its device's share
  * if that is what ran out, else on the total. Each is woken once a quarter of the limit it waited
@@ -51,9 +58,12 @@ final class BufferBudget {
     private final long total_;
     private final long perDevice_;
     private final int maxFlowsPerDevice_;
+    private final int maxTcpFlows_;
     private final Map<String, Device> devices_;
     private final Set<Waiter> waiting_;
     private long buffered_;
+    private long drained_;
+    private int tcpFlows_;
 
     /**
      * Something paused until there is budget again: a TCP flow's upstream reads.
@@ -72,6 +82,7 @@ final class BufferBudget {
         private final String name_;
         private final Set<Waiter> waiting_;
         private long buffered_;
+        private long drained_;
         private int flows_;
 
         private Device(
@@ -100,18 +111,22 @@ final class BufferBudget {
      *
      * <p>{@code total}: the most TCP data held for every device together. {@code perDevice}: the
      * most held for one device; no more than {@code total} applies. {@code maxFlowsPerDevice}: the
-     * most TCP plus UDP flows one device may have open.
+     * most TCP plus UDP flows one device may have open. {@code maxTcpFlows}: the most TCP flows every
+     * device together may have open: each upstream TCP socket can hold kernel memory the budget
+     * doesn't see, shared with every other service on the host.
      */
     /* package */ BufferBudget(
             final long total,
             final long perDevice,
-            final int maxFlowsPerDevice) {
+            final int maxFlowsPerDevice,
+            final int maxTcpFlows) {
         devices_ = Maps.newHashMap();
         waiting_ = Sets.newLinkedHashSet();
 
         total_ = total;
         perDevice_ = Math.min(perDevice, total);
         maxFlowsPerDevice_ = maxFlowsPerDevice;
+        maxTcpFlows_ = maxTcpFlows;
     }
 
     /**
@@ -123,27 +138,44 @@ final class BufferBudget {
     }
 
     /**
-     * Counts a new flow for a device, unless it is at its limit.
+     * Counts a new flow for a device, unless it is at its limit, or, for {@code tcp}, every device
+     * together has as many TCP flows open as it may.
      *
-     * <p>Returns false if the device already has as many flows open as it may.
+     * <p>Returns false if the flow may not open.
      */
     /* package */ boolean openFlow(
-            final Device device) {
-        if (device.flows_ >= maxFlowsPerDevice_) {
+            final Device device,
+            final boolean tcp) {
+        if (device.flows_ >= maxFlowsPerDevice_ || tcp && tcpFlows_ >= maxTcpFlows_) {
             return false;
         }
 
         device.flows_++;
+        if (tcp) {
+            tcpFlows_++;
+        }
+
         return true;
     }
 
     /* package */ void closeFlow(
-            final Device device) {
+            final Device device,
+            final boolean tcp) {
         if (device.flows_ > 0) {
             device.flows_--;
+            if (tcp) {
+                tcpFlows_ = Math.max(0, tcpFlows_ - 1);
+            }
         }
 
         forgetIfIdle(device);
+    }
+
+    /**
+     * Every device's open TCP flows together.
+     */
+    /* package */ int getTcpFlows() {
+        return tcpFlows_;
     }
 
     /**
@@ -187,6 +219,37 @@ final class BufferBudget {
     }
 
     /**
+     * Counts data drained from a socket whose server closed it, past the budget, unless the drain
+     * allowance (half the budget), the device's or the total, can't take it all.
+     *
+     * <p>Returns false, counting nothing, if it can't.
+     */
+    /* package */ boolean reserveDrained(
+            final Device device,
+            final long bytes) {
+        if (drained_ + bytes > total_ / 2 || device.drained_ + bytes > perDevice_ / 2) {
+            return false;
+        }
+
+        device.drained_ += bytes;
+        drained_ += bytes;
+
+        return true;
+    }
+
+    /**
+     * Stops counting drained data, once the client has acknowledged it or its flow is gone.
+     */
+    /* package */ void releaseDrained(
+            final Device device,
+            final long bytes) {
+        final long released = Math.min(bytes, device.drained_);
+        device.drained_ -= released;
+        drained_ = Math.max(0L, drained_ - released);
+        forgetIfIdle(device);
+    }
+
+    /**
      * Pauses a waiter until there is budget again for its device: on the device's share if that is
      * used up, else on the total.
      */
@@ -214,10 +277,17 @@ final class BufferBudget {
     }
 
     /**
-     * All data held now, for every device.
+     * All data held now, for every device: within the budget and drained past it.
      */
     /* package */ long getBuffered() {
-        return buffered_;
+        return buffered_ + drained_;
+    }
+
+    /**
+     * The data held now that was drained from closed sockets past the budget, for every device.
+     */
+    /* package */ long getDrained() {
+        return drained_;
     }
 
     /**
@@ -237,7 +307,7 @@ final class BufferBudget {
 
     private void forgetIfIdle(
             final Device device) {
-        if (device.flows_ == 0 && device.buffered_ == 0L && device.waiting_.isEmpty()) {
+        if (device.flows_ == 0 && device.buffered_ == 0L && device.drained_ == 0L && device.waiting_.isEmpty()) {
             devices_.remove(device.name_, device);
         }
     }

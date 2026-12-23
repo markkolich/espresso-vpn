@@ -165,8 +165,8 @@ final class IkeSaInitExchange {
         }
 
         if (cookieVerified && registry_.halfOpenCount(address, true) >= settings_.halfOpenPerAddress()) {
-            // A host that answers cookies is still only one host: it may not take every slot.
-            context_.drop("too many half-open IKE SAs from " + address, peer);
+            // Hosts that answer cookies are still only one network: they may not take every slot.
+            context_.drop("too many half-open IKE SAs from the network of " + address, peer);
             return;
         }
 
@@ -180,13 +180,44 @@ final class IkeSaInitExchange {
             return;
         }
 
-        if (!keyExchanges_.tryAcquire(address, cookieVerified, scheduler_.now())) {
-            context_.drop("too many key exchanges from " + address, peer);
-            return;
+        if (admit(peer, cookieVerified)) {
+            respond(received, peer, natTraversal, selection, kei, nonceI, notifies, cookieVerified);
+        }
+    }
+
+    /**
+     * Whether {@code peer}'s IKE_SA_INIT gets a half-open slot and a key exchange: refused (and
+     * dropped) when every slot is taken by IKE SAs too young to evict, or past the key exchange
+     * limits. A slot is found before a key exchange is spent on one; when every slot is taken, one
+     * is evicted only once the key exchange is granted.
+     */
+    private boolean admit(
+            final InetSocketAddress peer,
+            final boolean cookieVerified) {
+        final boolean full = registry_.halfOpenCount() >= settings_.halfOpenLimit();
+        final Optional<IkeSa> evictable = full
+                ? registry_.evictableHalfOpen(scheduler_.now() - SaRegistry.MIN_EVICTION_AGE_MILLIS)
+                : Optional.empty();
+        if (full && evictable.isEmpty()) {
+            stats_.countHalfOpenRefused();
+            context_.drop("every half-open IKE SA slot is taken, none long enough to evict", peer);
+            return false;
         }
 
-        makeRoomForHalfOpen(peer);
-        respond(received, peer, natTraversal, selection, kei, nonceI, notifies, cookieVerified);
+        final InetAddress address = peer.getAddress();
+        final long now = scheduler_.now();
+        final KeyExchangeLimiter.Outcome outcome = keyExchanges_.tryAcquire(address, cookieVerified, now);
+        if (outcome == KeyExchangeLimiter.Outcome.CEILING_REFUSED) {
+            stats_.countKeyExchangeCeilingRefused();
+            context_.drop("too many key exchanges overall", peer);
+            return false;
+        } else if (outcome == KeyExchangeLimiter.Outcome.NETWORK_REFUSED) {
+            context_.drop("too many key exchanges from the network of " + address, peer);
+            return false;
+        }
+
+        evictable.ifPresent(evicted -> evict(evicted, peer));
+        return true;
     }
 
     /**
@@ -242,41 +273,30 @@ final class IkeSaInitExchange {
     }
 
     /**
-     * Makes room for a new half-open IKE SA, if every slot is taken, by deleting the one that has
-     * waited longest for IKE_AUTH. Logged at most once a minute, with how many were evicted since.
+     * Evicts a half-open IKE SA to make room for {@code newcomer}'s, when every slot is taken: one
+     * {@link SaRegistry#evictableHalfOpen} chose, at least {@link SaRegistry#MIN_EVICTION_AGE_MILLIS} old,
+     * from the network holding the most. Refusing every newcomer instead would let a few hosts
+     * that answer COOKIEs hold every slot, renewing each as it expired, and keep every device from
+     * connecting. Logged at most once a minute, with how many were evicted since.
      */
-    private void makeRoomForHalfOpen(
+    private void evict(
+            final IkeSa evicted,
             final InetSocketAddress newcomer) {
-        if (registry_.halfOpenCount() < settings_.halfOpenLimit()) {
-            return;
-        }
-
-        // Every slot is taken. Refusing new clients would let a handful of hosts that answer
-        // COOKIEs (5 slots each) hold all of them, renewing each every half-open-timeout, and
-        // keep every device from connecting. A real client finishes IKE_AUTH within a round
-        // trip or two, so evicting the longest waiting makes such a holder have to replace the
-        // whole table faster than that, which the key exchange limits don't allow it. Only a
-        // request that passed every check in onIkeSaInit, past the rationed key exchange, gets here.
-        final Optional<IkeSa> oldest = registry_.oldestHalfOpen();
-        if (oldest.isEmpty()) {
-            return;
-        }
-
         stats_.countHalfOpenEvicted();
         evictedSinceLogged_++;
         final long now = scheduler_.now();
         final boolean first = halfOpenFullLoggedAt_ == Long.MIN_VALUE;
         if (first || now - halfOpenFullLoggedAt_ >= HALF_OPEN_FULL_LOG_INTERVAL_MILLIS) {
             final String since = first ? "" : " in the last " + (now - halfOpenFullLoggedAt_) / MILLIS_PER_SECOND + "s";
-            LOG.warn("All {} half-open IKE SA slots are taken: evicting the one waiting longest ({}) for {};"
-                    + " {} evicted{}. Many may mean someone is holding the slots on purpose", settings_.halfOpenLimit(),
-                    oldest.get().getInitPeer(), newcomer, evictedSinceLogged_, since);
+            LOG.warn("All {} half-open IKE SA slots are taken: evicting {} for {}; {} evicted{}. Many may mean"
+                    + " someone is holding the slots on purpose", settings_.halfOpenLimit(), evicted.getInitPeer(),
+                    newcomer, evictedSinceLogged_, since);
             halfOpenFullLoggedAt_ = now;
             evictedSinceLogged_ = 0;
         }
 
-        LOG.debug("Evicting half-open {} for {}", oldest.get(), newcomer);
-        context_.delete(oldest.get());
+        LOG.debug("Evicting half-open {} for {}", evicted, newcomer);
+        context_.delete(evicted);
     }
 
     /**
