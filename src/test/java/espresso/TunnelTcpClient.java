@@ -251,15 +251,52 @@ public final class TunnelTcpClient {
 
     /* package */ boolean awaitFin() throws IOException {
         while (!finReceived_) {
-            final TcpSegment segment = next();
-            if (segment.has(TcpSegment.FIN)) {
-                rcvNxt_ = segment.sequence() + segment.payload().length + 1;
-                finReceived_ = true;
-                sendSegment(TcpSegment.ACK, new byte[0], -1);
-            }
+            takeFin(next());
         }
 
         return true;
+    }
+
+    /**
+     * Takes segments until the server has acknowledged everything sent, a FIN too, acknowledging
+     * the server's FIN if one comes (a server that sends no data).
+     */
+    /* package */ void awaitAcknowledged() throws IOException {
+        while (true) {
+            final TcpSegment segment = next();
+            takeFin(segment);
+            if (segment.has(TcpSegment.ACK) && segment.acknowledgment() == sndNxt_) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * Uploads up to {@code limit} bytes a segment at a time, each once the last was acknowledged (a
+     * window update sent before it isn't), until the window can't take a whole one: how many went.
+     */
+    /* package */ long uploadUntilTheWindowCloses(
+            final long limit) throws IOException {
+        final byte[] chunk = new byte[1000];
+        long acknowledged = 0L;
+        int took = chunk.length;
+        int window = chunk.length;
+        while (acknowledged < limit && took == chunk.length && window >= chunk.length) {
+            sendSegment(TcpSegment.ACK | TcpSegment.PSH, chunk, -1);
+            TcpSegment ack = next();
+            takeFin(ack);
+            while (!ack.has(TcpSegment.ACK) || (ack.acknowledgment() == sndNxt_ && ack.window() >= chunk.length)) {
+                ack = next();
+                takeFin(ack);
+            }
+
+            took = ack.acknowledgment() - sndNxt_;
+            window = ack.window();
+            sndNxt_ += took;
+            acknowledged += took;
+        }
+
+        return acknowledged;
     }
 
     /**
@@ -418,6 +455,18 @@ public final class TunnelTcpClient {
     private void sendSyn() throws IOException {
         phone_.sendPacket(TcpSegment.build(toServer(mss_, windowScale_), sndNxt_, 0, TcpSegment.SYN, 65_535, 0, null,
                 1));
+    }
+
+    /**
+     * Acknowledges the server's FIN, the first time it comes (a server that sends no data).
+     */
+    private void takeFin(
+            final TcpSegment segment) throws IOException {
+        if (segment.has(TcpSegment.FIN) && !finReceived_) {
+            rcvNxt_ = segment.sequence() + segment.payload().length + 1;
+            finReceived_ = true;
+            sendSegment(TcpSegment.ACK, new byte[0], -1);
+        }
     }
 
     private TcpSegment next() throws IOException {

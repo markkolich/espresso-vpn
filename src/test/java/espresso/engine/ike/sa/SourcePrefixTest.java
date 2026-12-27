@@ -55,6 +55,22 @@ public final class SourcePrefixTest {
     }
 
     @Test
+    public void ipv6SitesAreTheirSlash48Test() throws Exception {
+        assertEquals(InetAddress.getByName("2001:db8:1::"),
+                SourcePrefix.siteOf(InetAddress.getByName("2001:db8:1:2:aaaa:bbbb:cccc:dddd")));
+        assertEquals(SourcePrefix.siteOf(InetAddress.getByName("2001:db8:1:0::1")),
+                SourcePrefix.siteOf(InetAddress.getByName("2001:db8:1:ffff::1")));
+        assertNotEquals(SourcePrefix.siteOf(InetAddress.getByName("2001:db8:1::1")),
+                SourcePrefix.siteOf(InetAddress.getByName("2001:db8:2::1")));
+    }
+
+    @Test
+    public void ipv4SitesAreTheirSlash24Test() throws Exception {
+        assertEquals(SourcePrefix.of(InetAddress.getByName("198.51.100.7")),
+                SourcePrefix.siteOf(InetAddress.getByName("198.51.100.7")));
+    }
+
+    @Test
     public void anIpv4MappedAddressIsItsIpv4NetworkTest() throws Exception {
         // Java hands an IPv4 datagram on a dual-stack socket over as an Inet4Address.
         assertEquals(SourcePrefix.of(InetAddress.getByName("192.0.2.9")),

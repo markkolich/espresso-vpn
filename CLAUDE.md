@@ -62,8 +62,12 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   nonce). `NettyLoopTest.runsListenersOnTheLoopEvenWhenTheSocketCannotBeCreated` tests the helper
   only: no test fails if `TcpFlow.connect` or `UdpFlow.open` goes back to `addListener`.
   Upstream TCP writes go through `engine/loop/BatchedFlush`, which flushes once after the current
-  task (one `writev` under epoll); Netty fails unflushed writes on `shutdownOutput()`/`close()`, so
-  call `flushNow()` first (`TcpFlow` does). The UDP 500/4500 sockets send through
+  task (one `writev` under epoll); Netty fails every write still queued on `shutdownOutput()`/`close()`,
+  flushed or not, so `flushNow()` isn't enough: `TcpReceiver` shuts the output for a device's FIN
+  only once an empty write queued behind its data completes, and a finished flow's close waits
+  for `TcpReceiver.isWritten()`. Shut at once, an upload's last megabyte (what the kernel's send
+  buffer couldn't take), already acknowledged to the device, was thrown away and the server saw a
+  clean end. The UDP 500/4500 sockets send through
   `engine/loop/DatagramBatcher`: a task's datagrams go in one `sendmmsg`, runs of equal-size
   datagrams to one address as UDP GSO (`SegmentedDatagramPacket`, at most 64 and 65,000 bytes,
   only datagrams that fit a 1500-byte frame). Under epoll the NAT-T socket also receives with
@@ -210,11 +214,20 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   key exchange in the last 10 s (`KeyExchangeLimiter.QUIET_MILLIS`): a storm from 8 or more networks
   answering COOKIEs held the ceiling every second and kept every new device out; now each of its
   networks takes one from the reserve per 10 s, so it needs ten times the reserve in networks.
-  Grants without a COOKIE never make a network recent (spoofable). `tryAcquire` returns an
+  That recency is per site (`SourcePrefix.siteOf`: /24, or /48 for IPv6, where one host may hold
+  hundreds of /64s); every other per-network limit stays /64, so a carrier's neighbours don't share
+  them. Grants without a COOKIE never make a network recent (spoofable). Before the reserve, a pool
+  of a quarter of the rate a second for addresses a device has logged in from (`KnownSources`,
+  remembered at IKE_AUTH: the exact IPv4 address, not its /24, or the IPv6 /64; the 64 latest,
+  memory only; 5 each per 10 s; `KnownSourceEndToEndTest`: only a login that authenticated adds one):
+  through the reserve alone a family behind one address got a device in every ~11 s during a storm.
+  A known source is an address, not a device: whoever shares it (carrier NAT, a hotel's Wi-Fi)
+  shares its five, but a storm can neither add sources nor push them out. Integer division: below
+  a rate of 4 there is no pool, below 2 no reserve. `tryAcquire` returns an
   `Outcome`; only loopback in tests, so the reserve is tested in `KeyExchangeLimiterTest` alone.
   `ike.half-open-limit` must be more
-  than `KeyExchangeLimiter.mostWithin(key-exchange-rate, MIN_EVICTION_AGE_MILLIS)` (7.5x the rate, the
-  ceiling plus the reserve: windows start at a request and last a second, so 2 s touch at most 3), checked at load
+  than `KeyExchangeLimiter.mostWithin(key-exchange-rate, MIN_EVICTION_AGE_MILLIS)` (8.25x the rate, the
+  ceiling, the reserve and the pool: windows start at a request and last a second, so 2 s touch at most 3), checked at load
   (`EspressoIkeConfig.checkHalfOpenLimit`); smaller, a flood at the ceiling kept every slot younger
   than 2 s and refused every new client. Default 256; `HalfOpenEvictionEndToEndTest` uses rate 1,
   7 slots and holders 600 ms apart. `ProposalSelector` agrees only to DH groups
@@ -265,7 +278,17 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   `max-tcp-flows = 85` keeps every flow stalled both ways at once near 340 MiB, under `tcp_mem`'s
   hard limit (about 353 MiB on a 4 GB host; 100 such flows were about 400). A device's RST resets the upstream connection too (`close(true)`): closed with a FIN, a
   socket with unsent upload data lingered as a kernel orphan for about a minute, outside
-  `max-tcp-flows` (`ClientResetEndToEndTest`). Defaults: 256 flows per device, 85 TCP flows in all.
+  `max-tcp-flows` (`ClientResetEndToEndTest`). A flow both sides finished closes its socket 10 s later,
+  or once every write of the device's data is done, with a FIN (a reset would lose what a slowly
+  reading server hasn't read), after setting a 30 s `TCP_USER_TIMEOUT` (`TcpUpstream.expireIfStalled`,
+  epoll only); if the server takes nothing for 30 s while writes are still queued, with a reset. A
+  server still taking data counts as activity for the reaper (`TcpFlow.getLastActivity`). Known limit:
+  that is when Netty hands data to the kernel, not when the server reads it, so the last ~2 MB in
+  the kernel's send buffer looks idle, and a server reading under roughly 25-30 KB/s can be reset
+  (the 30 s stall, or the reaper's 60 s for half-closed flows) before it has the whole upload; it
+  sees the reset, never a clean end. A server
+  that sent its FIN and never read the rest left the socket an orphan, holding the upload, for about a minute
+  (`FinishedUploadEndToEndTest`, whose orphan half runs only under epoll, on Linux 5.11 or later, and takes ~30 s). Defaults: 256 flows per device, 85 TCP flows in all.
   Upstream reads are sized to what the flow may still buffer (`BudgetedRecvAllocator`; with `autoRead`
   off Netty reads one buffer per pull, which used to be up to 64 KiB past the budget), and each upstream
   write is charged `TcpFlow.WRITE_OVERHEAD` on top of its bytes.

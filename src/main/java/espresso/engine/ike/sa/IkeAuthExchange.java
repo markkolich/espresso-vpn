@@ -54,6 +54,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nullable;
+import java.net.InetAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -241,6 +242,8 @@ final class IkeAuthExchange {
                 sa.getVirtualIp() != 0 ? Ipv4.format(sa.getVirtualIp()) : "-",
                 sa.isPpk() ? ", post-quantum PPK" : "");
         context_.scheduleIdleCheck(sa);
+        final InetAddress source = sa.getPeer().getAddress();
+        context_.getKnownSources().remember(source);
         listener_.connected(sa);
 
         return Response.of(payloads);

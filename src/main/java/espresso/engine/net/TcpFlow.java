@@ -72,6 +72,11 @@ final class TcpFlow implements BufferBudget.Waiter {
 
     private static final long CLOSED_LINGER_MILLIS = 10_000L;
 
+    /**
+     * How often a finished flow whose server is still taking the client's data looks again.
+     */
+    private static final long WRITTEN_POLL_MILLIS = 1_000L;
+
     private enum State {
         CONNECTING,
         SYN_RECEIVED,
@@ -144,8 +149,12 @@ final class TcpFlow implements BufferBudget.Waiter {
         return device_;
     }
 
+    /**
+     * When the client last sent a segment, or the server last took some of what it sent: a
+     * server reading a finished upload slowly isn't idle.
+     */
     /* package */ long getLastActivity() {
-        return lastActivity_;
+        return Math.max(lastActivity_, receiver_.getLastWritten());
     }
 
     /* package */ boolean isHalfClosed() {
@@ -382,8 +391,25 @@ final class TcpFlow implements BufferBudget.Waiter {
             // Both directions are closed. Linger briefly to re-ACK a retransmitted FIN.
             state_ = State.CLOSED;
             sender_.stop();
-            stack_.schedule(CLOSED_LINGER_MILLIS, () -> close(false));
+            stack_.schedule(CLOSED_LINGER_MILLIS, this::closeFinished);
         }
+    }
+
+    /**
+     * Closes a flow both sides have finished: its socket with a FIN, which the kernel gives up on
+     * if the server takes nothing more for a while ({@link TcpUpstream#expireIfStalled}). Not
+     * while the server is still taking what the client sent, which Netty's close() would throw
+     * away: then once it has, or, if it takes nothing for as long, with a reset.
+     */
+    private void closeFinished() {
+        final long stalled = stack_.now() - receiver_.getLastWritten();
+        if (!receiver_.isWritten() && stalled < TcpUpstream.FINISHED_USER_TIMEOUT_MILLIS) {
+            stack_.schedule(WRITTEN_POLL_MILLIS, this::closeFinished);
+            return;
+        }
+
+        upstream_.expireIfStalled();
+        close(!receiver_.isWritten());
     }
 
     /**

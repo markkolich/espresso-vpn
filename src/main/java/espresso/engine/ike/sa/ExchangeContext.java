@@ -69,6 +69,7 @@ final class ExchangeContext {
     private final IntConsumer clientGone_;
     private final Listener listener_;
     private final Stats stats_;
+    private final KnownSources knownSources_;
 
     /* package */ ExchangeContext(
             final Settings settings,
@@ -87,6 +88,7 @@ final class ExchangeContext {
         clientGone_ = clientGone;
         listener_ = listener;
         stats_ = stats;
+        knownSources_ = new KnownSources();
     }
 
     /* package */ Settings getSettings() {
@@ -115,6 +117,14 @@ final class ExchangeContext {
 
     /* package */ Stats getStats() {
         return stats_;
+    }
+
+    /**
+     * The sources devices have logged in from: IKE_AUTH adds to them, IKE_SA_INIT's rationing
+     * reads them.
+     */
+    /* package */ KnownSources getKnownSources() {
+        return knownSources_;
     }
 
     /* package */ void drop(

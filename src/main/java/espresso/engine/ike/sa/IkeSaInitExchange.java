@@ -104,7 +104,8 @@ final class IkeSaInitExchange {
         scheduler_ = context.getScheduler();
         stats_ = context.getStats();
         cookies_ = new IkeCookies(context.getScheduler());
-        keyExchanges_ = new KeyExchangeLimiter(settings_.keyExchangeRate(), settings_.keyExchangeRatePerAddress());
+        keyExchanges_ = new KeyExchangeLimiter(settings_.keyExchangeRate(), settings_.keyExchangeRatePerAddress(),
+                context.getKnownSources());
     }
 
     /* package */ void onIkeSaInit(

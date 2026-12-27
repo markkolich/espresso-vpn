@@ -34,15 +34,15 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 public final class EspressoIkeConfigTest {
 
     /**
-     * At 20 key exchanges a second, at most 40 a second COOKIE or not and 10 more from the
-     * reserve, 150 can start in the 2 seconds an IKE SA is too young to evict: a flood at that
-     * rate could keep 150 slots young.
+     * At 20 key exchanges a second, at most 40 a second COOKIE or not, 10 more from the reserve
+     * and 5 from the known-source pool, 165 can start in the 2 seconds an IKE SA is too young to
+     * evict: a flood at that rate could keep 165 slots young.
      */
     @Test
     public void refusesAHalfOpenLimitTheCeilingCanKeepYoungTest() {
         EspressoIkeConfig.checkHalfOpenLimit(256, 20);
-        EspressoIkeConfig.checkHalfOpenLimit(151, 20);
-        assertThrows(EspressoException.class, () -> EspressoIkeConfig.checkHalfOpenLimit(150, 20));
+        EspressoIkeConfig.checkHalfOpenLimit(166, 20);
+        assertThrows(EspressoException.class, () -> EspressoIkeConfig.checkHalfOpenLimit(165, 20));
         assertThrows(EspressoException.class, () -> EspressoIkeConfig.checkHalfOpenLimit(64, 20));
         EspressoIkeConfig.checkHalfOpenLimit(7, 1);
     }

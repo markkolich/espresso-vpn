@@ -36,11 +36,17 @@ import java.net.UnknownHostException;
  * whole IPv6 /64 (as most have), or a few dozen addresses next to each other, got a full allowance
  * for each address, and together took every half-open slot. Real clients are rarely more than a
  * few to a network: a family's devices behind one home router share a single address.
+ *
+ * <p>The key exchange reserve's recency is per {@link #siteOf site} instead, a /48 for IPv6: a
+ * host holding a /48 or a /56 had hundreds of /64s, each quiet, enough alone to drain the
+ * reserve. Only that: counted per /48, devices of a carrier that puts many subscribers in one
+ * would share their limits.
  */
 /* package */ final class SourcePrefix {
 
     private static final int IPV4_PREFIX_BYTES = 3;
     private static final int IPV6_PREFIX_BYTES = 8;
+    private static final int IPV6_SITE_BYTES = 6;
 
     private SourcePrefix() {
     }
@@ -50,8 +56,22 @@ import java.net.UnknownHostException;
      */
     /* package */ static InetAddress of(
             final InetAddress address) {
+        return clear(address, IPV6_PREFIX_BYTES);
+    }
+
+    /**
+     * {@code address}'s site: its /24 for IPv4, its /48 for IPv6, what one host may hold.
+     */
+    /* package */ static InetAddress siteOf(
+            final InetAddress address) {
+        return clear(address, IPV6_SITE_BYTES);
+    }
+
+    private static InetAddress clear(
+            final InetAddress address,
+            final int ipv6Bytes) {
         final byte[] bytes = address.getAddress();
-        final int keep = address instanceof Inet4Address ? IPV4_PREFIX_BYTES : IPV6_PREFIX_BYTES;
+        final int keep = address instanceof Inet4Address ? IPV4_PREFIX_BYTES : ipv6Bytes;
         for (int i = keep; i < bytes.length; i++) {
             bytes[i] = 0;
         }

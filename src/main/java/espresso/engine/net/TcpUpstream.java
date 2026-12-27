@@ -34,6 +34,7 @@ import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelOption;
+import io.netty.channel.epoll.EpollChannelOption;
 import io.netty.channel.socket.ChannelInputShutdownEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -53,6 +54,12 @@ final class TcpUpstream {
     private static final Logger LOG = LoggerFactory.getLogger(TcpUpstream.class);
 
     private static final long NANOS_PER_MICRO = 1_000L;
+
+    /**
+     * How long the kernel may go without the server taking anything of what the client sent,
+     * once a finished flow's socket is closed, before it drops the connection.
+     */
+    /* package */ static final int FINISHED_USER_TIMEOUT_MILLIS = 30_000;
 
     private final TcpFlow flow_;
     private final FlowManager stack_;
@@ -167,6 +174,26 @@ final class TcpUpstream {
         }
 
         channel_.close();
+    }
+
+    /**
+     * Before the clean close of a flow both sides have finished: under epoll, lets the kernel go
+     * {@value #FINISHED_USER_TIMEOUT_MILLIS} ms without progress ({@code TCP_USER_TIMEOUT}) before
+     * it drops the closed socket. What the client sent may still be on its way to a server reading
+     * slowly, which a reset would throw away; but a server that had sent its FIN and never read the
+     * rest of an upload left the socket an orphan for about a minute, outside {@code max-tcp-flows},
+     * holding it unsent. NIO has no such option: there it lingers as before.
+     */
+    /* package */ void expireIfStalled() {
+        if (channel_ == null || !channel_.isOpen()) {
+            return;
+        }
+
+        try {
+            channel_.config().setOption(EpollChannelOption.TCP_USER_TIMEOUT, FINISHED_USER_TIMEOUT_MILLIS);
+        } catch (final ChannelException e) {
+            LOG.debug("{}: could not set TCP_USER_TIMEOUT: {}", key_, e.getMessage());
+        }
     }
 
     private boolean wantsRead() {

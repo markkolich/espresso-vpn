@@ -64,6 +64,14 @@ final class TcpReceiver {
     private boolean clientFin_;
     private long bytesFromClient_;
 
+    /**
+     * Writes of the client's data to the socket not yet done, and when one last was (or the
+     * client's FIN came): Netty fails what is still queued on {@code shutdownOutput()} or {@code
+     * close()}, flushed or not.
+     */
+    private int unwritten_;
+    private long lastWritten_;
+
     /* package */ TcpReceiver(
             final FlowManager stack,
             final BufferBudget.Device device,
@@ -74,6 +82,8 @@ final class TcpReceiver {
         ourWindowScale_ = syn.windowScale() >= 0 ? OUR_WINDOW_SCALE : 0;
         serverName_ = new ServerNameReader(stack.getMss());
         rcvNxt_ = syn.sequence() + 1;
+        // The loop's clock may have any origin: 0 could be later than now.
+        lastWritten_ = stack.now();
     }
 
     /**
@@ -149,8 +159,10 @@ final class TcpReceiver {
             // socket has written it.
             final long charged = accepted + TcpFlow.WRITE_OVERHEAD;
             stack_.reserveBuffered(device_, charged);
+            unwritten_++;
             writer_.write(Unpooled.wrappedBuffer(payload, (int) skip, accepted))
-                    .addListener(f -> stack_.releaseBuffered(device_, charged));
+                    .addListener(f -> onWritten(charged));
+
             rcvNxt_ += accepted;
             bytesFromClient_ += accepted;
             if (!serverName_.isDone()) {
@@ -161,11 +173,30 @@ final class TcpReceiver {
         if (fin && accepted == fresh) {
             rcvNxt_++;
             clientFin_ = true;
+            lastWritten_ = stack_.now();
             if (channel_ instanceof SocketChannel socket && socket.isActive()) {
+                // Only once the writes before it are done: shutdownOutput() fails what is still
+                // queued, which the client was told had arrived, and the server saw a clean end.
+                writer_.write(Unpooled.EMPTY_BUFFER)
+                        .addListener(f -> shutdownOutput(socket));
                 writer_.flushNow();
-                socket.shutdownOutput();
             }
         }
+    }
+
+    /**
+     * Whether every write of the client's data to the socket is done: closing it now loses none.
+     */
+    /* package */ boolean isWritten() {
+        return unwritten_ == 0;
+    }
+
+    /**
+     * When a write of the client's data to the socket was last done, or the client's FIN came:
+     * whether the server is still taking it.
+     */
+    /* package */ long getLastWritten() {
+        return lastWritten_;
     }
 
     /**
@@ -185,6 +216,20 @@ final class TcpReceiver {
      */
     /* package */ int windowField() {
         return (int) Math.min(TcpFlow.MAX_WINDOW, receiveRoom() >> ourWindowScale_);
+    }
+
+    private void onWritten(
+            final long charged) {
+        stack_.releaseBuffered(device_, charged);
+        unwritten_--;
+        lastWritten_ = stack_.now();
+    }
+
+    private static void shutdownOutput(
+            final SocketChannel socket) {
+        if (socket.isActive()) {
+            socket.shutdownOutput();
+        }
     }
 
     /**
