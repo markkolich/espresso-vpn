@@ -117,7 +117,16 @@ abstract class AbstractTestIkePeer implements AutoCloseable {
      */
     /* package */ void sendFromElsewhere(
             final byte[] datagram) throws IOException {
-        try (DatagramSocket other = new DatagramSocket(new InetSocketAddress("127.0.0.1", 0))) {
+        sendFromPort(0, datagram);
+    }
+
+    /**
+     * Sends from a throwaway socket on {@code port}, e.g. one the client moved away from.
+     */
+    /* package */ void sendFromPort(
+            final int port,
+            final byte[] datagram) throws IOException {
+        try (DatagramSocket other = new DatagramSocket(new InetSocketAddress("127.0.0.1", port))) {
             other.send(new DatagramPacket(datagram, datagram.length, natTraversalAddress_));
         }
     }

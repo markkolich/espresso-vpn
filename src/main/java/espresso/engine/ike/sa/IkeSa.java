@@ -30,6 +30,7 @@ import com.google.common.collect.Lists;
 import com.google.common.hash.Hashing;
 import espresso.engine.loop.Scheduler.Cancellable;
 
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.security.MessageDigest;
 import java.util.List;
@@ -45,6 +46,13 @@ public final class IkeSa {
      * The most times one request's retransmission is answered with the cached response.
      */
     public static final int MAX_RETRANSMISSIONS_ANSWERED = 10;
+
+    /**
+     * How long after a MOBIKE move ESP from the address the client left can't move it back. Long
+     * enough for packets sent there before the client switched to arrive; past it, a client still
+     * sending from there is taken at its word.
+     */
+    /* package */ static final long LEFT_ADDRESS_GRACE_MILLIS = 5_000L;
 
     public enum State {
         /**
@@ -83,6 +91,9 @@ public final class IkeSa {
     private InetSocketAddress peer_;
     private boolean natTraversal_;
     private long lastSeen_;
+    // Where the client's last MOBIKE move was from, and when: null until it moves.
+    private InetSocketAddress leftPeer_;
+    private long leftAt_;
 
     private long expectedMessageId_;
     private long lastResponseMessageId_;
@@ -254,6 +265,32 @@ public final class IkeSa {
         lastSeen_ = now;
     }
 
+    /**
+     * Records that the client said (MOBIKE) it moved here from {@code previousPeer}.
+     */
+    /* package */ void moved(
+            final InetSocketAddress previousPeer,
+            final long now) {
+        leftPeer_ = previousPeer;
+        leftAt_ = now;
+    }
+
+    /**
+     * Follows the client to where its newest authentic ESP packet came from, so a NAT that gives
+     * it a new port doesn't cut it off, unless that is the address it just left: a phone switching
+     * networks can still send there after its MOBIKE update, and following that packet would send
+     * its traffic to the network it is leaving.
+     */
+    public void followEsp(
+            final InetSocketAddress source,
+            final long now) {
+        if (isJustLeft(source, now)) {
+            touch(now);
+        } else {
+            updatePeer(source, true, now);
+        }
+    }
+
     public void touch(
             final long now) {
         lastSeen_ = now;
@@ -422,6 +459,23 @@ public final class IkeSa {
     public String toString() {
         return String.format("IKE_SA[%016x:%016x %s %s]", initiatorSpi_, responderSpi_,
                 identity_ != null ? identity_ : "-", peer_);
+    }
+
+    /**
+     * Whether the client moved away from {@code source} moments ago: from that very address and
+     * port, or, if it changed networks, from any port there. A new port at the address it is at
+     * now is never one it left, only its NAT's.
+     */
+    private boolean isJustLeft(
+            final InetSocketAddress source,
+            final long now) {
+        if (leftPeer_ == null || now - leftAt_ >= LEFT_ADDRESS_GRACE_MILLIS || source.equals(peer_)) {
+            return false;
+        }
+
+        final InetAddress address = source.getAddress();
+        return source.equals(leftPeer_)
+                || address.equals(leftPeer_.getAddress()) && !address.equals(peer_.getAddress());
     }
 
     private static byte[] digest(

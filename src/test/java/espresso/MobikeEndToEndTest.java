@@ -131,6 +131,30 @@ public final class MobikeEndToEndTest extends AbstractEndToEndTest {
         }
     }
 
+    /**
+     * A phone switching networks can still send ESP on the old one after its MOBIKE update: the
+     * newest packet yet, but not from where the phone is going. It is delivered, and answered at
+     * the new address. The NAT there giving the phone a new port is still followed at once.
+     */
+    @Test
+    public void espFromTheAddressJustLeftDoesNotMoveTheTunnelBackTest() throws Exception {
+        try (TestIkeInitiator phone = new TestIkeInitiator(ikeAddress_, natTraversalAddress_)) {
+            phone.connect("alice", "alice-test-key-0123456789abcdef");
+            assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 1)).source());
+
+            final int left = phone.getLocalPort();
+            phone.moveToNewPort();
+            phone.updateSaAddresses(Bytes.random(16));
+            phone.sendFromPort(left, phone.seal(echoRequest(phone, 2)));
+            assertEquals(GATEWAY, Ipv4.parseHeader(phone.receivePacket()).source());
+            assertTrue(peerOf("alice").endsWith(":" + phone.getLocalPort()), "peer is " + peerOf("alice"));
+
+            phone.moveToNewPort();
+            assertEquals(GATEWAY, Ipv4.parseHeader(ping(phone, 3)).source());
+            assertTrue(peerOf("alice").endsWith(":" + phone.getLocalPort()), "peer is " + peerOf("alice"));
+        }
+    }
+
     private String peerOf(
             final String identity) throws Exception {
         return findSa(identity).path("peer").asText();

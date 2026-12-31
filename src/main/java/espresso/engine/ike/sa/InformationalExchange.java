@@ -122,6 +122,8 @@ final class InformationalExchange {
                 LOG.debug("{} confirmed its address {} (MOBIKE)", Logs.safe(sa.getIdentity()), sa.getPeer());
             } else {
                 LOG.info("{} moved from {} to {} (MOBIKE)", Logs.safe(sa.getIdentity()), previousPeer, sa.getPeer());
+                final long now = context_.getScheduler().now();
+                sa.moved(previousPeer, now);
                 listener_.moved(sa, previousPeer);
             }
 

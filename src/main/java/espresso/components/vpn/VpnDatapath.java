@@ -274,8 +274,9 @@ final class VpnDatapath {
         if (opened.newest()) {
             // Authentic and the newest yet: follow the client's NAT mapping (RFC 3948 / RFC 7296
             // 2.23). A late packet, reordered or delayed and replayed by someone on the path,
-            // must not move the tunnel back to where the client used to be.
-            owner.updatePeer(source, true, loop_.now());
+            // must not move the tunnel back to where the client used to be, nor may one sent to
+            // the network it just left with MOBIKE.
+            owner.followEsp(source, loop_.now());
         } else {
             owner.touch(loop_.now());
         }

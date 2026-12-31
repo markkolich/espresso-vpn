@@ -43,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public final class IkeSaTest {
 
     private static final InetSocketAddress PEER = new InetSocketAddress("192.0.2.1", 4500);
+    private static final InetSocketAddress CELLULAR = new InetSocketAddress("198.51.100.1", 10_000);
 
     @Test
     public void onlyAnExactCopyOfTheAnsweredRequestIsARetransmissionTest() {
@@ -103,6 +104,68 @@ public final class IkeSaTest {
         sa.forgetInitMessages();
         assertNull(sa.getInitRequest());
         assertNull(sa.getInitResponse());
+    }
+
+    @Test
+    public void espFromTheNetworkJustLeftDoesNotMoveTheClientBackTest() {
+        final IkeSa sa = movedToCellular();
+        sa.followEsp(PEER, 1_100L);
+        assertEquals(CELLULAR, sa.getPeer());
+        assertEquals(1_100L, sa.getLastSeen(), "it was heard from all the same");
+        sa.followEsp(new InetSocketAddress(PEER.getAddress(), 4501), 1_200L);
+        assertEquals(CELLULAR, sa.getPeer(), "nor from another port there");
+    }
+
+    @Test
+    public void newPortsWhereTheClientIsAreFollowedTest() {
+        final IkeSa sa = movedToCellular();
+        final InetSocketAddress rebound = new InetSocketAddress(CELLULAR.getAddress(), 10_001);
+        sa.followEsp(rebound, 1_100L);
+        assertEquals(rebound, sa.getPeer());
+    }
+
+    @Test
+    public void portChangesAreFollowedAfterAMoveWithinOneNetworkTest() {
+        final IkeSa sa = newSa();
+        final InetSocketAddress second = new InetSocketAddress(PEER.getAddress(), 4501);
+        final InetSocketAddress third = new InetSocketAddress(PEER.getAddress(), 4502);
+        sa.updatePeer(second, true, 1_000L);
+        sa.moved(PEER, 1_000L);
+        sa.followEsp(PEER, 1_100L);
+        assertEquals(second, sa.getPeer(), "the port just left");
+        sa.followEsp(third, 1_200L);
+        assertEquals(third, sa.getPeer());
+    }
+
+    @Test
+    public void clientsStillSendingFromTheNetworkTheyLeftAreFollowedInTheEndTest() {
+        final IkeSa sa = movedToCellular();
+        sa.followEsp(PEER, 1_000L + IkeSa.LEFT_ADDRESS_GRACE_MILLIS - 1L);
+        assertEquals(CELLULAR, sa.getPeer());
+        sa.followEsp(PEER, 1_000L + IkeSa.LEFT_ADDRESS_GRACE_MILLIS);
+        assertEquals(PEER, sa.getPeer());
+    }
+
+    @Test
+    public void movingBackWithMobikeIsFollowedAtOnceTest() {
+        final IkeSa sa = movedToCellular();
+        sa.updatePeer(PEER, true, 1_500L);
+        sa.moved(CELLULAR, 1_500L);
+        sa.followEsp(PEER, 1_600L);
+        assertEquals(PEER, sa.getPeer());
+        sa.followEsp(CELLULAR, 1_700L);
+        assertEquals(PEER, sa.getPeer(), "now cellular is the one just left");
+    }
+
+    /**
+     * An SA whose client moved from {@link #PEER} to {@link #CELLULAR}, with MOBIKE, at 1,000 ms.
+     */
+    private static IkeSa movedToCellular() {
+        final IkeSa sa = newSa();
+        sa.updatePeer(CELLULAR, true, 1_000L);
+        sa.moved(PEER, 1_000L);
+
+        return sa;
     }
 
     private static IkeSa newSa() {

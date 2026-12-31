@@ -250,14 +250,17 @@ final class IkeAuthExchange {
     }
 
     /**
-     * Closes {@code identity}'s IKE SAs other than {@code sa}.
+     * Closes {@code identity}'s IKE SAs other than {@code sa}, logging how long ago each last
+     * heard from the client: long, and the client was idle or cut off before it started over.
      */
     private void removeStale(
             final IkeSa sa,
             final String identity) {
+        final long now = context_.getScheduler().now();
         for (final IkeSa stale : registry_.findActive(identity)) {
             if (stale != sa) {
-                LOG.info("Removing stale {} after INITIAL_CONTACT", stale);
+                LOG.info("Removing stale {} after INITIAL_CONTACT; last heard from {}s ago", stale,
+                        (now - stale.getLastSeen()) / 1000L);
                 context_.close(stale, Closed.REPLACED);
             }
         }

@@ -293,7 +293,14 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   off Netty reads one buffer per pull, which used to be up to 64 KiB past the budget), and each upstream
   write is charged `TcpFlow.WRITE_OVERHEAD` on top of its bytes.
 - Only the *newest* authentic ESP packet (highest sequence number, `ChildSa.Opened.newest`) moves the
-  client's address; a late one inside the replay window must not move the tunnel back.
+  client's address; a late one inside the replay window must not move the tunnel back. Nor, for 5 s
+  after a MOBIKE move, may the newest one if it comes from the address the client left
+  (`IkeSa.followEsp`): a phone switching networks still sends there, and following it sent replies to
+  the old network until the phone spoke again. New ports at its current address (a NAT's) are always
+  followed, and past the 5 s so is the old network. Authenticated IKE requests always move it.
+- "Removing stale ... after INITIAL_CONTACT; last heard from Ns ago": the client started over without
+  closing its old SA. N counts from its last authentic packet, so a long one is a client cut off *or*
+  merely idle (NAT keepalives aren't authenticated and don't count).
 - TCP sequence arithmetic is modulo 2^32: compare with `seqGt`, and widen offsets to `long` before
   negating (`-Integer.MIN_VALUE` overflows).
 - `network.dns-client-subnet`: DNS a device sends the gateway (UDP only, never to a resolver of its own)
