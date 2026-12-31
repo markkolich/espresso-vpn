@@ -143,6 +143,33 @@ public final class ActivityTest {
     }
 
     /**
+     * A switch is a new address, not a new port; a login that replaces a tunnel counts by how
+     * long that had been silent, and its event says so.
+     */
+    @Test
+    public void countsNetworkSwitchesAndNewLoginsBySilenceTest() {
+        final IkeSa sa = sa("foo");
+        activity_.moved(sa, new InetSocketAddress("198.51.100.1", 4500));
+        activity_.moved(sa, new InetSocketAddress("192.0.2.7", 4501));
+        for (final long silent : new long[] {9_999L, 10_000L, 59_999L, 60_000L, 150_000L, 1_800_000L}) {
+            now_.set(silent);
+            activity_.closed(sa, IkeResponder.Closed.REPLACED);
+        }
+
+        activity_.closed(sa, IkeResponder.Closed.DISCONNECTED);
+        final Activity.ClientSnapshot foo = activity_.snapshot("foo").orElseThrow();
+        assertEquals(1L, foo.roaming().day(RoamingHistory.SWITCHES));
+        assertEquals(1L, foo.roaming().day(RoamingHistory.LOGINS_AT_ONCE));
+        assertEquals(2L, foo.roaming().day(RoamingHistory.LOGINS_SOON));
+        assertEquals(3L, foo.roaming().day(RoamingHistory.LOGINS_LATE));
+        assertEquals("", foo.events().get(0).detail());
+        assertEquals("last heard from 30m ago", foo.events().get(1).detail());
+        assertEquals("last heard from 2m ago", foo.events().get(2).detail());
+        assertEquals("last heard from 60s ago", foo.events().get(3).detail());
+        assertEquals("last heard from 9s ago", foo.events().get(6).detail());
+    }
+
+    /**
      * Disabling is one event, saying whether it cut a connection (the close itself logs nothing);
      * a wrong key while disabled is a failed login, logged and counted as ever.
      */
@@ -251,6 +278,7 @@ public final class ActivityTest {
         foo.opened();
         foo.refused(new NetStack.Refusal("UDP", Ipv4.parse("224.0.0.251"), 5353, null, "multicast"));
         activity_.connected(sa("foo"));
+        activity_.moved(sa("foo"), new InetSocketAddress("198.51.100.1", 4500));
         activity_.authenticationFailed("mallory", PEER);
 
         final Activity.Saved saved = activity_.save();
@@ -264,7 +292,8 @@ public final class ActivityTest {
         assertEquals(100L, snapshot.bytesReceived());
         assertEquals(200L, snapshot.bytesSent());
         assertEquals(1L, snapshot.connections());
-        assertEquals(Activity.Kind.CONNECTED, snapshot.events().get(0).kind());
+        assertEquals(Activity.Kind.MOVED, snapshot.events().get(0).kind());
+        assertEquals(1L, snapshot.roaming().series(RoamingHistory.SWITCHES).get(then));
         assertEquals(100L, snapshot.traffic().received().get(then));
         assertEquals(200L, snapshot.traffic().sent().get(then));
         assertEquals(40_000L, snapshot.latency().lowestMicros().get(then));

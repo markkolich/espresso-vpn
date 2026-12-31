@@ -57,6 +57,7 @@ public final class EspressoProfileConfig implements ProfileConfig {
     private final DeadPeerDetection deadPeerDetection_;
     private final boolean killSwitch_;
     private final boolean killSwitchAllowLan_;
+    private final boolean cellularFallback_;
 
     @Injectable
     public EspressoProfileConfig(
@@ -72,6 +73,7 @@ public final class EspressoProfileConfig implements ProfileConfig {
         deadPeerDetection_ = toDeadPeerDetection(config.getString(DEAD_PEER_DETECTION_PROP));
         killSwitch_ = config.getBoolean(KILL_SWITCH_PROP);
         killSwitchAllowLan_ = config.getBoolean(KILL_SWITCH_ALLOW_LAN_PROP);
+        cellularFallback_ = config.getBoolean(CELLULAR_FALLBACK_PROP);
         checkKillSwitch(killSwitchDevices(killSwitch_, clientsConfig.getClients()), networkConfig.getRoutes());
         // Espresso removes a client it hasn't heard from in idle-timeout. A device that checks less
         // often than that loses its tunnel while idle without noticing, until it next checks.
@@ -176,6 +178,11 @@ public final class EspressoProfileConfig implements ProfileConfig {
     @Override
     public boolean isKillSwitchAllowLan() {
         return killSwitchAllowLan_;
+    }
+
+    @Override
+    public boolean isCellularFallback() {
+        return cellularFallback_;
     }
 
 }

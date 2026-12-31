@@ -153,6 +153,35 @@ public final class ChartsTest {
     }
 
     @Test
+    public void roamingDrawsSwitchesUpAndLoginsDownTest() {
+        final long[] switches = new long[TrafficHistory.BUCKETS];
+        final long[] atOnce = new long[TrafficHistory.BUCKETS];
+        final long[] soon = new long[TrafficHistory.BUCKETS];
+        final long[] late = new long[TrafficHistory.BUCKETS];
+        switches[0] = 1L;
+        atOnce[1] = 1L;
+        late[4] = 1L;
+        soon[5] = 1L;
+        final RoamingChart roaming = Charts.roamingChart(counters(switches, atOnce, soon, late), Charts.STRIP_CHART);
+
+        // The two logins of point 0's five minutes fill the lower half; its one switch, half the upper.
+        assertEquals("M0.0,24.0 V12.5", roaming.switches());
+        assertEquals("M0.0,24.0 V47.0 M2.5,24.0 V35.5", roaming.logins());
+        assertEquals("1 network switch and 3 new logins in the last 24 hours", roaming.summary());
+        assertEquals("1 under 10 seconds, 1 up to a minute, 1 longer", roaming.silences());
+    }
+
+    @Test
+    public void roamingIsEmptyForADeviceThatNeverMovedTest() {
+        final long[] none = new long[TrafficHistory.BUCKETS];
+        final RoamingChart roaming = Charts.roamingChart(counters(none, none, none, none), Charts.STRIP_CHART);
+        assertEquals("", roaming.switches());
+        assertEquals("", roaming.logins());
+        assertEquals("0 network switches and 0 new logins in the last 24 hours", roaming.summary());
+        assertEquals("", roaming.silences());
+    }
+
+    @Test
     public void mixIsBiggestFirstWithoutWhatWasntUsedTest() {
         final long[] tcp = new long[TrafficHistory.BUCKETS];
         final long[] udp = new long[TrafficHistory.BUCKETS];

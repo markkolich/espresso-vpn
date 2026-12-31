@@ -317,6 +317,14 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   profile's IKEv2 dictionary; a rate slower than `ike.idle-timeout` logs a warning at startup.
   `profile.kill-switch` adds IncludeAllNetworks (plus ExcludeLocalNetworks from `kill-switch-allow-lan`)
   and is refused at startup with split `network.routes`, which would leave devices with no internet.
+  `profile.cellular-fallback` adds EnableFallback (iOS only, so left out when off): a second IKE SA over
+  cellular, with a virtual IP of its own, within the 4 per device. Unverified: whether iOS sends
+  INITIAL_CONTACT on it, which would close the Wi-Fi one (look for "Removing stale ...; last heard from
+  0s ago").
+- The device page's roaming chart is `engine/metrics/RoamingHistory`: MOBIKE moves to another address (a
+  new port alone isn't one) and SAs closed as REPLACED, in series by how long each had been silent
+  (under 10 s, under a minute, longer). A device that closed its tunnel itself and logged in again isn't
+  counted. The REPLACED event in its log says the silence too.
 - SAs Espresso doesn't know (e.g. clients connected from before a restart) get unprotected hints:
   INVALID_IKE_SPI in response to an encrypted request (RFC 7296 2.21.4), and an INVALID_SPI
   INFORMATIONAL for unknown-SPI ESP (1.5) only from an address with no IKE SA and only for packets at

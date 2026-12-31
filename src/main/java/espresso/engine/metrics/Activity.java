@@ -171,7 +171,8 @@ public final class Activity implements IkeResponder.Listener {
      * {@code connectionsOpened}: the last 24 hours of TCP connections the device opened.
      * {@code connectionsOpen}: the last 24 hours of the device's open TCP connections. {@code mix}:
      * the last 24 hours of the device's traffic, both ways, by {@link Protocol} (its ordinal is the
-     * series).
+     * series). {@code roaming}: the last 24 hours of network switches and new logins, the series of
+     * {@link RoamingHistory}.
      */
     public record ClientSnapshot(
             String id,
@@ -188,7 +189,8 @@ public final class Activity implements IkeResponder.Listener {
             @Nullable CounterHistory.Snapshot segments,
             @Nullable CounterHistory.Snapshot connectionsOpened,
             @Nullable GaugeHistory.Snapshot connectionsOpen,
-            @Nullable CounterHistory.Snapshot mix) {
+            @Nullable CounterHistory.Snapshot mix,
+            @Nullable CounterHistory.Snapshot roaming) {
 
         public ClientSnapshot {
             checkNotNull(id, "ID cannot be null.");
@@ -310,7 +312,11 @@ public final class Activity implements IkeResponder.Listener {
                 // Its DISABLED event says so (see disabled).
                 case DISABLED -> null;
             };
-            if (kind != null) {
+            if (kind == Kind.REPLACED) {
+                final long silent = scheduler_.now() - sa.getLastSeen();
+                client.replaced(silent);
+                log(client.getEvents(), client.getId(), kind, sa.getPeer(), EventLog.silence(silent));
+            } else if (kind != null) {
                 log(client.getEvents(), client.getId(), kind, sa.getPeer(), "");
             }
         }
@@ -349,7 +355,8 @@ public final class Activity implements IkeResponder.Listener {
             final InetSocketAddress from) {
         final ClientActivity client = clients_.get(sa.getIdentity());
         if (client != null) {
-            log(client.getEvents(), client.getId(), Kind.MOVED, sa.getPeer(), "from " + address(from));
+            client.moved(from, sa.getPeer());
+            log(client.getEvents(), client.getId(), Kind.MOVED, sa.getPeer(), "from " + EventLog.address(from));
         }
     }
 
@@ -473,22 +480,7 @@ public final class Activity implements IkeResponder.Listener {
             final Kind kind,
             final InetSocketAddress peer,
             final String detail) {
-        if (events.size() == MAX_EVENTS) {
-            events.removeFirst();
-        }
-
-        events.addLast(new Event(Instant.ofEpochMilli(wallClock_.getAsLong()), client, kind, address(peer), detail));
-    }
-
-    private static String address(
-            final InetSocketAddress address) {
-        if (address == null) {
-            return "-";
-        }
-
-        final String host = address.getAddress() != null
-                ? address.getAddress().getHostAddress() : address.getHostString();
-        return host + ":" + address.getPort();
+        EventLog.add(events, wallClock_.getAsLong(), client, kind, peer, detail);
     }
 
 }

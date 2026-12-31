@@ -43,6 +43,7 @@ public interface ProfileConfig {
     String DEAD_PEER_DETECTION_PROP = "dead-peer-detection";
     String KILL_SWITCH_PROP = "kill-switch";
     String KILL_SWITCH_ALLOW_LAN_PROP = "kill-switch-allow-lan";
+    String CELLULAR_FALLBACK_PROP = "cellular-fallback";
 
     String AES_256_GCM = "AES-256-GCM";
     String CHACHA20_POLY1305 = "ChaCha20Poly1305";
@@ -87,6 +88,12 @@ public interface ProfileConfig {
      * bypass the tunnel (ExcludeLocalNetworks).
      */
     boolean isKillSwitchAllowLan();
+
+    /**
+     * Whether iPhones keep a second tunnel over cellular for traffic Wi-Fi Assist moves there when
+     * Wi-Fi is poor (EnableFallback).
+     */
+    boolean isCellularFallback();
 
     /**
      * Apple's DeadPeerDetectionRate values, with how often each checks an idle tunnel.

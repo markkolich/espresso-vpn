@@ -176,6 +176,7 @@ public final class Clients extends AbstractController {
                 deadPeerDetectionRate,
                 client.get().isKillSwitch(profileConfig_.isKillSwitch()),
                 profileConfig_.isKillSwitchAllowLan(),
+                client.get().isCellularFallback(profileConfig_.isCellularFallback()),
                 ppk,
                 client.get().ppkRequired());
 

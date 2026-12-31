@@ -84,9 +84,9 @@ public final class EspressoProfileConfigTest {
     public void killSwitchDevicesAreEachDevicesOwnOrTheDefaultTest() {
         final ClientsConfig.Client foo = new ClientsConfig.Client("foo", "foo-test-key-0123456789abcdef");
         final ClientsConfig.Client bar = new ClientsConfig.Client("bar", "bar-test-key-0123456789abcdef", null,
-                false, null, true);
+                false, null, true, null);
         final ClientsConfig.Client baz = new ClientsConfig.Client("baz", "baz-test-key-0123456789abcdef", null,
-                false, null, false);
+                false, null, false, null);
         assertEquals(ImmutableList.of("bar"),
                 EspressoProfileConfig.killSwitchDevices(false, ImmutableList.of(foo, bar, baz)));
         assertEquals(ImmutableList.of("foo", "bar"),

@@ -136,6 +136,7 @@ public final class Views {
                 sas,
                 Charts.lossChart(client.segments(), Charts.STRIP_CHART),
                 Charts.connectionsChart(client.connectionsOpened(), client.connectionsOpen(), Charts.STRIP_CHART),
+                Charts.roamingChart(client.roaming(), Charts.STRIP_CHART),
                 ConnectionsPage.openConnections(device.connected(), vpnServer_.getConnections(id)),
                 events(client.events()),
                 Charts.DEVICE_CHART,

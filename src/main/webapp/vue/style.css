@@ -66,6 +66,9 @@ h3 { margin: 16px 0 4px; font-size: 12px; color: var(--muted); text-transform: u
 .chart path.loss { fill: none; stroke: var(--loss); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .chart path.opened { fill: none; stroke: var(--conn); stroke-width: 2; opacity: .45; vector-effect: non-scaling-stroke; }
 .chart .conn { stroke: var(--conn); }
+.chart path.switches, .chart path.logins { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.chart path.switches { stroke: var(--net); }
+.chart path.logins { stroke: var(--up); }
 .mix { display: flex; height: 14px; margin: 4px 0 8px; border-radius: 7px; overflow: hidden; background: var(--panel); }
 .mix span { display: block; height: 100%; }
 .mix-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; }
@@ -96,6 +99,8 @@ h3 { margin: 16px 0 4px; font-size: 12px; color: var(--muted); text-transform: u
 .net-key { color: var(--net); }
 .loss-key { color: var(--loss); }
 .conn-key { color: var(--conn); }
+.switch-key { color: var(--net); }
+.login-key { color: var(--up); }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 0 24px; }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; }

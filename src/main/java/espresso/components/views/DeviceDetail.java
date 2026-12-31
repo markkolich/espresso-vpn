@@ -38,9 +38,10 @@ import static com.google.common.base.Preconditions.checkNotNull;
  * <p>{@code device}: the device, its traffic charted in {@code chart}. {@code packets}: packets
  * down and up since startup, e.g. "1200 / 900". {@code sas}: its IKE SAs right now.
  * {@code loss}: its retransmissions, charted in {@code strip}. {@code connections}: its TCP
- * connections, charted in {@code strip}. {@code openConnections}: its connections open right
+ * connections, charted in {@code strip}. {@code roaming}: its network switches and new logins,
+ * charted in {@code strip}. {@code openConnections}: its connections open right
  * now. {@code events}: its log, newest first. {@code chart}: the size of its traffic chart.
- * {@code strip}: the size of its retransmission and connection charts.
+ * {@code strip}: the size of its retransmission, connection and roaming charts.
  */
 public record DeviceDetail(
         Device device,
@@ -48,6 +49,7 @@ public record DeviceDetail(
         List<Sa> sas,
         LossChart loss,
         ConnectionsChart connections,
+        RoamingChart roaming,
         OpenConnections openConnections,
         List<Event> events,
         Chart chart,
@@ -59,6 +61,7 @@ public record DeviceDetail(
         checkNotNull(sas, "Sas cannot be null.");
         checkNotNull(loss, "Loss cannot be null.");
         checkNotNull(connections, "Connections cannot be null.");
+        checkNotNull(roaming, "Roaming cannot be null.");
         checkNotNull(openConnections, "Open connections cannot be null.");
         checkNotNull(events, "Events cannot be null.");
         checkNotNull(chart, "Chart cannot be null.");

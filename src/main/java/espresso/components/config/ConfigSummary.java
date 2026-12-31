@@ -135,7 +135,10 @@ public final class ConfigSummary {
                                 clients.getClients(), ClientsConfig.Client::killSwitch)),
                         setting("profile.kill-switch-allow-lan", "Kill switch lets the LAN bypass",
                                 onOff(profile.isKillSwitchAllowLan())
-                                        + " (applies only where the kill switch is on)"))),
+                                        + " (applies only where the kill switch is on)"),
+                        setting("profile.cellular-fallback", "Second tunnel over cellular (iPhone)",
+                                perDevice(profile.isCellularFallback(), clients.getClients(),
+                                        ClientsConfig.Client::cellularFallback)))),
                 new Section("Tunnel", ImmutableList.of(
                         setting("network.routes", "Routes", routes(network.getRoutes())),
                         setting("network.pool", "Address pool",

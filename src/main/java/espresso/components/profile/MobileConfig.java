@@ -50,6 +50,10 @@ import static com.google.common.base.Preconditions.checkNotNull;
  * again or turned off. {@code killSwitchAllowLan} lets the local network's own traffic (printers,
  * AirPlay) bypass it (ExcludeLocalNetworks), which is also how TunnelCrack's LocalNet attack leaks.
  *
+ * <p>With {@code cellularFallback}, EnableFallback (iOS 13+, not macOS) has the device open a second
+ * tunnel over cellular for traffic Wi-Fi Assist moves there when Wi-Fi is poor: a second IKE SA, with
+ * a virtual IP of its own. Left out when off, as macOS doesn't know it.
+ *
  * <p>The profile contains the key in clear text: treat the file like a password.
  *
  * <p>{@code displayName}: the VPN's name in Settings. {@code remoteAddress}: the DNS name or
@@ -60,9 +64,9 @@ import static com.google.common.base.Preconditions.checkNotNull;
  * connecting always. {@code deadPeerDetectionRate}: the DeadPeerDetectionRate: "None", "Low",
  * "Medium" or "High". {@code killSwitch}: whether all traffic must go through the tunnel, or
  * nowhere. {@code killSwitchAllowLan}: with the kill switch, whether local network traffic may
- * bypass it. {@code ppk}: the device's post-quantum preshared key (RFC 8784, iOS 18+), or null for
- * none; its identifier is the client id. {@code ppkMandatory}: with a PPK, whether the device must
- * use it (PPKMandatory).
+ * bypass it. {@code cellularFallback}: whether to keep a second tunnel over cellular. {@code ppk}:
+ * the device's post-quantum preshared key (RFC 8784, iOS 18+), or null for none; its identifier is
+ * the client id. {@code ppkMandatory}: with a PPK, whether the device must use it (PPKMandatory).
  */
 public record MobileConfig(
         String displayName,
@@ -75,6 +79,7 @@ public record MobileConfig(
         String deadPeerDetectionRate,
         boolean killSwitch,
         boolean killSwitchAllowLan,
+        boolean cellularFallback,
         @Nullable byte[] ppk,
         boolean ppkMandatory) {
 
@@ -132,7 +137,8 @@ public record MobileConfig(
                   <key>ExcludeLocalNetworks</key><integer>%d</integer>""".formatted(excludeLocalNetworks)
                 : """
                   <key>IncludeAllNetworks</key><integer>0</integer>""";
-        final String extraKeys = (onDemandKeys + "\n" + killSwitchKeys + ppkKeys()).stripLeading();
+        final String fallbackKeys = cellularFallback ? "\n<key>EnableFallback</key><integer>1</integer>" : "";
+        final String extraKeys = (onDemandKeys + "\n" + killSwitchKeys + fallbackKeys + ppkKeys()).stripLeading();
         final String ikeSuite = suite.formatted(xml(encryption), DH_GROUP, IKE_LIFETIME_MINUTES);
         final String childSuite = suite.formatted(xml(encryption), DH_GROUP, CHILD_LIFETIME_MINUTES);
         final String extraKeysIndented = extraKeys.indent(8).stripTrailing();

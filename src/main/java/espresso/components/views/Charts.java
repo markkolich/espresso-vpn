@@ -33,6 +33,7 @@ import espresso.engine.metrics.CounterHistory;
 import espresso.engine.metrics.GaugeHistory;
 import espresso.engine.metrics.LatencyHistory;
 import espresso.engine.metrics.Protocol;
+import espresso.engine.metrics.RoamingHistory;
 import espresso.engine.metrics.TrafficHistory;
 
 import java.util.Arrays;
@@ -40,11 +41,13 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.OptionalLong;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /**
  * The status pages' charts, drawn as SVG paths and polylines in a {@link Chart}'s viewBox:
  * each device's traffic with its latency to the device and to the internet, the share of TCP data
- * resent, its connections, and its traffic mix. Also the numbers that come with them.
+ * resent, its connections, its roaming, and its traffic mix. Also the numbers that come with them.
  */
 public final class Charts {
 
@@ -290,6 +293,34 @@ public final class Charts {
     }
 
     /**
+     * Each chart point's network switches (bars up from the middle) and new logins (bars down).
+     */
+    /* package */ static RoamingChart roamingChart(
+            final CounterHistory.Snapshot roaming,
+            final Chart chart) {
+        final long[] switches = downsample(roaming.series(RoamingHistory.SWITCHES), chart.points());
+        final long[] atOnce = downsample(roaming.series(RoamingHistory.LOGINS_AT_ONCE), chart.points());
+        final long[] soon = downsample(roaming.series(RoamingHistory.LOGINS_SOON), chart.points());
+        final long[] late = downsample(roaming.series(RoamingHistory.LOGINS_LATE), chart.points());
+        final long[] logins = new long[chart.points()];
+        Arrays.setAll(logins, i -> atOnce[i] + soon[i] + late[i]);
+        final long most = Math.max(1L, Math.max(highest(switches), highest(logins)));
+
+        final long daySwitches = roaming.day(RoamingHistory.SWITCHES);
+        final long dayAtOnce = roaming.day(RoamingHistory.LOGINS_AT_ONCE);
+        final long daySoon = roaming.day(RoamingHistory.LOGINS_SOON);
+        final long dayLate = roaming.day(RoamingHistory.LOGINS_LATE);
+        final long dayLogins = dayAtOnce + daySoon + dayLate;
+        final String summary = daySwitches + " network switch" + (daySwitches == 1L ? "" : "es") + " and "
+                + dayLogins + " new login" + (dayLogins == 1L ? "" : "s") + " in the last 24 hours";
+        final String silences = dayLogins == 0L ? "" : dayAtOnce + " under 10 seconds, " + daySoon
+                + " up to a minute, " + dayLate + " longer";
+
+        return new RoamingChart(barsFromTheMiddle(switches, most, chart, -1.0),
+                barsFromTheMiddle(logins, most, chart, 1.0), summary, silences);
+    }
+
+    /**
      * A latency line on its own scale: see {@link #latencyLine(long[], long, Chart)}.
      */
     /* package */ static String latencyPath(
@@ -390,6 +421,24 @@ public final class Charts {
         }
 
         return sb.toString();
+    }
+
+    /**
+     * Bars from the chart's middle, up ({@code direction} -1) or down (1): {@code most} fills its half.
+     */
+    private static String barsFromTheMiddle(
+            final long[] values,
+            final long most,
+            final Chart chart,
+            final double direction) {
+        final double middle = chart.height() / 2.0;
+        final double step = (double) chart.width() / (chart.points() - 1);
+
+        return IntStream.range(0, values.length)
+                .filter(i -> values[i] > 0L)
+                .mapToObj(i -> String.format(Locale.US, "M%.1f,%.1f V%.1f", i * step, middle,
+                        middle + direction * values[i] * (middle - 1.0) / most))
+                .collect(Collectors.joining(" "));
     }
 
     private static long max(

@@ -87,9 +87,9 @@ public final class ConfigSummaryTest {
     public void describesOnDemandPerDeviceTest() {
         final ClientsConfig.Client foo = new ClientsConfig.Client("foo", "foo-test-key-0123456789abcdef");
         final ClientsConfig.Client bar = new ClientsConfig.Client("bar", "bar-test-key-0123456789abcdef", null,
-                false, true, null);
+                false, true, null, null);
         final ClientsConfig.Client baz = new ClientsConfig.Client("baz", "baz-test-key-0123456789abcdef", null,
-                false, false, null);
+                false, false, null, null);
         assertEquals("off", ConfigSummary.onDemand(false, ImmutableList.of(foo)));
         assertEquals("off; on for bar", ConfigSummary.onDemand(false, ImmutableList.of(foo, bar, baz)));
         assertEquals("on; off for baz", ConfigSummary.onDemand(true, ImmutableList.of(foo, bar, baz)));
@@ -99,11 +99,20 @@ public final class ConfigSummaryTest {
     public void describesTheKillSwitchPerDeviceTest() {
         final ClientsConfig.Client foo = new ClientsConfig.Client("foo", "foo-test-key-0123456789abcdef");
         final ClientsConfig.Client bar = new ClientsConfig.Client("bar", "bar-test-key-0123456789abcdef", null,
-                false, null, true);
+                false, null, true, null);
         assertEquals("off; on for bar",
                 ConfigSummary.perDevice(false, ImmutableList.of(foo, bar), ClientsConfig.Client::killSwitch));
         // A device that sets the same as the default isn't an exception.
         assertEquals("on", ConfigSummary.perDevice(true, ImmutableList.of(foo, bar), ClientsConfig.Client::killSwitch));
+    }
+
+    @Test
+    public void describesCellularFallbackPerDeviceTest() {
+        final ClientsConfig.Client foo = new ClientsConfig.Client("foo", "foo-test-key-0123456789abcdef");
+        final ClientsConfig.Client bar = new ClientsConfig.Client("bar", "bar-test-key-0123456789abcdef", null,
+                false, null, null, true);
+        assertEquals("off; on for bar", ConfigSummary.perDevice(false, ImmutableList.of(foo, bar),
+                ClientsConfig.Client::cellularFallback));
     }
 
 }

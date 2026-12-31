@@ -48,6 +48,7 @@ public interface ClientsConfig {
     String PPK_REQUIRED_PROP = "ppk-required";
     String ON_DEMAND_PROP = "on-demand";
     String KILL_SWITCH_PROP = "kill-switch";
+    String CELLULAR_FALLBACK_PROP = "cellular-fallback";
 
     /**
      * One allowed device.
@@ -58,7 +59,9 @@ public interface ClientsConfig {
      * having a PPK, the device must use it to connect. {@code onDemand}: whether this device's
      * profile turns on Connect On Demand, overriding {@code espresso.profile.on-demand}; null to
      * follow it. {@code killSwitch}: whether this device's profile has the kill switch, overriding
-     * {@code espresso.profile.kill-switch}; null to follow it.
+     * {@code espresso.profile.kill-switch}; null to follow it. {@code cellularFallback}: whether
+     * this device's profile has a second tunnel over cellular, overriding
+     * {@code espresso.profile.cellular-fallback}; null to follow it.
      */
     record Client(
             String id,
@@ -66,7 +69,8 @@ public interface ClientsConfig {
             @Nullable String ppk,
             boolean ppkRequired,
             @Nullable Boolean onDemand,
-            @Nullable Boolean killSwitch) {
+            @Nullable Boolean killSwitch,
+            @Nullable Boolean cellularFallback) {
 
         public Client {
             checkNotNull(id, "ID cannot be null.");
@@ -79,7 +83,7 @@ public interface ClientsConfig {
         public Client(
                 final String clientId,
                 final String clientPsk) {
-            this(clientId, clientPsk, null, false, null, null);
+            this(clientId, clientPsk, null, false, null, null, null);
         }
 
         /**
@@ -90,7 +94,7 @@ public interface ClientsConfig {
                 final String clientPsk,
                 final String clientPpk,
                 final boolean clientPpkRequired) {
-            this(clientId, clientPsk, clientPpk, clientPpkRequired, null, null);
+            this(clientId, clientPsk, clientPpk, clientPpkRequired, null, null, null);
         }
 
         /**
@@ -100,6 +104,15 @@ public interface ClientsConfig {
         public boolean isKillSwitch(
                 final boolean defaultKillSwitch) {
             return killSwitch != null ? killSwitch : defaultKillSwitch;
+        }
+
+        /**
+         * Whether this device's profile has a second tunnel over cellular: its own setting if it
+         * has one, else {@code defaultCellularFallback} ({@code espresso.profile.cellular-fallback}).
+         */
+        public boolean isCellularFallback(
+                final boolean defaultCellularFallback) {
+            return cellularFallback != null ? cellularFallback : defaultCellularFallback;
         }
 
         /**

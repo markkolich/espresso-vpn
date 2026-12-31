@@ -30,6 +30,7 @@ import com.google.common.collect.ImmutableList;
 import espresso.engine.loop.Scheduler;
 import espresso.engine.net.NetStack;
 
+import java.net.InetSocketAddress;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -54,6 +55,7 @@ final class ClientActivity implements NetStack.Meter {
     private final CounterHistory connectionsOpened_;
     private final GaugeHistory connectionsOpen_;
     private final CounterHistory mix_;
+    private final RoamingHistory roaming_;
     private final Deque<Activity.Event> events_;
     private final Deque<Activity.Refused> refused_;
     private long bytesReceived_;
@@ -82,6 +84,7 @@ final class ClientActivity implements NetStack.Meter {
         connectionsOpened_ = new CounterHistory(1, now);
         connectionsOpen_ = new GaugeHistory(now);
         mix_ = new CounterHistory(Protocol.values().length, now);
+        roaming_ = new RoamingHistory(now);
     }
 
     @Override
@@ -190,6 +193,23 @@ final class ClientActivity implements NetStack.Meter {
         connections_++;
     }
 
+    /**
+     * The client moved with MOBIKE.
+     */
+    /* package */ void moved(
+            final InetSocketAddress from,
+            final InetSocketAddress to) {
+        roaming_.moved(scheduler_.now(), from, to);
+    }
+
+    /**
+     * The client logged in again, replacing a tunnel last heard from {@code silentMillis} ago.
+     */
+    /* package */ void replaced(
+            final long silentMillis) {
+        roaming_.replaced(scheduler_.now(), silentMillis);
+    }
+
     /* package */ void authenticationFailed() {
         authFailures_++;
     }
@@ -242,6 +262,10 @@ final class ClientActivity implements NetStack.Meter {
             mix_.restore(snapshot.mix(), now, elapsedMinutes);
         }
 
+        if (snapshot.roaming() != null) {
+            roaming_.restore(snapshot.roaming(), now, elapsedMinutes);
+        }
+
         refused_.clear();
         Activity.orEmpty(refused).stream().limit(Activity.MAX_REFUSED).forEach(refused_::addLast);
     }
@@ -253,7 +277,7 @@ final class ClientActivity implements NetStack.Meter {
                 ImmutableList.copyOf(events_).reverse(), traffic_.snapshot(now),
                 latency_.snapshot(now), internetLatency_.snapshot(now), segments_.snapshot(now),
                 connectionsOpened_.snapshot(now), connectionsOpen_.snapshot(now),
-                mix_.snapshot(now));
+                mix_.snapshot(now), roaming_.snapshot(now));
     }
 
 }

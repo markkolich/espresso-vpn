@@ -82,6 +82,17 @@ public final class MobileConfigTest {
     }
 
     @Test
+    public void cellularFallbackIsLeftOutUnlessOnTest() throws Exception {
+        final Element on = ikev2(new MobileConfig("Espresso VPN", "vpn.example.com", "vpn.example.com", "foobar",
+                "secret", "ChaCha20Poly1305", true, "Medium", false, true, true, new byte[32], true).toXml());
+        final Node fallback = value(on, "EnableFallback").orElseThrow();
+        assertEquals("integer", ((Element) fallback).getTagName());
+        assertEquals("1", fallback.getTextContent());
+        assertTrue(value(on, "PPK").isPresent(), "what follows it is still there");
+        assertFalse(value(ikev2(profile(true, "Medium")), "EnableFallback").isPresent());
+    }
+
+    @Test
     public void carriesThePostQuantumKeyTest() throws Exception {
         final byte[] ppk = new byte[32];
         for (int i = 0; i < ppk.length; i++) {
@@ -89,7 +100,7 @@ public final class MobileConfigTest {
         }
 
         final Element ikev2 = ikev2(new MobileConfig("Espresso VPN", "vpn.example.com", "vpn.example.com", "foobar",
-                "secret", "ChaCha20Poly1305", false, "Medium", false, true, ppk, true).toXml());
+                "secret", "ChaCha20Poly1305", false, "Medium", false, true, false, ppk, true).toXml());
         final Node data = value(ikev2, "PPK").orElseThrow();
         assertEquals("data", ((Element) data).getTagName());
         final String encoded = data.getTextContent().trim();
@@ -104,7 +115,7 @@ public final class MobileConfigTest {
     @Test
     public void escapesValuesTest() throws Exception {
         final String xml = new MobileConfig("Foo & <Bar>", "vpn.example.com", "vpn.example.com", "foobar",
-                "secret", "ChaCha20Poly1305", false, "Low", false, true, null, false).toXml();
+                "secret", "ChaCha20Poly1305", false, "Low", false, true, false, null, false).toXml();
         assertTrue(xml.contains("Foo &amp; &lt;Bar&gt;"));
         assertEquals("Foo & <Bar>", value(top(xml), "PayloadDisplayName").orElseThrow().getTextContent());
     }
@@ -113,13 +124,13 @@ public final class MobileConfigTest {
             final boolean onDemand,
             final String deadPeerDetection) {
         return new MobileConfig("Espresso VPN", "vpn.example.com", "vpn.example.com", "foobar", "secret",
-                "ChaCha20Poly1305", onDemand, deadPeerDetection, false, true, null, false).toXml();
+                "ChaCha20Poly1305", onDemand, deadPeerDetection, false, true, false, null, false).toXml();
     }
 
     private static String killSwitch(
             final boolean allowLan) {
         return new MobileConfig("Espresso VPN", "vpn.example.com", "vpn.example.com", "foobar", "secret",
-                "ChaCha20Poly1305", true, "High", true, allowLan, null, false).toXml();
+                "ChaCha20Poly1305", true, "High", true, allowLan, false, null, false).toXml();
     }
 
     private static Document parse(

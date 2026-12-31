@@ -95,6 +95,15 @@ async function setEnabled(event) {
       <p v-else class="muted">Nothing refused since the server started.</p>
       <p class="note">The last 50 kinds of packet, by protocol, destination and reason; a repeat moves to the top and counts again. Nothing records what they contained.</p>
 
+      <h2>Roaming <span class="muted">&middot; <span class="switch-key">network switches</span> up, <span class="login-key">new logins</span> down</span></h2>
+      <svg class="chart strip" :viewBox="`0 0 ${view.strip.width} ${view.strip.height}`" preserveAspectRatio="none" role="img" :aria-label="view.roaming.summary">
+        <title>{{ view.roaming.summary }}</title>
+        <path class="base" :d="`M0,${view.strip.height / 2} H${view.strip.width}`" />
+        <path v-if="view.roaming.switches" class="switches" :d="view.roaming.switches" />
+        <path v-if="view.roaming.logins" class="logins" :d="view.roaming.logins" />
+      </svg>
+      <p class="note">{{ view.roaming.summary }}.<template v-if="view.roaming.silences"> Silent before those logins: {{ view.roaming.silences }}.</template> At a switch the tunnel followed the device to another network; at a new login it had to start over, and its open connections closed. A long silence means the network went dead, or the device was idle.</p>
+
       <h2>Retransmissions <span class="muted">&middot; <span class="loss-key">share of TCP data resent to the device</span></span></h2>
       <svg class="chart strip" :viewBox="`0 0 ${view.strip.width} ${view.strip.height}`" preserveAspectRatio="none" role="img" :aria-label="view.loss.summary">
         <title>{{ view.loss.summary }}</title>

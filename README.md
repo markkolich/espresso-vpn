@@ -235,7 +235,14 @@ the cost of reaching local devices only through the VPN. A device can set its ow
 `espresso.clients` too, e.g. on only for the one device that also has `on-demand = true`, so no device
 is left blocked without reconnecting by itself.
 
-All of these are in the profile, so reinstall each device's profile after changing them.
+`cellular-fallback = true` on an iPhone in `espresso.clients` (iOS's EnableFallback, iOS 13+; Macs don't
+have it) has it open a second tunnel over cellular, for traffic Wi-Fi Assist moves there when the Wi-Fi is
+poor. It uses cellular data. `espresso.profile.cellular-fallback` is the default for every device, off.
+
+A device's page charts its roaming over the last 24 hours: each time it switched networks and the tunnel
+followed, and each time it had to log in again instead, with how long the old tunnel had been silent.
+
+All of these settings are in the profile, so reinstall each device's profile after changing them.
 
 ### Post-quantum protection
 

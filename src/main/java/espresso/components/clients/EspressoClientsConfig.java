@@ -71,7 +71,8 @@ public final class EspressoClientsConfig implements ClientsConfig {
                         c.hasPath(PPK_PROP) ? c.getString(PPK_PROP) : null,
                         !c.hasPath(PPK_REQUIRED_PROP) || c.getBoolean(PPK_REQUIRED_PROP),
                         c.hasPath(ON_DEMAND_PROP) ? c.getBoolean(ON_DEMAND_PROP) : null,
-                        c.hasPath(KILL_SWITCH_PROP) ? c.getBoolean(KILL_SWITCH_PROP) : null))
+                        c.hasPath(KILL_SWITCH_PROP) ? c.getBoolean(KILL_SWITCH_PROP) : null,
+                        c.hasPath(CELLULAR_FALLBACK_PROP) ? c.getBoolean(CELLULAR_FALLBACK_PROP) : null))
                 .collect(ImmutableList.toImmutableList());
         final Map<String, Client> byId = Maps.newHashMap();
         for (final Client client : clients_) {

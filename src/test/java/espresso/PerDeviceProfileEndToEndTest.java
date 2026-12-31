@@ -32,8 +32,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A device's own on-demand and kill-switch override {@code espresso.profile.on-demand} and
- * {@code espresso.profile.kill-switch} for its profile alone.
+ * A device's own on-demand, kill-switch and cellular-fallback override those of
+ * {@code espresso.profile} for its profile alone.
  */
 public final class PerDeviceProfileEndToEndTest extends AbstractEndToEndTest {
 
@@ -61,6 +61,14 @@ public final class PerDeviceProfileEndToEndTest extends AbstractEndToEndTest {
                 .contains("<key>IncludeAllNetworks</key><integer>1</integer>"), "alice turns it on for herself");
         assertTrue(get("/clients/bob@example.com/mobileconfig").body()
                 .contains("<key>IncludeAllNetworks</key><integer>0</integer>"), "bob follows the default");
+    }
+
+    @Test
+    public void eachDeviceGetsItsOwnCellularFallbackOrTheDefaultTest() throws Exception {
+        assertTrue(get("/clients/alice/mobileconfig").body()
+                .contains("<key>EnableFallback</key><integer>1</integer>"), "alice turns it on for herself");
+        assertFalse(get("/clients/bob@example.com/mobileconfig").body().contains("EnableFallback"),
+                "bob follows the default, off");
     }
 
     @Test

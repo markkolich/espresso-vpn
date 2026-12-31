@@ -57,16 +57,24 @@ public final class EspressoClientsConfigTest {
     public void onDemandFollowsTheDefaultUnlessSetTest() {
         assertTrue(new ClientsConfig.Client("foobar", PSK).isOnDemand(true));
         assertFalse(new ClientsConfig.Client("foobar", PSK).isOnDemand(false));
-        assertTrue(new ClientsConfig.Client("foobar", PSK, null, false, true, null).isOnDemand(false));
-        assertFalse(new ClientsConfig.Client("foobar", PSK, null, false, false, null).isOnDemand(true));
+        assertTrue(new ClientsConfig.Client("foobar", PSK, null, false, true, null, null).isOnDemand(false));
+        assertFalse(new ClientsConfig.Client("foobar", PSK, null, false, false, null, null).isOnDemand(true));
+    }
+
+    @Test
+    public void cellularFallbackFollowsTheDefaultUnlessSetTest() {
+        assertTrue(new ClientsConfig.Client("foobar", PSK).isCellularFallback(true));
+        assertFalse(new ClientsConfig.Client("foobar", PSK).isCellularFallback(false));
+        assertTrue(new ClientsConfig.Client("foobar", PSK, null, false, null, null, true).isCellularFallback(false));
+        assertFalse(new ClientsConfig.Client("foobar", PSK, null, false, null, null, false).isCellularFallback(true));
     }
 
     @Test
     public void killSwitchFollowsTheDefaultUnlessSetTest() {
         assertTrue(new ClientsConfig.Client("foobar", PSK).isKillSwitch(true));
         assertFalse(new ClientsConfig.Client("foobar", PSK).isKillSwitch(false));
-        assertTrue(new ClientsConfig.Client("foobar", PSK, null, false, null, true).isKillSwitch(false));
-        assertFalse(new ClientsConfig.Client("foobar", PSK, null, false, null, false).isKillSwitch(true));
+        assertTrue(new ClientsConfig.Client("foobar", PSK, null, false, null, true, null).isKillSwitch(false));
+        assertFalse(new ClientsConfig.Client("foobar", PSK, null, false, null, false, null).isKillSwitch(true));
     }
 
 }
