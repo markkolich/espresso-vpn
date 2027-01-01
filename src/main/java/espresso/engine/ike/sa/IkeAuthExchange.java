@@ -251,7 +251,7 @@ final class IkeAuthExchange {
 
     /**
      * Closes {@code identity}'s IKE SAs other than {@code sa}, logging how long ago each last
-     * heard from the client: long, and the client was idle or cut off before it started over.
+     * heard from the client, and what it last asked: see {@link ClientTrace}.
      */
     private void removeStale(
             final IkeSa sa,
@@ -261,6 +261,7 @@ final class IkeAuthExchange {
             if (stale != sa) {
                 LOG.info("Removing stale {} after INITIAL_CONTACT; last heard from {}s ago", stale,
                         (now - stale.getLastSeen()) / 1000L);
+                stale.getTrace().startedOver(stale, now);
                 context_.close(stale, Closed.REPLACED);
             }
         }

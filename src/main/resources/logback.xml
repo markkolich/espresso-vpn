@@ -23,6 +23,14 @@
         <appender-ref ref="STDOUT"/>
     </logger>
 
+    <!--
+      Why clients start over: what a replaced connection last asked, and moves without MOBIKE.
+      DEBUG turns it on, INFO off.
+    -->
+    <logger name="espresso.engine.ike.sa.ClientTrace" additivity="false" level="DEBUG">
+        <appender-ref ref="STDOUT"/>
+    </logger>
+
     <root level="INFO">
         <appender-ref ref="STDOUT"/>
     </root>

@@ -33,7 +33,8 @@ const updated = computed(() => refresh.updatedAt && refresh.updatedAt.toLocaleTi
     </div>
   </header>
   <main>
-    <router-view :key="route.fullPath" />
+    <!-- Keyed by path, not the whole URL: a device's tabs (?tab=) are one page. -->
+    <router-view :key="route.path" />
   </main>
   <footer>
     <p>Espresso {{ settings.version }} ({{ settings.buildNumber }})<template v-if="updated"> &middot; {{ updated }}</template><template v-if="refresh.intervalMillis > 0">, refreshes every {{ refresh.intervalMillis / 1000 }}s</template></p>

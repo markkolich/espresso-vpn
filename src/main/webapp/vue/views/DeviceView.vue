@@ -10,7 +10,8 @@ import PageState from '../components/PageState.vue';
 import TrafficChart from '../components/TrafficChart.vue';
 
 // The router remounts this view for each device (App.vue keys it by path), so the id is fixed.
-const id = useRoute().params.id;
+const route = useRoute();
+const id = route.params.id;
 
 const { data: view, error, reload } = usePoll(() => api.device(id), PAGE_REFRESH_MILLIS);
 // The open connections refresh on their own, faster; until their first load, the page's copy.
@@ -19,6 +20,17 @@ const { data: live } = usePoll(() => api.connections(id), LIVE_REFRESH_MILLIS, {
 const missing = computed(() => error.value && error.value.status === 404);
 const device = computed(() => view.value && view.value.device);
 const open = computed(() => live.value || (view.value && view.value.openConnections));
+
+// The open tab is in the URL (?tab=refused), so a reload or a link keeps it; the first has none.
+const tabs = computed(() => [
+  { key: 'traffic', label: 'Traffic' },
+  { key: 'activity', label: 'Activity' },
+  { key: 'connections', label: 'Connections', count: open.value && open.value.connections.length },
+  { key: 'refused', label: 'Refused', count: open.value && open.value.refused.length },
+  { key: 'details', label: 'Details' },
+]);
+const tab = computed(() => (tabs.value.some((t) => t.key === route.query.tab) ? route.query.tab : 'traffic'));
+const tabLink = (key) => ({ query: key === 'traffic' ? {} : { tab: key } });
 
 // Disabling and enabling the device: the switch shows the server's state, so a refusal (or a
 // cancel) leaves it where it was, and the page reloads to show what changed.
@@ -67,69 +79,79 @@ async function setEnabled(event) {
       <p v-if="saveError" class="warnings">{{ saveError }}</p>
       <p class="sub"><template v-if="device.connected">Connected for {{ device.connectedFor }} from <code>{{ device.peer }}</code> as <code>{{ device.virtualIp }}</code></template><template v-else-if="!device.enabled">Disabled, not connected</template><template v-else>Not connected</template> &middot; <a :href="links.mobileconfig(id)">{{ id }}.mobileconfig</a></p>
 
-      <h2>Last 24 hours <span class="muted">&middot; <span class="down-key">{{ device.downDay }} down</span>, <span class="up-key">{{ device.upDay }} up</span><template v-if="device.latencyTypical">, latency <span class="rtt-key">to the device</span></template><template v-if="device.internetTypical">{{ device.latencyTypical ? ' and' : ', latency' }} <span class="net-key">to the internet</span></template></span></h2>
-      <TrafficChart :line="device.traffic" :chart="view.chart" size="big" />
-      <ChartAxis detailed />
+      <nav class="tabs" :aria-label="`${id}'s page`">
+        <!-- The tabs differ only by query, which the router doesn't count: it would mark them all as the current page. -->
+        <router-link v-for="t in tabs" :key="t.key" :to="tabLink(t.key)" :class="{ active: tab === t.key }" :aria-current="tab === t.key ? 'page' : undefined">{{ t.label }}<span v-if="t.count" class="count">{{ t.count }}</span></router-link>
+      </nav>
 
-      <h2>Connections <span class="muted">&middot; open right now, updated live</span></h2>
-      <ConnectionsTable :open="open" />
-      <p class="note">Names come from each connection's TLS server name, else from what the device looked up in DNS. Latency is the lowest round trip <span class="rtt-key">to the device</span>, and how long connecting <span class="net-key">to the server</span> took. Tap a heading to sort.</p>
+      <template v-if="tab === 'traffic'">
+        <h2>Last 24 hours <span class="muted">&middot; <span class="down-key">{{ device.downDay }} down</span>, <span class="up-key">{{ device.upDay }} up</span><template v-if="device.latencyTypical">, latency <span class="rtt-key">to the device</span></template><template v-if="device.internetTypical">{{ device.latencyTypical ? ' and' : ', latency' }} <span class="net-key">to the internet</span></template></span></h2>
+        <TrafficChart :line="device.traffic" :chart="view.chart" size="big" />
+        <ChartAxis detailed />
 
-      <h2>Refused <span class="muted">&middot; packets Espresso didn't relay, newest first, updated live</span></h2>
-      <div v-if="open && open.refused && open.refused.length" class="scroll">
-        <table class="refused">
-          <thead>
-            <tr><th>Last</th><th>Protocol</th><th>Destination</th><th>Why</th><th class="num">Times</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="r in open.refused" :key="`${r.protocol}-${r.destination}-${r.reason}`">
-              <td class="label">{{ r.when }}</td>
-              <td>{{ r.protocol }}</td>
-              <td><template v-if="r.host"><strong class="host">{{ r.host }}</strong><br><code class="muted">{{ r.destination }}</code></template><code v-else>{{ r.destination }}</code></td>
-              <td>{{ r.reason }}</td>
-              <td class="num">{{ r.count }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <p v-else class="muted">Nothing refused since the server started.</p>
-      <p class="note">The last 50 kinds of packet, by protocol, destination and reason; a repeat moves to the top and counts again. Nothing records what they contained.</p>
+        <h2>Roaming <span class="muted">&middot; <span class="switch-key">network switches</span> up, <span class="login-key">new logins</span> down</span></h2>
+        <svg class="chart strip" :viewBox="`0 0 ${view.strip.width} ${view.strip.height}`" preserveAspectRatio="none" role="img" :aria-label="view.roaming.summary">
+          <title>{{ view.roaming.summary }}</title>
+          <path class="base" :d="`M0,${view.strip.height / 2} H${view.strip.width}`" />
+          <path v-if="view.roaming.switches" class="switches" :d="view.roaming.switches" />
+          <path v-if="view.roaming.logins" class="logins" :d="view.roaming.logins" />
+        </svg>
+        <p class="note">{{ view.roaming.summary }}.<template v-if="view.roaming.silences"> Silent before those logins: {{ view.roaming.silences }}.</template> At a switch the tunnel followed the device to another network; at a new login it had to start over, and its open connections closed. A long silence means the network went dead, or the device was idle.</p>
 
-      <h2>Roaming <span class="muted">&middot; <span class="switch-key">network switches</span> up, <span class="login-key">new logins</span> down</span></h2>
-      <svg class="chart strip" :viewBox="`0 0 ${view.strip.width} ${view.strip.height}`" preserveAspectRatio="none" role="img" :aria-label="view.roaming.summary">
-        <title>{{ view.roaming.summary }}</title>
-        <path class="base" :d="`M0,${view.strip.height / 2} H${view.strip.width}`" />
-        <path v-if="view.roaming.switches" class="switches" :d="view.roaming.switches" />
-        <path v-if="view.roaming.logins" class="logins" :d="view.roaming.logins" />
-      </svg>
-      <p class="note">{{ view.roaming.summary }}.<template v-if="view.roaming.silences"> Silent before those logins: {{ view.roaming.silences }}.</template> At a switch the tunnel followed the device to another network; at a new login it had to start over, and its open connections closed. A long silence means the network went dead, or the device was idle.</p>
+        <h2>Retransmissions <span class="muted">&middot; <span class="loss-key">share of TCP data resent to the device</span></span></h2>
+        <svg class="chart strip" :viewBox="`0 0 ${view.strip.width} ${view.strip.height}`" preserveAspectRatio="none" role="img" :aria-label="view.loss.summary">
+          <title>{{ view.loss.summary }}</title>
+          <path class="base" :d="`M0,${view.strip.height - 1} H${view.strip.width}`" />
+          <path v-if="view.loss.bars" class="loss" :d="view.loss.bars" />
+        </svg>
+        <p class="note">{{ view.loss.summary }}. Data the device didn't acknowledge in time, so Espresso sent it again: loss on the device's link, usually cellular or weak Wi-Fi.</p>
 
-      <h2>Retransmissions <span class="muted">&middot; <span class="loss-key">share of TCP data resent to the device</span></span></h2>
-      <svg class="chart strip" :viewBox="`0 0 ${view.strip.width} ${view.strip.height}`" preserveAspectRatio="none" role="img" :aria-label="view.loss.summary">
-        <title>{{ view.loss.summary }}</title>
-        <path class="base" :d="`M0,${view.strip.height - 1} H${view.strip.width}`" />
-        <path v-if="view.loss.bars" class="loss" :d="view.loss.bars" />
-      </svg>
-      <p class="note">{{ view.loss.summary }}. Data the device didn't acknowledge in time, so Espresso sent it again: loss on the device's link, usually cellular or weak Wi-Fi.</p>
+        <h2>Traffic mix <span class="muted">&middot; last 24 hours, both ways</span></h2>
+        <template v-if="device.mix && device.mix.length">
+          <div class="mix"><span v-for="m in device.mix" :key="m.name" :class="m.style" :style="{ width: m.width }" :title="`${m.name}: ${m.percent}, ${m.bytes}`"></span></div>
+          <div class="mix-legend"><span v-for="m in device.mix" :key="m.name"><span :class="['swatch', m.style]"></span>{{ m.name }} {{ m.percent }} <span class="muted">{{ m.bytes }}</span></span></div>
+          <p class="note">QUIC is UDP to port 443: HTTP/3, which much of an iPhone's traffic uses.</p>
+        </template>
+        <p v-else class="muted">No traffic in the last 24 hours.</p>
 
-      <h2>TCP connections <span class="muted">&middot; <span class="conn-key">open</span>, and bars of opened per minute</span></h2>
-      <svg class="chart strip" :viewBox="`0 0 ${view.strip.width} ${view.strip.height}`" preserveAspectRatio="none" role="img" :aria-label="view.connections.summary">
-        <title>{{ view.connections.summary }}</title>
-        <path class="base" :d="`M0,${view.strip.height - 1} H${view.strip.width}`" />
-        <path v-if="view.connections.opened" class="opened" :d="view.connections.opened" />
-        <polyline class="conn" :points="view.connections.open" />
-      </svg>
-      <p class="note">{{ view.connections.summary }}.</p>
-
-      <h2>Traffic mix <span class="muted">&middot; last 24 hours, both ways</span></h2>
-      <template v-if="device.mix && device.mix.length">
-        <div class="mix"><span v-for="m in device.mix" :key="m.name" :class="m.style" :style="{ width: m.width }" :title="`${m.name}: ${m.percent}, ${m.bytes}`"></span></div>
-        <div class="mix-legend"><span v-for="m in device.mix" :key="m.name"><span :class="['swatch', m.style]"></span>{{ m.name }} {{ m.percent }} <span class="muted">{{ m.bytes }}</span></span></div>
-        <p class="note">QUIC is UDP to port 443: HTTP/3, which much of an iPhone's traffic uses.</p>
+        <h2>TCP connections <span class="muted">&middot; <span class="conn-key">open</span>, and bars of opened per minute</span></h2>
+        <svg class="chart strip" :viewBox="`0 0 ${view.strip.width} ${view.strip.height}`" preserveAspectRatio="none" role="img" :aria-label="view.connections.summary">
+          <title>{{ view.connections.summary }}</title>
+          <path class="base" :d="`M0,${view.strip.height - 1} H${view.strip.width}`" />
+          <path v-if="view.connections.opened" class="opened" :d="view.connections.opened" />
+          <polyline class="conn" :points="view.connections.open" />
+        </svg>
+        <p class="note">{{ view.connections.summary }}.</p>
       </template>
-      <p v-else class="muted">No traffic in the last 24 hours.</p>
-
-      <div class="grid">
+      <div v-else-if="tab === 'activity'" class="tab">
+        <EventsTable v-if="view.events.length" :events="view.events" :show-client="false" />
+        <p v-else class="muted">Nothing since the server started.</p>
+      </div>
+      <div v-else-if="tab === 'connections'" class="tab">
+        <ConnectionsTable :open="open" />
+        <p class="note">Open right now, updated live. Names come from each connection's TLS server name, else from what the device looked up in DNS. Latency is the lowest round trip <span class="rtt-key">to the device</span>, and how long connecting <span class="net-key">to the server</span> took. Tap a heading to sort.</p>
+      </div>
+      <div v-else-if="tab === 'refused'" class="tab">
+        <div v-if="open && open.refused && open.refused.length" class="scroll">
+          <table class="refused">
+            <thead>
+              <tr><th>Last</th><th>Protocol</th><th>Destination</th><th>Why</th><th class="num">Times</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in open.refused" :key="`${r.protocol}-${r.destination}-${r.reason}`">
+                <td class="label">{{ r.when }}</td>
+                <td>{{ r.protocol }}</td>
+                <td><template v-if="r.host"><strong class="host">{{ r.host }}</strong><br><code class="muted">{{ r.destination }}</code></template><code v-else>{{ r.destination }}</code></td>
+                <td>{{ r.reason }}</td>
+                <td class="num">{{ r.count }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else class="muted">Nothing refused since the server started.</p>
+        <p class="note">Packets Espresso didn't relay, newest first, updated live: the last 50 kinds, by protocol, destination and reason; a repeat moves to the top and counts again. Nothing records what they contained.</p>
+      </div>
+      <div v-else class="grid">
         <div>
           <h2>Since startup</h2>
           <table>
@@ -168,10 +190,6 @@ async function setEnabled(event) {
           </table>
         </div>
       </div>
-
-      <h2>Activity</h2>
-      <EventsTable v-if="view.events.length" :events="view.events" :show-client="false" />
-      <p v-else class="muted">Nothing since the server started.</p>
     </PageState>
   </template>
 </template>

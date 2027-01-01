@@ -94,6 +94,7 @@ public final class IkeSa {
     // Where the client's last MOBIKE move was from, and when: null until it moves.
     private InetSocketAddress leftPeer_;
     private long leftAt_;
+    private final ClientTrace trace_;
 
     private long expectedMessageId_;
     private long lastResponseMessageId_;
@@ -130,6 +131,7 @@ public final class IkeSa {
             final State state,
             final long now) {
         children_ = Lists.newArrayList();
+        trace_ = new ClientTrace();
         lastResponseMessageId_ = -1L;
 
         initiatorSpi_ = initiatorSpi;
@@ -286,14 +288,23 @@ public final class IkeSa {
             final long now) {
         if (isJustLeft(source, now)) {
             touch(now);
-        } else {
-            updatePeer(source, true, now);
+            return;
         }
+
+        if (!source.getAddress().equals(peer_.getAddress())) {
+            trace_.followed(identity_, peer_, source, now);
+        }
+
+        updatePeer(source, true, now);
     }
 
     public void touch(
             final long now) {
         lastSeen_ = now;
+    }
+
+    /* package */ ClientTrace getTrace() {
+        return trace_;
     }
 
     public long getLastSeen() {

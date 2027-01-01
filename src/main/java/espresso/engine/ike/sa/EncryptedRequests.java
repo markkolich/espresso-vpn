@@ -98,6 +98,7 @@ final class EncryptedRequests {
             // dropped, so nobody holding the keys can bounce the cached response (the bigger
             // IKE_SA_INIT one, say) at a forged address with a small message. Message 0's request
             // was IKE_SA_INIT, which never comes this way. And only a bounded number of times.
+            sa.getTrace().repeated(scheduler_.now());
             if (sa.answerRetransmission()) {
                 transport_.sendIke(sa.getLastResponse(), peer, natTraversal);
             } else {
@@ -108,6 +109,7 @@ final class EncryptedRequests {
         }
 
         if (header.messageId() != sa.getExpectedMessageId()) {
+            sa.getTrace().outOfTurn();
             context_.drop("message ID " + header.messageId() + ", expected " + sa.getExpectedMessageId(), peer);
             return;
         }
@@ -130,11 +132,13 @@ final class EncryptedRequests {
             return;
         }
 
+        final ExchangeType exchange = ExchangeType.of(header.exchangeType()).orElseThrow();
         final IkeHeader responseHeader = responseHeader(sa.getInitiatorSpi(), sa.getResponderSpi(),
-                ExchangeType.of(header.exchangeType()).orElseThrow(), header.messageId());
+                exchange, header.messageId());
         final PacketCipher outbound = sa.getKeys().outbound();
         final byte[] bytes = IkeMessage.encodeEncrypted(responseHeader, response.payloads(), outbound);
         sa.recordResponse(header.messageId(), received.bytes(), bytes);
+        sa.getTrace().answered(exchange, scheduler_.now());
         transport_.sendIke(bytes, sa.getPeer(), sa.isNatTraversal());
         if (response.afterSend() != null) {
             response.afterSend().run();

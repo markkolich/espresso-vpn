@@ -170,7 +170,9 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   the context path and build from its data attributes. Routes (`vue/main.js`): `/` (overview),
   `/devices`, `/devices/:id`, `/activity`, `/config`, `/diagnostics`, and a not-found catch-all; each
   view loads its `/api/v1` record through `poll.js` (every 10 s, the device's open connections every
-  2 s, paused while the tab is hidden, stopped by a 404; the config page loads once).
+  2 s, paused while the tab is hidden, stopped by a 404; the config page loads once). A device's page
+  has tabs (Traffic with every chart, Activity, Connections, Refused, Details), kept in the URL's query
+  (`?tab=refused`): `App.vue` keys views by path, not query, so switching tabs doesn't remount the page.
   `ConnectionsTable.vue` works out each connection's rate from two loads in a row and sorts by the tapped
   heading. Links that leave the app (profiles, API, metrics) are plain `<a>`s built in `api.js`, from
   the context path, so they work through the VPN gateway too. `components/vite/ViteManifest` implements
@@ -297,10 +299,15 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   after a MOBIKE move, may the newest one if it comes from the address the client left
   (`IkeSa.followEsp`): a phone switching networks still sends there, and following it sent replies to
   the old network until the phone spoke again. New ports at its current address (a NAT's) are always
-  followed, and past the 5 s so is the old network. Authenticated IKE requests always move it.
+  followed, and past the 5 s so is the old network. Authenticated IKE requests always move it. A move
+  to another address by ESP alone is logged at DEBUG (`ClientTrace`), at most every 10 s per SA.
 - "Removing stale ... after INITIAL_CONTACT; last heard from Ns ago": the client started over without
   closing its old SA. N counts from its last authentic packet, so a long one is a client cut off *or*
-  merely idle (NAT keepalives aren't authenticated and don't count).
+  merely idle (NAT keepalives aren't authenticated and don't count, nor do repeated requests). The DEBUG
+  line after it is `ClientTrace`, whose own logger in `logback.xml` turns it on (DEBUG, as shipped) or
+  off (INFO): "repeated 4x until 2s ago" is a client that wasn't getting our answers (after IKE_AUTH, it
+  never knew it was connected); "not repeated", one that started over by itself or whose requests no
+  longer got here.
 - TCP sequence arithmetic is modulo 2^32: compare with `seqGt`, and widen offsets to `long` before
   negating (`-Integer.MIN_VALUE` overflows).
 - `network.dns-client-subnet`: DNS a device sends the gateway (UDP only, never to a resolver of its own)

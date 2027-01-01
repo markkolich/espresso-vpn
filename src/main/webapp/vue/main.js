@@ -50,7 +50,8 @@ const router = createRouter({
     },
     { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundView, meta: { title: 'Not found' } },
   ],
-  scrollBehavior: (to, from, saved) => saved || { top: 0 },
+  // A new page starts at the top; another tab of the same one (its query) stays where it is.
+  scrollBehavior: (to, from, saved) => saved || (to.path === from.path ? false : { top: 0 }),
 });
 router.afterEach((to) => {
   const title = typeof to.meta.title === 'function' ? to.meta.title(to) : to.meta.title;
