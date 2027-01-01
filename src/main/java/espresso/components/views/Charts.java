@@ -85,11 +85,6 @@ public final class Charts {
      */
     private static final double MIN_LOSS_SCALE = 0.05;
 
-    /**
-     * Headroom above a chart's highest latency, so a steady line sits below the top edge.
-     */
-    private static final double LATENCY_HEADROOM = 1.25;
-
     private Charts() {
     }
 
@@ -142,20 +137,23 @@ public final class Charts {
         // chart point, a minute's burst would read as a fraction of what it was.
         final long busiestMinute = Math.max(max(traffic.sent()), max(traffic.received()));
         final String peakRate = busiestMinute > 0 ? Formats.rate(busiestMinute, 1) : "";
-        final OptionalLong typical = latency != null ? typical(latency) : OptionalLong.empty();
-        final OptionalLong typicalInternet = internet != null ? typical(internet) : OptionalLong.empty();
+        final OptionalLong typical = latency != null ? LatencyLines.typical(latency) : OptionalLong.empty();
+        final OptionalLong typicalInternet = internet != null ? LatencyLines.typical(internet) : OptionalLong.empty();
         final String internetSummary = (typical.isPresent() ? ", " : "; typical latency ")
                 + Formats.milliseconds(typicalInternet) + " to the internet";
         final String summary = "Last 24 hours: " + Formats.bytes(totalDown) + " down, " + Formats.bytes(totalUp) + " up"
                 + (busiestMinute > 0 ? "; busiest minute " + Formats.bytes(busiestMinute) + " (" + peakRate + ")" : "")
                 + (typical.isPresent() ? "; typical latency " + Formats.milliseconds(typical) + " to the device" : "")
                 + (typicalInternet.isPresent() ? internetSummary : "");
-        final long[] lowest = latency != null ? lowestPerPoint(latency, chart.points()) : new long[0];
-        final long[] lowestInternet = internet != null ? lowestPerPoint(internet, chart.points()) : new long[0];
-        final long highest = Math.max(highest(lowest), highest(lowestInternet));
+        final long[] lowest = latency != null
+                ? LatencyLines.lowestPerPoint(latency, chart.points()) : new long[0];
+        final long[] lowestInternet = internet != null
+                ? LatencyLines.lowestPerPoint(internet, chart.points()) : new long[0];
+        final long highest = Math.max(LatencyLines.highest(lowest), LatencyLines.highest(lowestInternet));
 
         return new Sparkline(points(down, peak, chart), points(up, peak, chart),
-                latencyLine(lowest, highest, chart), latencyLine(lowestInternet, highest, chart), summary, peakRate);
+                LatencyLines.line(lowest, highest, chart), LatencyLines.line(lowestInternet, highest, chart),
+                summary, peakRate);
     }
 
     /**
@@ -304,7 +302,7 @@ public final class Charts {
         final long[] late = downsample(roaming.series(RoamingHistory.LOGINS_LATE), chart.points());
         final long[] logins = new long[chart.points()];
         Arrays.setAll(logins, i -> atOnce[i] + soon[i] + late[i]);
-        final long most = Math.max(1L, Math.max(highest(switches), highest(logins)));
+        final long most = Math.max(1L, Math.max(Longs.max(switches), Longs.max(logins)));
 
         final long daySwitches = roaming.day(RoamingHistory.SWITCHES);
         final long dayAtOnce = roaming.day(RoamingHistory.LOGINS_AT_ONCE);
@@ -318,29 +316,6 @@ public final class Charts {
 
         return new RoamingChart(barsFromTheMiddle(switches, most, chart, -1.0),
                 barsFromTheMiddle(logins, most, chart, 1.0), summary, silences);
-    }
-
-    /**
-     * A latency line on its own scale: see {@link #latencyLine(long[], long, Chart)}.
-     */
-    /* package */ static String latencyPath(
-            final LatencyHistory.Snapshot latency,
-            final Chart chart) {
-        final long[] lowest = lowestPerPoint(latency, chart.points());
-        return latencyLine(lowest, highest(lowest), chart);
-    }
-
-    /**
-     * The median of the per-minute lowest round trips: what the device's latency usually is.
-     */
-    /* package */ static OptionalLong typical(
-            final LatencyHistory.Snapshot latency) {
-        final long[] measured = latency.lowestMicros().stream()
-                .mapToLong(Long::longValue)
-                .filter(micros -> micros != LatencyHistory.NONE)
-                .sorted()
-                .toArray();
-        return measured.length == 0 ? OptionalLong.empty() : OptionalLong.of(measured[measured.length / 2]);
     }
 
     /**
@@ -358,69 +333,6 @@ public final class Charts {
         }
 
         return new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, Longs.asList(received), Longs.asList(sent));
-    }
-
-    /**
-     * Each chart point's lowest round trip, or {@link LatencyHistory#NONE}.
-     */
-    private static long[] lowestPerPoint(
-            final LatencyHistory.Snapshot latency,
-            final int points) {
-        final List<Long> minutes = latency.lowestMicros();
-        final long[] lowest = new long[points];
-        Arrays.fill(lowest, LatencyHistory.NONE);
-        final int perPoint = Math.max(1, minutes.size() / points);
-        for (int i = 0; i < minutes.size(); i++) {
-            final int point = Math.min(points - 1, i / perPoint);
-            final long micros = minutes.get(i);
-            if (micros != LatencyHistory.NONE && (lowest[point] == LatencyHistory.NONE || micros < lowest[point])) {
-                lowest[point] = micros;
-            }
-        }
-
-        return lowest;
-    }
-
-    private static long highest(
-            final long... lowest) {
-        return Arrays.stream(lowest).max().orElse(LatencyHistory.NONE);
-    }
-
-    /**
-     * A latency line: each chart point's lowest round trip, scaled to {@code highest}, and broken
-     * (a new subpath) wherever there was none, so a quiet hour isn't drawn as zero.
-     */
-    private static String latencyLine(
-            final long[] lowest,
-            final long highest,
-            final Chart chart) {
-        if (highest == LatencyHistory.NONE || Arrays.stream(lowest).allMatch(micros -> micros == LatencyHistory.NONE)) {
-            return "";
-        }
-
-        final double height = chart.height() - 2.0;
-        final double scale = Math.max(1L, highest) * LATENCY_HEADROOM;
-        final double step = (double) chart.width() / (lowest.length - 1);
-        final StringBuilder sb = new StringBuilder(lowest.length * 12);
-        boolean drawing = false;
-        for (int i = 0; i < lowest.length; i++) {
-            if (lowest[i] == LatencyHistory.NONE) {
-                drawing = false;
-                continue;
-            }
-
-            final double y = 1.0 + height - lowest[i] * height / scale;
-            final String xy = String.format(Locale.US, "%.1f,%.1f", i * step, y);
-            if (!sb.isEmpty()) {
-                sb.append(' ');
-            }
-
-            // A point on its own is a zero-length segment, which the round line cap draws as a dot.
-            sb.append(drawing ? "L" : "M").append(xy).append(drawing ? "" : " L" + xy);
-            drawing = true;
-        }
-
-        return sb.toString();
     }
 
     /**

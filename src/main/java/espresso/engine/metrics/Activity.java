@@ -156,49 +156,6 @@ public final class Activity implements IkeResponder.Listener {
     }
 
     /**
-     * One client's activity, copied out of the event loop.
-     *
-     * <p>{@code id}: the client identity. {@code bytesReceived}: inner bytes received from the
-     * client since startup. {@code bytesSent}: inner bytes sent to the client since startup.
-     * {@code packetsReceived}: packets received from the client since startup. {@code packetsSent}:
-     * packets sent to the client since startup. {@code connections}: successful connections since
-     * startup. {@code authFailures}: failed authentications with this identity since startup.
-     * {@code events}: the log, newest first. {@code traffic}: the last 24 hours of traffic.
-     * {@code latency}: the last 24 hours of round-trip times to the device.
-     * {@code internetLatency}: the last 24 hours of round-trip times from this server to the
-     * internet, timed by the TCP connects made for the device. {@code segments}: the last 24 hours
-     * of TCP data segments sent to the device: series {@link #SEGMENTS} and {@link #RETRANSMITTED}.
-     * {@code connectionsOpened}: the last 24 hours of TCP connections the device opened.
-     * {@code connectionsOpen}: the last 24 hours of the device's open TCP connections. {@code mix}:
-     * the last 24 hours of the device's traffic, both ways, by {@link Protocol} (its ordinal is the
-     * series). {@code roaming}: the last 24 hours of network switches and new logins, the series of
-     * {@link RoamingHistory}.
-     */
-    public record ClientSnapshot(
-            String id,
-            long bytesReceived,
-            long bytesSent,
-            long packetsReceived,
-            long packetsSent,
-            long connections,
-            long authFailures,
-            @Nullable List<Event> events,
-            @Nullable TrafficHistory.Snapshot traffic,
-            @Nullable LatencyHistory.Snapshot latency,
-            @Nullable LatencyHistory.Snapshot internetLatency,
-            @Nullable CounterHistory.Snapshot segments,
-            @Nullable CounterHistory.Snapshot connectionsOpened,
-            @Nullable GaugeHistory.Snapshot connectionsOpen,
-            @Nullable CounterHistory.Snapshot mix,
-            @Nullable CounterHistory.Snapshot roaming) {
-
-        public ClientSnapshot {
-            checkNotNull(id, "ID cannot be null.");
-        }
-
-    }
-
-    /**
      * Everything kept here, for saving across a restart and {@link #restore} after it.
      *
      * <p>{@code clients}: each configured client's activity, as {@link #snapshot()} gives it.

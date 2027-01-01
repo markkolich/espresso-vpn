@@ -140,9 +140,9 @@ public final class IkeSaTest {
     @Test
     public void clientsStillSendingFromTheNetworkTheyLeftAreFollowedInTheEndTest() {
         final IkeSa sa = movedToCellular();
-        sa.followEsp(PEER, 1_000L + IkeSa.LEFT_ADDRESS_GRACE_MILLIS - 1L);
+        sa.followEsp(PEER, 1_000L + PeerAddress.LEFT_ADDRESS_GRACE_MILLIS - 1L);
         assertEquals(CELLULAR, sa.getPeer());
-        sa.followEsp(PEER, 1_000L + IkeSa.LEFT_ADDRESS_GRACE_MILLIS);
+        sa.followEsp(PEER, 1_000L + PeerAddress.LEFT_ADDRESS_GRACE_MILLIS);
         assertEquals(PEER, sa.getPeer());
     }
 

@@ -33,19 +33,12 @@ import espresso.engine.ike.IkeMessage;
 import espresso.engine.ike.IkeParseException;
 import espresso.engine.loop.Scheduler;
 import espresso.engine.net.AddressPool;
-import espresso.engine.net.Cidr;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.net.InetSocketAddress;
 import java.util.List;
-import java.util.Optional;
-import java.util.concurrent.atomic.LongAdder;
-import java.util.function.Function;
 import java.util.function.IntConsumer;
-import java.util.function.Predicate;
-
-import static com.google.common.base.Preconditions.checkNotNull;
 
 /**
  * The IKEv2 responder (RFC 7296): IKE_SA_INIT, IKE_AUTH with pre-shared keys, CREATE_CHILD_SA
@@ -78,7 +71,7 @@ public final class IkeResponder {
 
     private final SaRegistry registry_;
     private final Scheduler scheduler_;
-    private final Stats stats_;
+    private final IkeStats stats_;
     private final ExchangeContext context_;
     private final UnknownSpiNotifier notifier_;
     private final IkeSaInitExchange saInit_;
@@ -169,211 +162,20 @@ public final class IkeResponder {
     }
 
     /**
-     * Responder settings.
-     *
-     * <p>{@code serverIdentity}: our IDr, which must equal the profile's RemoteIdentifier.
-     * {@code psks}: the pre-shared key for a client identity (IDi), if the client is known.
-     * {@code mobike}: whether to agree to MOBIKE (RFC 4555). {@code halfOpenLimit}: the most IKE
-     * SAs allowed to wait for IKE_AUTH at once; past it, a new one evicts the one that has waited
-     * longest. {@code halfOpenTimeoutMillis}: how long an IKE SA may wait for IKE_AUTH.
-     * {@code idleTimeoutMillis}: how long an established IKE SA may go without hearing from the
-     * client (IKE or ESP) before it is deleted. {@code dnsServer}: the DNS server handed out in the
-     * CP payload. {@code cookieThreshold}: once this many IKE SAs are half-open, a new IKE_SA_INIT
-     * must first return a COOKIE (RFC 7296 2.6), which a spoofed source cannot.
-     * {@code halfOpenPerAddress}: the most half-open IKE SAs one source IP may hold without
-     * answering a COOKIE, and again the most it may hold that did. {@code routes}: what TSr is
-     * narrowed to: {@code 0.0.0.0/0} for a full tunnel, or the split tunnel's networks plus the
-     * pool. {@code ppks}: the post-quantum preshared key (RFC 8784) for a client identity, if it
-     * has one. {@code ppkConfigured}: whether any client has one, and so whether to agree to
-     * USE_PPK. {@code disabled}: whether a client identity is disabled: it is refused even with the
-     * right keys; read on the event loop.
-     */
-    public record Settings(
-            String serverIdentity,
-            Function<String, Optional<byte[]>> psks,
-            boolean mobike,
-            int halfOpenLimit,
-            long halfOpenTimeoutMillis,
-            long idleTimeoutMillis,
-            int dnsServer,
-            int cookieThreshold,
-            int halfOpenPerAddress,
-            List<Cidr> routes,
-            Function<String, Optional<Ppk>> ppks,
-            boolean ppkConfigured,
-            int keyExchangeRate,
-            int keyExchangeRatePerAddress,
-            Predicate<String> disabled) {
-
-        public Settings {
-            checkNotNull(serverIdentity, "Server identity cannot be null.");
-            checkNotNull(psks, "Psks cannot be null.");
-            checkNotNull(routes, "Routes cannot be null.");
-            checkNotNull(ppks, "Ppks cannot be null.");
-            checkNotNull(disabled, "Disabled cannot be null.");
-        }
-
-    }
-
-    /**
-     * A client's post-quantum preshared key (RFC 8784).
-     *
-     * <p>{@code required}: whether the client must use it: true refuses to authenticate it without.
-     */
-    public record Ppk(
-            byte[] key,
-            boolean required) {
-
-        public Ppk {
-            checkNotNull(key, "Key cannot be null.");
-        }
-
-    }
-
-    /**
-     * Counters, read by the status API from any thread.
-     */
-    public static final class Stats {
-
-        private final LongAdder established_;
-        private final LongAdder authFailures_;
-        private final LongAdder dropped_;
-        private final LongAdder rekeys_;
-        private final LongAdder rekeysRefused_;
-        private final LongAdder cookiesSent_;
-        private final LongAdder unknownSpiNotifies_;
-        private final LongAdder halfOpenEvicted_;
-        private final LongAdder halfOpenRefused_;
-        private final LongAdder keyExchangeCeilingRefused_;
-
-        public Stats() {
-            established_ = new LongAdder();
-            authFailures_ = new LongAdder();
-            dropped_ = new LongAdder();
-            rekeys_ = new LongAdder();
-            rekeysRefused_ = new LongAdder();
-            cookiesSent_ = new LongAdder();
-            unknownSpiNotifies_ = new LongAdder();
-            halfOpenEvicted_ = new LongAdder();
-            halfOpenRefused_ = new LongAdder();
-            keyExchangeCeilingRefused_ = new LongAdder();
-        }
-
-        public long getEstablished() {
-            return established_.sum();
-        }
-
-        public long getAuthFailures() {
-            return authFailures_.sum();
-        }
-
-        public long getDropped() {
-            return dropped_.sum();
-        }
-
-        public long getRekeys() {
-            return rekeys_.sum();
-        }
-
-        /**
-         * CREATE_CHILD_SA requests refused because their device was rekeying too often.
-         */
-        public long getRekeysRefused() {
-            return rekeysRefused_.sum();
-        }
-
-        public long getCookiesSent() {
-            return cookiesSent_.sum();
-        }
-
-        /**
-         * Half-open IKE SAs evicted to make room for a new one when every slot was taken.
-         */
-        public long getHalfOpenEvicted() {
-            return halfOpenEvicted_.sum();
-        }
-
-        /**
-         * IKE_SA_INIT requests refused because every half-open slot was taken by IKE SAs too young
-         * to evict.
-         */
-        public long getHalfOpenRefused() {
-            return halfOpenRefused_.sum();
-        }
-
-        /**
-         * IKE_SA_INIT requests refused because every key exchange allowed in a second, COOKIE or
-         * not, was already spent: what a flood that answers COOKIEs from many networks looks like.
-         */
-        public long getKeyExchangeCeilingRefused() {
-            return keyExchangeCeilingRefused_.sum();
-        }
-
-        /**
-         * INVALID_IKE_SPI and INVALID_SPI notifications sent for SAs Espresso doesn't know, e.g.
-         * to clients still connected to it from before a restart.
-         */
-        public long getUnknownSpiNotifies() {
-            return unknownSpiNotifies_.sum();
-        }
-
-        /* package */ void countEstablished() {
-            established_.increment();
-        }
-
-        /* package */ void countAuthFailure() {
-            authFailures_.increment();
-        }
-
-        /* package */ void countDropped() {
-            dropped_.increment();
-        }
-
-        /* package */ void countRekey() {
-            rekeys_.increment();
-        }
-
-        /* package */ void countRekeyRefused() {
-            rekeysRefused_.increment();
-        }
-
-        /* package */ void countCookieSent() {
-            cookiesSent_.increment();
-        }
-
-        /* package */ void countUnknownSpiNotify() {
-            unknownSpiNotifies_.increment();
-        }
-
-        /* package */ void countHalfOpenEvicted() {
-            halfOpenEvicted_.increment();
-        }
-
-        /* package */ void countHalfOpenRefused() {
-            halfOpenRefused_.increment();
-        }
-
-        /* package */ void countKeyExchangeCeilingRefused() {
-            keyExchangeCeilingRefused_.increment();
-        }
-
-    }
-
-    /**
      * Creates a responder.
      *
      * <p>{@code clientGone}: called with a virtual IP whose client is gone, so the network stack
      * can drop its flows.
      */
     public IkeResponder(
-            final Settings settings,
+            final IkeSettings settings,
             final SaRegistry registry,
             final AddressPool pool,
             final Transport transport,
             final Scheduler scheduler,
             final IntConsumer clientGone,
             final Listener listener) {
-        stats_ = new Stats();
+        stats_ = new IkeStats();
         bugLoggedAt_ = Long.MIN_VALUE;
 
         registry_ = registry;
@@ -384,7 +186,7 @@ public final class IkeResponder {
         encrypted_ = new EncryptedRequests(context_, notifier_);
     }
 
-    public Stats getStats() {
+    public IkeStats getStats() {
         return stats_;
     }
 
@@ -425,7 +227,7 @@ public final class IkeResponder {
         } catch (final RuntimeException e) {
             // A bug, not hostile input we anticipated: drop the message rather than let it reach
             // the listener, and say so loudly.
-            stats_.dropped_.increment();
+            stats_.countDropped();
             logBug(peer, e);
         }
     }

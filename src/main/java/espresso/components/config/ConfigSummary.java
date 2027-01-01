@@ -174,6 +174,8 @@ public final class ConfigSummary {
                                 String.valueOf(network.getMaxFlowsPerClient())),
                         setting("network.max-tcp-flows", "TCP flows in all, at most",
                                 String.valueOf(network.getMaxTcpFlows())),
+                        setting("network.max-tcp-flows-share", "Share of those for one device alone, at most",
+                                raw("network.max-tcp-flows-share")),
                         setting("network.max-buffered-bytes", "TCP buffer memory, at most",
                                 raw("network.max-buffered-bytes")),
                         setting("network.max-buffered-bytes-per-device", "TCP buffer memory per device, at most",

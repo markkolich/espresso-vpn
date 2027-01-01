@@ -51,7 +51,6 @@ import javax.annotation.Nullable;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
-import java.util.concurrent.atomic.LongAdder;
 
 /**
  * The {@link VpnServer}'s datapath: its two UDP sockets (IKE on 500, NAT-T on 4500), what arrives
@@ -91,7 +90,7 @@ final class VpnDatapath {
     private final SaRegistry registry_;
     private final Activity activity_;
     private final CryptoThread[] cryptoThreads_;
-    private final Counters counters_;
+    private final DatapathCounters counters_;
 
     // Set once, by listen(), before either socket can receive anything.
     private IkeResponder responder_;
@@ -106,7 +105,7 @@ final class VpnDatapath {
             final SaRegistry registry,
             final Activity activity,
             final int threads) {
-        counters_ = new Counters();
+        counters_ = new DatapathCounters();
 
         loop_ = loop;
         registry_ = registry;
@@ -143,11 +142,10 @@ final class VpnDatapath {
     }
 
     /**
-     * The UDP GSO sends on the ESP socket so far, and the datagrams they carried. On the event
-     * loop.
+     * What UDP GSO has done on the ESP socket so far. On the event loop.
      */
-    /* package */ long[] getGsoSends() {
-        return new long[] {natTraversalWriter_.getGsoSends(), natTraversalWriter_.getGsoDatagrams()};
+    /* package */ DatagramBatcher.GsoStats getGsoStats() {
+        return natTraversalWriter_.getGsoStats();
     }
 
     /**
@@ -158,69 +156,21 @@ final class VpnDatapath {
         natTraversalChannel_.close();
     }
 
+    /* package */ DatapathCounters getCounters() {
+        return counters_;
+    }
+
     /* package */ void stopCryptoThreads() {
         for (final CryptoThread thread : cryptoThreads_) {
             thread.stop();
         }
     }
 
-    /**
-     * The server's counters, with the live SA counts and the responder's and network stack's.
-     */
-    /* package */ VpnServer.Stats stats(
-            final long[] live,
-            final IkeResponder.Stats ike,
-            final NetStack.Stats net) {
-        return new VpnServer.Stats(
-                (int) live[0],
-                (int) live[1],
-                (int) live[2],
-                live[3],
-                counters_.datagrams_.sum(),
-                counters_.ikeMessages_.sum(),
-                counters_.espPackets_.sum(),
-                counters_.natKeepalives_.sum(),
-                counters_.malformed_.sum(),
-                counters_.espAuthFailures_.sum(),
-                counters_.espReplays_.sum(),
-                counters_.espDropped_.sum(),
-                counters_.espOutsideSelectors_.sum(),
-                counters_.sendDropped_.sum(),
-                counters_.cryptoDropped_.sum(),
-                ike.getEstablished(),
-                ike.getAuthFailures(),
-                ike.getDropped(),
-                ike.getRekeys(),
-                ike.getRekeysRefused(),
-                ike.getCookiesSent(),
-                ike.getHalfOpenEvicted(),
-                ike.getHalfOpenRefused(),
-                ike.getKeyExchangeCeilingRefused(),
-                ike.getUnknownSpiNotifies(),
-                net.getTcpFlows(),
-                net.getUdpFlows(),
-                net.getTcpFlowsOpened(),
-                net.getUdpFlowsOpened(),
-                net.getRefused());
-    }
-
-    /* package */ void countCryptoDropped() {
-        counters_.cryptoDropped_.increment();
-    }
-
-    /* package */ void countMalformed() {
-        counters_.malformed_.increment();
-    }
-
-    /* package */ void countSendDropped() {
-        counters_.sendDropped_.increment();
-    }
-
     /* package */ void onDatagram(
             final byte[] datagram,
             final InetSocketAddress source,
             final boolean natTraversal) {
-        counters_.datagrams_.increment();
+        counters_.countDatagrams();
         if (!natTraversal) {
             onIke(datagram, source, false);
             return;
@@ -230,8 +180,8 @@ final class VpnDatapath {
             case IKE -> onIke(Arrays.copyOfRange(datagram, UdpEncapsulation.NON_ESP_MARKER_LENGTH,
                     datagram.length), source, true);
             case ESP -> onEsp(datagram, source);
-            case NAT_KEEPALIVE -> counters_.natKeepalives_.increment();
-            default -> counters_.malformed_.increment();
+            case NAT_KEEPALIVE -> counters_.countNatKeepalives();
+            default -> counters_.countMalformed();
         }
     }
 
@@ -248,12 +198,12 @@ final class VpnDatapath {
         try {
             opened = child.open(packet, packet.length);
         } catch (final CryptoException e) {
-            counters_.espAuthFailures_.increment();
+            counters_.countEspAuthFailures();
             return null;
         }
 
         if (opened == null) {
-            counters_.espReplays_.increment();
+            counters_.countEspReplays();
         }
 
         return opened;
@@ -284,7 +234,7 @@ final class VpnDatapath {
         if (opened.content() == ChildSa.Content.IPV4 && owner.getVirtualIp() != 0) {
             activity_.received(owner.getIdentity(), opened.packet().length, Protocol.of(opened.packet(), true));
             if (!child.allowsDestination(Ipv4.destination(opened.packet()))) {
-                counters_.espOutsideSelectors_.increment();
+                counters_.countEspOutsideSelectors();
                 return;
             }
 
@@ -298,7 +248,7 @@ final class VpnDatapath {
         final IkeSa sa = registry_.findByVirtualIp(clientIp).orElse(null);
         final ChildSa child = sa != null ? sa.currentChild().orElse(null) : null;
         if (child == null) {
-            counters_.sendDropped_.increment();
+            counters_.countSendDropped();
             return;
         }
 
@@ -388,27 +338,27 @@ final class VpnDatapath {
             final InetSocketAddress source,
             final boolean natTraversal) {
         if (message.length < IkeHeader.LENGTH) {
-            counters_.malformed_.increment();
+            counters_.countMalformed();
             return;
         }
 
-        counters_.ikeMessages_.increment();
+        counters_.countIkeMessages();
         responder_.onMessage(message, source, natTraversal);
     }
 
     private void onEsp(
             final byte[] packet,
             final InetSocketAddress source) {
-        counters_.espPackets_.increment();
+        counters_.countEspPackets();
         if (packet.length > MAX_ESP_DATAGRAM) {
-            counters_.malformed_.increment();
+            counters_.countMalformed();
             return;
         }
 
         final int spi = ByteBuffer.wrap(packet).getInt();
         final ChildSa child = registry_.findChild(spi).orElse(null);
         if (child == null) {
-            counters_.espDropped_.increment();
+            counters_.countEspDropped();
             responder_.onUnknownEsp(spi, source, packet.length);
             return;
         }
@@ -441,41 +391,11 @@ final class VpnDatapath {
             final InetSocketAddress to) {
         if (!channel.isWritable()) {
             // UDP: shed load rather than queue without bound; TCP inside will retransmit.
-            counters_.sendDropped_.increment();
+            counters_.countSendDropped();
             return;
         }
 
         writer.send(datagram, to);
-    }
-
-    private static final class Counters {
-
-        private final LongAdder datagrams_;
-        private final LongAdder ikeMessages_;
-        private final LongAdder espPackets_;
-        private final LongAdder natKeepalives_;
-        private final LongAdder malformed_;
-        private final LongAdder espAuthFailures_;
-        private final LongAdder espReplays_;
-        private final LongAdder espDropped_;
-        private final LongAdder espOutsideSelectors_;
-        private final LongAdder sendDropped_;
-        private final LongAdder cryptoDropped_;
-
-        private Counters() {
-            datagrams_ = new LongAdder();
-            ikeMessages_ = new LongAdder();
-            espPackets_ = new LongAdder();
-            natKeepalives_ = new LongAdder();
-            malformed_ = new LongAdder();
-            espAuthFailures_ = new LongAdder();
-            espReplays_ = new LongAdder();
-            espDropped_ = new LongAdder();
-            espOutsideSelectors_ = new LongAdder();
-            sendDropped_ = new LongAdder();
-            cryptoDropped_ = new LongAdder();
-        }
-
     }
 
 }

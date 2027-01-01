@@ -38,7 +38,7 @@ import espresso.components.profile.MobileConfig;
 import espresso.components.profile.ProfileConfig;
 import espresso.components.vpn.VpnServer;
 import espresso.controllers.AbstractController;
-import espresso.engine.metrics.Activity;
+import espresso.engine.metrics.ClientSnapshot;
 import espresso.entities.api.response.MobileConfigEntity;
 import espresso.entities.api.response.v1.ClientsResponse;
 import espresso.exceptions.api.ApiNotFoundException;
@@ -115,7 +115,7 @@ public final class Clients extends AbstractController {
     public ClientsResponse.ClientActivity activity(
             @Path("id") final String encodedId) throws Exception {
         final String id = PathSegments.decode(encodedId);
-        final Optional<Activity.ClientSnapshot> activity = vpnServer_.getActivity(id);
+        final Optional<ClientSnapshot> activity = vpnServer_.getActivity(id);
         if (activity.isEmpty()) {
             throw new ApiNotFoundException("No client '" + id + "' in espresso.clients");
         }

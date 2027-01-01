@@ -32,9 +32,7 @@ import javax.annotation.Nullable;
 import java.net.InetSocketAddress;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.atomic.LongAdder;
 import java.util.function.IntFunction;
-import java.util.function.Supplier;
 
 import static com.google.common.base.Preconditions.checkNotNull;
 
@@ -58,7 +56,7 @@ import static com.google.common.base.Preconditions.checkNotNull;
  */
 public final class NetStack {
 
-    private final Stats stats_;
+    private final NetStackStats stats_;
     private final Destinations destinations_;
     private final FlowManager flows_;
     private final PacketDispatcher dispatcher_;
@@ -224,50 +222,6 @@ public final class NetStack {
     }
 
     /**
-     * Network stack settings.
-     *
-     * <p>{@code pool}: the client address pool, whose first host address is the gateway.
-     * {@code dnsUpstream}: where DNS sent to the gateway is forwarded. {@code mss}: the TCP MSS
-     * advertised to clients; sized so segments fit the tunnel MTU. {@code maxFlowsPerClient}: the
-     * most TCP plus UDP flows one device may have open, across all of its virtual IPs.
-     * {@code maxTcpFlows}: the most TCP flows every device together may have open.
-     * {@code connectTimeoutMillis}: how long an upstream TCP connect may take.
-     * {@code tcpIdleTimeoutMillis}: how long an established TCP flow may be idle.
-     * {@code udpIdleTimeoutMillis}: how long a UDP flow may be idle. {@code dnsIdleTimeoutMillis}:
-     * how long a UDP flow to port 53 may be idle. {@code maxBufferedBytes}: the most TCP data held
-     * for all clients together, both directions. {@code maxBufferedBytesPerDevice}: the most TCP
-     * data held for one device, both directions. {@code dnsClientSubnet}: whether DNS to the
-     * gateway names its device, by VPN address, in an EDNS Client Subnet option (RFC 7871), so a
-     * resolver that reads it can tell devices apart. {@code admin}: where the admin API listens, to
-     * relay the gateway's port 80 to; null (or returning null, before it has started) to refuse
-     * those connections. {@code forwards}: the gateway's other TCP ports, each relayed to a fixed
-     * destination.
-     */
-    public record Settings(
-            Cidr pool,
-            InetSocketAddress dnsUpstream,
-            int mss,
-            int maxFlowsPerClient,
-            int maxTcpFlows,
-            int connectTimeoutMillis,
-            long tcpIdleTimeoutMillis,
-            long udpIdleTimeoutMillis,
-            long dnsIdleTimeoutMillis,
-            long maxBufferedBytes,
-            long maxBufferedBytesPerDevice,
-            boolean dnsClientSubnet,
-            @Nullable Supplier<InetSocketAddress> admin,
-            List<Forward> forwards) {
-
-        public Settings {
-            checkNotNull(pool, "Pool cannot be null.");
-            checkNotNull(dnsUpstream, "DNS upstream cannot be null.");
-            checkNotNull(forwards, "Forwards cannot be null.");
-        }
-
-    }
-
-    /**
      * One of the gateway's TCP ports, relayed to a fixed destination ({@code
      * espresso.network.forwards}): how a device on the VPN reaches a service that listens on this
      * host's loopback, or on the local network, at {@code gateway:port}. Bytes are relayed as
@@ -317,94 +271,13 @@ public final class NetStack {
 
     }
 
-    /**
-     * Counters, read by the status API from any thread.
-     */
-    public static final class Stats {
-
-        private final LongAdder packetsFromClients_;
-        private final LongAdder packetsToClients_;
-        private final LongAdder refused_;
-        private final LongAdder tcpFlowsOpened_;
-        private final LongAdder udpFlowsOpened_;
-        private volatile int tcpFlows_;
-        private volatile int udpFlows_;
-
-        public Stats() {
-            packetsFromClients_ = new LongAdder();
-            packetsToClients_ = new LongAdder();
-            refused_ = new LongAdder();
-            tcpFlowsOpened_ = new LongAdder();
-            udpFlowsOpened_ = new LongAdder();
-        }
-
-        public long getPacketsFromClients() {
-            return packetsFromClients_.sum();
-        }
-
-        public long getPacketsToClients() {
-            return packetsToClients_.sum();
-        }
-
-        public long getRefused() {
-            return refused_.sum();
-        }
-
-        public long getTcpFlowsOpened() {
-            return tcpFlowsOpened_.sum();
-        }
-
-        public long getUdpFlowsOpened() {
-            return udpFlowsOpened_.sum();
-        }
-
-        public int getTcpFlows() {
-            return tcpFlows_;
-        }
-
-        public int getUdpFlows() {
-            return udpFlows_;
-        }
-
-        /* package */ void countPacketFromClient() {
-            packetsFromClients_.increment();
-        }
-
-        /* package */ void countPacketToClient() {
-            packetsToClients_.increment();
-        }
-
-        /* package */ void countRefused() {
-            refused_.increment();
-        }
-
-        /* package */ void countTcpFlowOpened() {
-            tcpFlowsOpened_.increment();
-        }
-
-        /* package */ void countUdpFlowOpened() {
-            udpFlowsOpened_.increment();
-        }
-
-        /* package */ void setTcpFlows(
-                final int flows) {
-            tcpFlows_ = flows;
-        }
-
-        /* package */ void setUdpFlows(
-                final int flows) {
-            udpFlows_ = flows;
-        }
-
-    }
-
     public NetStack(
             final NettyLoop loop,
-            final Settings settings,
+            final NetStackSettings settings,
             final ClientSink sink,
             final Meters meters,
             final IntFunction<String> identities) {
-        stats_ = new Stats();
+        stats_ = new NetStackStats();
         final Hostnames hostnames = new Hostnames();
 
         destinations_ = new Destinations(settings, identities, hostnames);
@@ -419,7 +292,7 @@ public final class NetStack {
         return destinations_.forwardStats(flows_.getTcpFlowKeys());
     }
 
-    public Stats getStats() {
+    public NetStackStats getStats() {
         return stats_;
     }
 

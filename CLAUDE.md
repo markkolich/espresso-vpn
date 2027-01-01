@@ -45,7 +45,7 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   `/espresso`); Curacao then builds every `@Component` under the `espresso` boot-package.
 - `components/vpn/VpnServer` owns everything VPN: one single-threaded Netty loop (`engine/loop/NettyLoop`), the
   UDP 500/4500 channels, `IkeResponder`, ESP via `ChildSa`, and `NetStack`; its parts are `VpnDatapath`
-  (sockets, the packet path and its counters), `CryptoThread`, `DatagramHandler`, `EngineSettings` and
+  (sockets and the packet path, counted in `DatapathCounters`), `CryptoThread`, `DatagramHandler`, `EngineSettings` and
   `StateKeeper`. Sockets bind in the
   constructor; everything shuts down in `CuracaoComponent.destroy()`. **All VPN state is confined to
   that one loop thread** — no locks anywhere; other threads (the HTTP API) read state through
@@ -70,7 +70,12 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   clean end. The UDP 500/4500 sockets send through
   `engine/loop/DatagramBatcher`: a task's datagrams go in one `sendmmsg`, runs of equal-size
   datagrams to one address as UDP GSO (`SegmentedDatagramPacket`, at most 64 and 65,000 bytes,
-  only datagrams that fit a 1500-byte frame). Under epoll the NAT-T socket also receives with
+  only datagrams that fit a 1500-byte frame). The kernel refuses a whole run (`EMSGSIZE`, or
+  `EINVAL` on older kernels: `DatagramBatcher.GSO_REFUSALS`) once it has learned a path MTU below the segment size, though it sends the same datagrams singly, in fragments:
+  a refused run is sent again singly and its address gets no runs for a minute
+  (`DatagramBatcherTest.sendsARefusedRunAgainSinglyTest`; counted as "refused" on the diagnostics page's
+  UDP GSO row). Write runs with a real promise, never `voidPromise()`: lost silently, they stalled
+  downloads for as long as the kernel remembered the path. Under epoll the NAT-T socket also receives with
   `recvmmsg`, 16 slots of `max-datagram-size` each: recvmmsg truncates what doesn't fit a slot.
   `EmbeddedChannel` runs pending tasks on every write, so test batching on a real loop
   (`BatchedFlushTest`, `DatagramBatcherTest`). macOS is always NIO: run the suite in a Linux
@@ -85,7 +90,7 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   `IkeSaInitExchange`, `IkeAuthExchange`, `CreateChildSaExchange`, `InformationalExchange`, over
   `ExchangeContext` and `EncryptedRequests`; IKE_SA_INIT, IKE_AUTH with PSK, CREATE_CHILD_SA rekeys of
   Child and IKE SAs, INFORMATIONAL incl. Delete and MOBIKE), `ProposalSelector`, `IkeKeys` (SKEYSEED /
-  prf+), `IkeSa`, `ChildSa` (also the ESP packet format), `ReplayWindow`, `SaRegistry`.
+  prf+), `IkeSa` (with `PeerAddress`, where its client is, and `LastResponse`, its last answer), `ChildSa` (also the ESP packet format), `ReplayWindow`, `SaRegistry`.
 - `engine/crypto/` wraps JCA: `PacketCipher` (AES-GCM / AES-CBC+HMAC for both SK and ESP), `KeyExchange`
   (MODP-2048 group 14, ECP 19/20/21, Curve25519; `ProposalSelector` negotiates only 14, 19 and 31), `PrfAlgorithm` (on kolich-security's `HmacSigner`).
 - `engine/net/` is the userspace network stack: `NetStack` dispatches client IPv4 packets (`PacketDispatcher`, with
@@ -140,7 +145,7 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
 - An API route returns its record as is: the records under `entities/api/response/v1` and the page
   records in `components/views/` implement the marker `entities/api/response/ApiResponse`, which
   `mappers/response/api/EspressoApiResponseMapper` renders as a 200 of UTF-8 JSON. `engine/` records
-  (`ThroughputMeter.Live`, `Activity.ClientSnapshot`) stay free of it: a v1 record wraps each with
+  (`ThroughputMeter.Live`, `ClientSnapshot`) stay free of it: a v1 record wraps each with
   `@JsonValue`, so the JSON is the engine record's own. A failure is thrown, never returned: an
   `exceptions/api/EspressoApiException` (`ApiNotFoundException` for an unknown client), which
   `EspressoApiExceptionResponseMapper` renders as `{"error":"<message>"}` with its status. Both mappers
@@ -153,7 +158,7 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
 - `components/views/` is the status pages' one model: one record per file (`Overview`, `Device`,
   `DeviceDetail`, ...; `package-info.java` describes them), which `Views` (a component) builds from
   `VpnServer`, with `ConnectionsPage` (a device's open connections and refused packets), `Charts` (SVG
-  path data per `Chart` size) and `Formats` (bytes, rates, milliseconds, durations). The records only
+  path data per `Chart` size; `LatencyLines` draws the latency over it) and `Formats` (bytes, rates, milliseconds, durations). The records only
   hold values: the mapping from `VpnServer`'s types is in `Views` and `ConnectionsPage`. `Dashboard`
   serves them as JSON and the front end draws them; add a page's data to its record. Records carry preformatted strings and charts as SVG path data, so the
   front end does no date, number or chart math. The one exception is the overview's live chart
@@ -266,8 +271,18 @@ IntelliJ run configurations are shared in `.run/`: `espresso-dev (localhost:8080
   ring of 512 KiB or more is a humongous allocation, taking whole regions (a 1 MiB + 1 byte ring
   takes two), which roughly doubled what the budget's bytes cost in heap.
   A device is its identity: its limits, `max-flows-per-client` too, cover all of its IKE SAs' virtual IPs.
+  Of those 256, an eighth is kept for its TCP and an eighth for its DNS (`BufferBudget.keptForOthers`), so
+  UDP flows can't take them all. Only port 53 of the gateway counts as DNS, and any other server's as UDP
+  (`UdpFlowTest.otherServersPort53LeavesRoomForLookupsTest`): an app can open those as it likes. TCP flows are shared between devices
+  by `network.max-tcp-flows-share` (0.75): one opens another only while it has fewer than share / (1 -
+  share) times what is still free (`hasTcpShare`; 3 times), so a device alone stops at three quarters (64
+  of 85, 192 of 256) and it takes four or five, each opening all it can, to leave none for the next; at
+  1.0 nothing is shared. Open flows
+  are never closed to make room (`BufferBudgetTest.busyDevicesLeaveTcpFlowsForOthersTest`). A UDP flow's server
+  keeps it open for at most 5 idle timeouts after the device's last datagram (`UdpFlow.isIdle`,
+  `UdpFlowTest`): a server that never stopped sending held it for good.
   `network.max-tcp-flows` caps every device's TCP flows together (`BufferBudget.openFlow`; UDP flows
-  don't count: each DNS lookup is one, held 10 s), and each upstream TCP socket asks for a fixed 1 MiB
+  don't count: each DNS lookup is one, held 15 s), and each upstream TCP socket asks for a fixed 1 MiB
   `SO_RCVBUF` and `SO_SNDBUF` (`FlowManager.UPSTREAM_TCP_SOCKET_BUFFER`):
   left to Linux's autotuning, kernel socket memory, which the budget doesn't see, grew to
   `tcp_rmem`'s maximum per socket, shared with every other service on the host. 1 MiB, not 256 KiB:

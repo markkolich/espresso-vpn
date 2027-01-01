@@ -30,9 +30,10 @@ import com.google.common.collect.ImmutableList;
 import espresso.components.clients.ClientsConfig;
 import espresso.components.ike.IkeConfig;
 import espresso.components.network.NetworkConfig;
-import espresso.engine.ike.sa.IkeResponder;
+import espresso.engine.ike.sa.IkeSettings;
 import espresso.engine.net.Cidr;
 import espresso.engine.net.NetStack;
+import espresso.engine.net.NetStackSettings;
 import espresso.exceptions.EspressoException;
 import espresso.util.AdminAddress;
 import org.slf4j.Logger;
@@ -56,18 +57,19 @@ final class EngineSettings {
     /**
      * The network stack's settings.
      */
-    /* package */ static NetStack.Settings netStack(
+    /* package */ static NetStackSettings netStack(
             final NetworkConfig networkConfig) {
         final long tcpIdleMillis = networkConfig.getTcpIdleTimeout().toMillis();
         final long udpIdleMillis = networkConfig.getUdpIdleTimeout().toMillis();
         final long dnsIdleMillis = networkConfig.getDnsIdleTimeout().toMillis();
 
-        return new NetStack.Settings(
+        return new NetStackSettings(
                 networkConfig.getPool(),
                 networkConfig.getDnsUpstream(),
                 networkConfig.getTcpMss(),
                 networkConfig.getMaxFlowsPerClient(),
                 networkConfig.getMaxTcpFlows(),
+                networkConfig.getMaxTcpFlowsShare(),
                 (int) networkConfig.getConnectTimeout().toMillis(),
                 tcpIdleMillis,
                 udpIdleMillis,
@@ -103,7 +105,7 @@ final class EngineSettings {
      * The IKE responder's settings, with {@code gateway} as the clients' DNS server and
      * {@code disabled} telling which clients are disabled.
      */
-    /* package */ static IkeResponder.Settings ikeResponder(
+    /* package */ static IkeSettings ikeSettings(
             final IkeConfig ikeConfig,
             final NetworkConfig networkConfig,
             final ClientsConfig clientsConfig,
@@ -112,7 +114,7 @@ final class EngineSettings {
         final long halfOpenTimeoutMillis = ikeConfig.getHalfOpenTimeout().toMillis();
         final long idleTimeoutMillis = ikeConfig.getIdleTimeout().toMillis();
 
-        return new IkeResponder.Settings(
+        return new IkeSettings(
                 ikeConfig.getServerId(),
                 id -> clientsConfig.find(id).map(c -> c.psk().getBytes(StandardCharsets.UTF_8)),
                 ikeConfig.isMobike(),
@@ -124,7 +126,7 @@ final class EngineSettings {
                 ikeConfig.getHalfOpenPerAddress(),
                 tunnelRoutes(networkConfig),
                 id -> clientsConfig.find(id).flatMap(c -> c.ppkBytes()
-                        .map(key -> new IkeResponder.Ppk(key, c.ppkRequired()))),
+                        .map(key -> new IkeSettings.Ppk(key, c.ppkRequired()))),
                 clientsConfig.getClients().stream().anyMatch(c -> c.ppk() != null),
                 ikeConfig.getKeyExchangeRate(),
                 ikeConfig.getKeyExchangeRatePerAddress(),

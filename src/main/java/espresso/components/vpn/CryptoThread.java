@@ -124,7 +124,7 @@ final class CryptoThread {
     private boolean reserve(
             final int length) {
         if (!backlog_.reserve(length)) {
-            datapath_.countCryptoDropped();
+            datapath_.getCounters().countCryptoDropped();
             return false;
         }
 
@@ -173,7 +173,7 @@ final class CryptoThread {
                     opened.add(new OpenedPacket(job.child(), packet, job.source()));
                 }
             } catch (final RuntimeException e) {
-                datapath_.countMalformed();
+                datapath_.getCounters().countMalformed();
                 LOG.warn("Failed to open ESP from {}", job.source(), e);
             }
         }
@@ -187,7 +187,7 @@ final class CryptoThread {
                             Protocol.of(job.packet(), false)));
                 }
             } catch (final RuntimeException e) {
-                datapath_.countSendDropped();
+                datapath_.getCounters().countSendDropped();
                 LOG.warn("Failed to seal ESP for {}", job.sa(), e);
             }
         }
@@ -214,7 +214,7 @@ final class CryptoThread {
             try {
                 datapath_.afterOpen(packet.child(), packet.opened(), packet.source());
             } catch (final RuntimeException e) {
-                datapath_.countMalformed();
+                datapath_.getCounters().countMalformed();
                 LOG.warn("Failed to handle ESP from {}", packet.source(), e);
             }
         }

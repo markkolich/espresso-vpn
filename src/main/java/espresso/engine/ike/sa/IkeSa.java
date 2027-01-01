@@ -27,12 +27,9 @@
 package espresso.engine.ike.sa;
 
 import com.google.common.collect.Lists;
-import com.google.common.hash.Hashing;
 import espresso.engine.loop.Scheduler.Cancellable;
 
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.security.MessageDigest;
 import java.util.List;
 import java.util.Optional;
 
@@ -45,14 +42,7 @@ public final class IkeSa {
     /**
      * The most times one request's retransmission is answered with the cached response.
      */
-    public static final int MAX_RETRANSMISSIONS_ANSWERED = 10;
-
-    /**
-     * How long after a MOBIKE move ESP from the address the client left can't move it back. Long
-     * enough for packets sent there before the client switched to arrive; past it, a client still
-     * sending from there is taken at its word.
-     */
-    /* package */ static final long LEFT_ADDRESS_GRACE_MILLIS = 5_000L;
+    public static final int MAX_RETRANSMISSIONS_ANSWERED = LastResponse.MAX_ANSWERED;
 
     public enum State {
         /**
@@ -88,21 +78,12 @@ public final class IkeSa {
     private final InetSocketAddress initPeer_;
 
     private State state_;
-    private InetSocketAddress peer_;
-    private boolean natTraversal_;
+    private final PeerAddress peer_;
     private long lastSeen_;
-    // Where the client's last MOBIKE move was from, and when: null until it moves.
-    private InetSocketAddress leftPeer_;
-    private long leftAt_;
     private final ClientTrace trace_;
 
     private long expectedMessageId_;
-    private long lastResponseMessageId_;
-    private byte[] lastResponse_;
-    // SHA-256 of the request lastResponse_ answers: only an exact copy of it gets that response
-    // again, and only MAX_RETRANSMISSIONS_ANSWERED times.
-    private byte[] lastRequestDigest_;
-    private int retransmissionsAnswered_;
+    private final LastResponse lastResponse_;
 
     private String identity_;
     private int virtualIp_;
@@ -132,7 +113,7 @@ public final class IkeSa {
             final long now) {
         children_ = Lists.newArrayList();
         trace_ = new ClientTrace();
-        lastResponseMessageId_ = -1L;
+        lastResponse_ = new LastResponse();
 
         initiatorSpi_ = initiatorSpi;
         responderSpi_ = responderSpi;
@@ -142,9 +123,8 @@ public final class IkeSa {
         nonceR_ = nonceR;
         initRequest_ = initRequest;
         initResponse_ = initResponse;
-        peer_ = peer;
+        peer_ = new PeerAddress(peer, natTraversal);
         initPeer_ = peer;
-        natTraversal_ = natTraversal;
         state_ = state;
         createdAt_ = now;
         lastSeen_ = now;
@@ -230,7 +210,7 @@ public final class IkeSa {
     }
 
     public InetSocketAddress getPeer() {
-        return peer_;
+        return peer_.getAddress();
     }
 
     public InetSocketAddress getInitPeer() {
@@ -251,7 +231,7 @@ public final class IkeSa {
     }
 
     public boolean isNatTraversal() {
-        return natTraversal_;
+        return peer_.isNatTraversal();
     }
 
     /**
@@ -262,8 +242,7 @@ public final class IkeSa {
             final InetSocketAddress peer,
             final boolean natTraversal,
             final long now) {
-        peer_ = peer;
-        natTraversal_ = natTraversal;
+        peer_.update(peer, natTraversal);
         lastSeen_ = now;
     }
 
@@ -273,8 +252,7 @@ public final class IkeSa {
     /* package */ void moved(
             final InetSocketAddress previousPeer,
             final long now) {
-        leftPeer_ = previousPeer;
-        leftAt_ = now;
+        peer_.left(previousPeer, now);
     }
 
     /**
@@ -286,13 +264,14 @@ public final class IkeSa {
     public void followEsp(
             final InetSocketAddress source,
             final long now) {
-        if (isJustLeft(source, now)) {
+        if (peer_.isJustLeft(source, now)) {
             touch(now);
             return;
         }
 
-        if (!source.getAddress().equals(peer_.getAddress())) {
-            trace_.followed(identity_, peer_, source, now);
+        final InetSocketAddress current = peer_.getAddress();
+        if (!source.getAddress().equals(current.getAddress())) {
+            trace_.followed(identity_, current, source, now);
         }
 
         updatePeer(source, true, now);
@@ -320,12 +299,8 @@ public final class IkeSa {
         expectedMessageId_ = expectedMessageId;
     }
 
-    public long getLastResponseMessageId() {
-        return lastResponseMessageId_;
-    }
-
     public byte[] getLastResponse() {
-        return lastResponse_;
+        return lastResponse_.getResponse();
     }
 
     /**
@@ -336,39 +311,26 @@ public final class IkeSa {
             final long messageId,
             final byte[] request,
             final byte[] response) {
-        lastResponseMessageId_ = messageId;
-        lastRequestDigest_ = digest(request);
-        lastResponse_ = response;
-        retransmissionsAnswered_ = 0;
+        lastResponse_.record(messageId, request, response);
         expectedMessageId_ = messageId + 1;
     }
 
     /**
      * Counts one more retransmission of the last request as answered, if it may be: at most
-     * {@link #MAX_RETRANSMISSIONS_ANSWERED} per request. A client gives up long before that (iOS
-     * and strongSwan retransmit about five times); past it, a copy is most likely replayed from a
-     * forged address, and answering it without end would reflect the response at that address.
+     * {@link #MAX_RETRANSMISSIONS_ANSWERED} per request ({@link LastResponse#answer}).
      */
     public boolean answerRetransmission() {
-        if (retransmissionsAnswered_ >= MAX_RETRANSMISSIONS_ANSWERED) {
-            return false;
-        }
-
-        retransmissionsAnswered_++;
-        return true;
+        return lastResponse_.answer();
     }
 
     /**
-     * Whether {@code request} is a retransmission of the request the cached response answers: the
-     * same message ID and bitwise identical, as RFC 7296 2.1 requires a retransmission to be.
-     * Anything else with that message ID, however it authenticates, gets nothing, so the cached
-     * response can't be solicited with a small message from a forged address.
+     * Whether {@code request} is a retransmission of the request the cached response answers
+     * ({@link LastResponse#answers}).
      */
     public boolean isRetransmission(
             final long messageId,
             final byte[] request) {
-        return lastResponse_ != null && messageId == lastResponseMessageId_
-                && MessageDigest.isEqual(lastRequestDigest_, digest(request));
+        return lastResponse_.answers(messageId, request);
     }
 
     public String getIdentity() {
@@ -469,29 +431,7 @@ public final class IkeSa {
     @Override
     public String toString() {
         return String.format("IKE_SA[%016x:%016x %s %s]", initiatorSpi_, responderSpi_,
-                identity_ != null ? identity_ : "-", peer_);
-    }
-
-    /**
-     * Whether the client moved away from {@code source} moments ago: from that very address and
-     * port, or, if it changed networks, from any port there. A new port at the address it is at
-     * now is never one it left, only its NAT's.
-     */
-    private boolean isJustLeft(
-            final InetSocketAddress source,
-            final long now) {
-        if (leftPeer_ == null || now - leftAt_ >= LEFT_ADDRESS_GRACE_MILLIS || source.equals(peer_)) {
-            return false;
-        }
-
-        final InetAddress address = source.getAddress();
-        return source.equals(leftPeer_)
-                || address.equals(leftPeer_.getAddress()) && !address.equals(peer_.getAddress());
-    }
-
-    private static byte[] digest(
-            final byte[] request) {
-        return Hashing.sha256().hashBytes(request).asBytes();
+                identity_ != null ? identity_ : "-", peer_.getAddress());
     }
 
 }

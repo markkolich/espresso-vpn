@@ -46,6 +46,7 @@ public interface NetworkConfig {
     String TCP_MSS_PROP = "tcp-mss";
     String MAX_FLOWS_PER_CLIENT_PROP = "max-flows-per-client";
     String MAX_TCP_FLOWS_PROP = "max-tcp-flows";
+    String MAX_TCP_FLOWS_SHARE_PROP = "max-tcp-flows-share";
     String CONNECT_TIMEOUT_PROP = "connect-timeout";
     String TCP_IDLE_TIMEOUT_PROP = "tcp-idle-timeout";
     String UDP_IDLE_TIMEOUT_PROP = "udp-idle-timeout";
@@ -103,7 +104,8 @@ public interface NetworkConfig {
     int getTcpMss();
 
     /**
-     * The most TCP plus UDP flows one device may have open, across all of its IKE SAs.
+     * The most TCP plus UDP flows one device may have open, across all of its IKE SAs. An eighth is
+     * kept for its TCP and another for its DNS.
      */
     int getMaxFlowsPerClient();
 
@@ -111,6 +113,12 @@ public interface NetworkConfig {
      * The most TCP flows every device together may have open.
      */
     int getMaxTcpFlows();
+
+    /**
+     * How much of {@link #getMaxTcpFlows} one device may use when no other has any open: more than
+     * 0, and at most 1 for no sharing.
+     */
+    double getMaxTcpFlowsShare();
 
     Duration getConnectTimeout();
 

@@ -47,7 +47,7 @@ public final class SendBufferTest {
     private final SendBuffer buffer_;
 
     public SendBufferTest() {
-        budget_ = new BufferBudget(32L * MAX, 16L * MAX, 1024, 1024);
+        budget_ = new BufferBudget(32L * MAX, 16L * MAX, 1024, 1024, 0.75);
         device_ = budget_.device("alice");
         buffer_ = new SendBuffer(budget_, device_, MAX);
     }
@@ -126,7 +126,7 @@ public final class SendBufferTest {
      */
     @Test
     public void growsOnlyByDoublingWithinTheBudgetTest() {
-        final BufferBudget small = new BufferBudget(MAX, 300_000L, 1024, 1024);
+        final BufferBudget small = new BufferBudget(MAX, 300_000L, 1024, 1024, 0.75);
         final BufferBudget.Device device = small.device("bob");
         final SendBuffer buffer = new SendBuffer(small, device, MAX);
         for (long allowance = buffer.allowance(); allowance > 0L; allowance = buffer.allowance()) {
@@ -148,7 +148,7 @@ public final class SendBufferTest {
      */
     @Test
     public void startsSmallerWhenTheBudgetIsAlmostUsedUpTest() {
-        final BufferBudget small = new BufferBudget(MAX, 100_000L, 1024, 1024);
+        final BufferBudget small = new BufferBudget(MAX, 100_000L, 1024, 1024, 0.75);
         final BufferBudget.Device device = small.device("carol");
         small.reserve(device, 90_000L);
         final SendBuffer buffer = new SendBuffer(small, device, MAX);

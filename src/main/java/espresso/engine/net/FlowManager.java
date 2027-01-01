@@ -85,9 +85,9 @@ final class FlowManager {
     private static final long REAP_INTERVAL_MILLIS = 15_000L;
 
     private final NettyLoop loop_;
-    private final NetStack.Settings settings_;
+    private final NetStackSettings settings_;
     private final NetStack.ClientSink sink_;
-    private final NetStack.Stats stats_;
+    private final NetStackStats stats_;
     private final Destinations destinations_;
     private final Hostnames hostnames_;
 
@@ -106,9 +106,9 @@ final class FlowManager {
 
     /* package */ FlowManager(
             final NettyLoop loop,
-            final NetStack.Settings settings,
+            final NetStackSettings settings,
             final NetStack.ClientSink sink,
-            final NetStack.Stats stats,
+            final NetStackStats stats,
             final Destinations destinations,
             final Hostnames hostnames) {
         tcp_ = Maps.newHashMap();
@@ -121,7 +121,7 @@ final class FlowManager {
         destinations_ = destinations;
         hostnames_ = hostnames;
         budget_ = new BufferBudget(settings.maxBufferedBytes(), settings.maxBufferedBytesPerDevice(),
-                settings.maxFlowsPerClient(), settings.maxTcpFlows());
+                settings.maxFlowsPerClient(), settings.maxTcpFlows(), settings.maxTcpFlowsShare());
     }
 
     /* package */ void start() {
@@ -350,7 +350,7 @@ final class FlowManager {
         budget_.forget(flow.getDevice(), flow);
         if (tcp_.remove(flow.getKey(), flow)) {
             flow.getMeter().closed();
-            budget_.closeFlow(flow.getDevice(), true);
+            budget_.closeFlow(flow.getDevice(), BufferBudget.FlowKind.TCP);
             stats_.setTcpFlows(tcp_.size());
         }
     }
@@ -358,7 +358,7 @@ final class FlowManager {
     /* package */ void removeUdp(
             final UdpFlow flow) {
         if (udp_.remove(flow.getKey(), flow)) {
-            budget_.closeFlow(flow.getDevice(), false);
+            budget_.closeFlow(flow.getDevice(), flow.getKind());
             stats_.setUdpFlows(udp_.size());
         }
     }
@@ -377,7 +377,7 @@ final class FlowManager {
         }
 
         for (final UdpFlow flow : ImmutableList.copyOf(udp_.values())) {
-            if (now - flow.getLastActivity() > flow.getIdleTimeoutMillis()) {
+            if (flow.isIdle(now)) {
                 flow.close();
             }
         }

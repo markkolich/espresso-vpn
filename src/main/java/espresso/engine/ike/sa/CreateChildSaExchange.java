@@ -39,7 +39,6 @@ import espresso.engine.ike.PayloadType;
 import espresso.engine.ike.payload.KePayload;
 import espresso.engine.ike.payload.NotifyPayload;
 import espresso.engine.ike.payload.SaPayload;
-import espresso.engine.ike.sa.IkeResponder.Stats;
 import espresso.engine.loop.Scheduler;
 import espresso.util.Logs;
 import org.slf4j.Logger;
@@ -91,7 +90,7 @@ final class CreateChildSaExchange {
     private final ExchangeContext context_;
     private final SaRegistry registry_;
     private final Scheduler scheduler_;
-    private final Stats stats_;
+    private final IkeStats stats_;
     // CREATE_CHILD_SA requests per device, each of which may cost a Diffie-Hellman.
     private final RekeyLimiter rekeys_;
 

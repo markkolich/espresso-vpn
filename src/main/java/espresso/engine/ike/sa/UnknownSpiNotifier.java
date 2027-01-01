@@ -35,7 +35,6 @@ import espresso.engine.ike.IkeMessage;
 import espresso.engine.ike.NotifyType;
 import espresso.engine.ike.payload.NotifyPayload;
 import espresso.engine.ike.payload.SaPayload;
-import espresso.engine.ike.sa.IkeResponder.Stats;
 import espresso.engine.ike.sa.IkeResponder.Transport;
 import espresso.engine.loop.Scheduler;
 
@@ -60,7 +59,7 @@ final class UnknownSpiNotifier {
     private final SaRegistry registry_;
     private final Transport transport_;
     private final Scheduler scheduler_;
-    private final Stats stats_;
+    private final IkeStats stats_;
     private final NotifyLimiter unknownSpiLimiter_;
 
     /* package */ UnknownSpiNotifier(

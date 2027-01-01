@@ -81,6 +81,16 @@ public final class EspressoNetworkConfigTest {
     }
 
     @Test
+    public void refusesSharesThatMakeNoSenseTest() {
+        EspressoNetworkConfig.checkTcpFlowsShare(0.01);
+        EspressoNetworkConfig.checkTcpFlowsShare(0.75);
+        EspressoNetworkConfig.checkTcpFlowsShare(1.0);
+        for (final double bad : new double[] {0.0, -0.5, 1.01, 75.0, Double.NaN}) {
+            assertThrows(EspressoException.class, () -> EspressoNetworkConfig.checkTcpFlowsShare(bad));
+        }
+    }
+
+    @Test
     public void parsesForwardsToLoopbackAndPrivateNetworksTest() {
         final List<NetStack.Forward> forwards = forwards("[{ port = 8084, to = \"127.0.0.1:8084\", name = \"Wiki\","
                 + " path = \"/wiki/\" }, { port = 8443, to = \" 192.168.0.1:443 \", clients = [\"foobar\"] },"

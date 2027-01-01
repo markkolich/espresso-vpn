@@ -27,7 +27,7 @@
 package espresso.entities.api.response.v1;
 
 import com.fasterxml.jackson.annotation.JsonValue;
-import espresso.engine.metrics.Activity;
+import espresso.engine.metrics.ClientSnapshot;
 import espresso.entities.api.response.ApiResponse;
 
 import java.util.List;
@@ -79,7 +79,7 @@ public record ClientsResponse(
      * A client's activity, as is: {@code engine/} knows nothing of API responses.
      */
     public record ClientActivity(
-            @JsonValue Activity.ClientSnapshot activity) implements ApiResponse {
+            @JsonValue ClientSnapshot activity) implements ApiResponse {
 
         public ClientActivity {
             checkNotNull(activity, "Activity cannot be null.");

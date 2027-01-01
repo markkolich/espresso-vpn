@@ -27,15 +27,24 @@
 package espresso.engine.loop;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Lists;
+import com.google.common.collect.Maps;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
+import io.netty.channel.ChannelFuture;
 import io.netty.channel.socket.DatagramPacket;
+import io.netty.channel.unix.Errors.NativeIoException;
 import io.netty.channel.unix.SegmentedDatagramPacket;
 
+import javax.annotation.Nullable;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import static com.google.common.base.Preconditions.checkNotNull;
 
@@ -49,8 +58,14 @@ import static com.google.common.base.Preconditions.checkNotNull;
  *
  * <p>A run is at most {@link #MAX_SEGMENTS} datagrams and {@link #MAX_RUN_BYTES}, and only of
  * datagrams that fit one Ethernet frame ({@link #MAX_SEGMENT_BYTES}); its last may be shorter, as
- * GSO allows. Order is kept. Confined to the channel's event loop; from another thread a
- * datagram is written and flushed at once.
+ * GSO allows. Order is kept, but for a run sent again (below). Confined to the channel's event
+ * loop; from another thread a datagram is written and flushed at once.
+ *
+ * <p>The kernel refuses a whole run ({@link #GSO_REFUSALS}) when it has learned that the path to
+ * its address takes smaller packets than the run's, where it would send the same datagrams one by one
+ * in IP fragments. So a refused run's datagrams are sent again singly, and that address gets no
+ * more runs for {@link #GSO_PAUSE_NANOS}: lost instead, TCP inside the tunnel resent them in
+ * another run, and a download stalled for as long as the kernel remembered the path.
  */
 public final class DatagramBatcher {
 
@@ -70,12 +85,48 @@ public final class DatagramBatcher {
      */
     /* package */ static final int MAX_SEGMENT_BYTES = 1472;
 
+    /**
+     * How long an address that had a run refused gets single datagrams only. Trying again sooner
+     * than the kernel forgets a path (10 minutes) costs one more refused run, sent again at once.
+     */
+    private static final long GSO_PAUSE_NANOS = TimeUnit.MINUTES.toNanos(1L);
+
+    /**
+     * The most addresses remembered as refusing runs; past it, the one paused longest ago gets
+     * them again.
+     */
+    private static final int MAX_PAUSED = 256;
+
+    /**
+     * The errors, as Netty gives them (negative), that say a run can't go with GSO though its
+     * datagrams may go singly: Linux's EMSGSIZE, or EINVAL on older kernels, for segments the path
+     * is too small for, and EIO for a route GSO can't be used on. Any other failure, such as an
+     * unreachable network, would fail each of them too.
+     */
+    private static final Set<Integer> GSO_REFUSALS = ImmutableSet.of(-90, -22, -5);
+
     private final Channel channel_;
     private final boolean gso_;
     private final List<Datagram> pending_;
+    // When each address that had a run refused was paused, on System.nanoTime(), oldest first.
+    private final Map<InetAddress, Long> paused_;
     private boolean flushScheduled_;
     private long gsoSends_;
     private long gsoDatagrams_;
+    private long gsoRefused_;
+
+    /**
+     * What UDP GSO has done so far: whether it is in use, and how well it batches.
+     *
+     * <p>{@code sends}: the runs the kernel took. {@code datagrams}: the datagrams they carried.
+     * {@code refused}: the runs it refused, whose datagrams were sent again singly.
+     */
+    public record GsoStats(
+            long sends,
+            long datagrams,
+            long refused) {
+
+    }
 
     /**
      * A datagram waiting to go.
@@ -115,6 +166,7 @@ public final class DatagramBatcher {
             final Channel channel,
             final boolean gso) {
         pending_ = Lists.newArrayList();
+        paused_ = Maps.newLinkedHashMap();
 
         channel_ = channel;
         gso_ = gso;
@@ -136,15 +188,10 @@ public final class DatagramBatcher {
     }
 
     /**
-     * GSO sends so far, and the datagrams they carried: whether UDP GSO is in use, and how well
-     * it batches. Read on the event loop.
+     * What UDP GSO has done so far. Read on the event loop.
      */
-    public long getGsoSends() {
-        return gsoSends_;
-    }
-
-    public long getGsoDatagrams() {
-        return gsoDatagrams_;
+    public GsoStats getGsoStats() {
+        return new GsoStats(gsoSends_, gsoDatagrams_, gsoRefused_);
     }
 
     /**
@@ -198,44 +245,108 @@ public final class DatagramBatcher {
         final List<Datagram> batch = ImmutableList.copyOf(pending_);
         pending_.clear();
         if (!gso_) {
-            for (final Datagram datagram : batch) {
-                channel_.write(new DatagramPacket(Unpooled.wrappedBuffer(datagram.data()), datagram.to()),
-                        channel_.voidPromise());
-            }
+            batch.forEach(this::writeSingle);
         } else {
             for (final Run run : runs(batch, MAX_SEGMENTS, MAX_RUN_BYTES, MAX_SEGMENT_BYTES)) {
-                writeRun(batch, run);
+                final List<Datagram> datagrams = batch.subList(run.from(), run.from() + run.count());
+                final InetSocketAddress to = datagrams.get(0).to();
+                if (run.count() == 1 || isPaused(to)) {
+                    datagrams.forEach(this::writeSingle);
+                } else {
+                    writeRun(datagrams);
+                }
             }
         }
 
         channel_.flush();
     }
 
-    private void writeRun(
-            final List<Datagram> batch,
-            final Run run) {
-        final Datagram first = batch.get(run.from());
-        if (run.count() == 1) {
-            channel_.write(new DatagramPacket(Unpooled.wrappedBuffer(first.data()), first.to()),
-                    channel_.voidPromise());
-            return;
-        }
+    private void writeSingle(
+            final Datagram datagram) {
+        channel_.write(new DatagramPacket(Unpooled.wrappedBuffer(datagram.data()), datagram.to()),
+                channel_.voidPromise());
+    }
 
+    private void writeRun(
+            final List<Datagram> run) {
+        final Datagram first = run.get(0);
         int bytes = 0;
-        for (int i = run.from(); i < run.from() + run.count(); i++) {
-            bytes += batch.get(i).data().length;
+        for (final Datagram datagram : run) {
+            bytes += datagram.data().length;
         }
 
         final ByteBuf content = channel_.alloc().directBuffer(bytes);
-        for (int i = run.from(); i < run.from() + run.count(); i++) {
-            final byte[] data = batch.get(i).data();
-            content.writeBytes(data);
+        for (final Datagram datagram : run) {
+            content.writeBytes(datagram.data());
         }
 
-        channel_.write(new SegmentedDatagramPacket(content, first.data().length, first.to()),
-                channel_.voidPromise());
-        gsoSends_++;
-        gsoDatagrams_ += run.count();
+        final ChannelFuture written = channel_.write(new SegmentedDatagramPacket(content, first.data().length,
+                first.to()));
+        written.addListener(future -> onRunWritten(run, future.cause()));
+    }
+
+    /**
+     * Counts a run the kernel took, or sends the datagrams of one it refused again, singly. A run
+     * that failed for another reason is dropped, as a single datagram would be.
+     *
+     * <p>Netty calls this from inside the transport's write loop, which is safe to write from: these
+     * datagrams are added to the queue it is working through, its guard against being entered twice
+     * turns the flush into marking them ready, and the same loop then sends them.
+     */
+    private void onRunWritten(
+            final List<Datagram> run,
+            @Nullable final Throwable failure) {
+        if (failure == null) {
+            gsoSends_++;
+            gsoDatagrams_ += run.size();
+            return;
+        }
+
+        if (!isGsoRefusal(failure)) {
+            channel_.pipeline().fireExceptionCaught(failure);
+            return;
+        }
+
+        gsoRefused_++;
+        final InetSocketAddress to = run.get(0).to();
+        pause(to);
+        run.forEach(this::writeSingle);
+        channel_.flush();
+    }
+
+    private static boolean isGsoRefusal(
+            final Throwable failure) {
+        return failure instanceof NativeIoException e && GSO_REFUSALS.contains(e.expectedErr());
+    }
+
+    private void pause(
+            final InetSocketAddress to) {
+        final InetAddress address = to.getAddress();
+        // Removed first, so an address paused again goes to the end.
+        paused_.remove(address);
+        if (paused_.size() >= MAX_PAUSED) {
+            final InetAddress oldest = paused_.keySet().iterator().next();
+            paused_.remove(oldest);
+        }
+
+        paused_.put(address, System.nanoTime());
+    }
+
+    private boolean isPaused(
+            final InetSocketAddress to) {
+        final InetAddress address = to.getAddress();
+        final Long pausedAt = paused_.get(address);
+        if (pausedAt == null) {
+            return false;
+        }
+
+        if (System.nanoTime() - pausedAt < GSO_PAUSE_NANOS) {
+            return true;
+        }
+
+        paused_.remove(address);
+
+        return false;
     }
 
 }

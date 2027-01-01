@@ -73,7 +73,7 @@ final class Destinations {
         Cidr.parse("192.168.0.0/16"),
     };
 
-    private final NetStack.Settings settings_;
+    private final NetStackSettings settings_;
     private final int gateway_;
     private final IntFunction<String> identities_;
     private final Hostnames hostnames_;
@@ -83,7 +83,7 @@ final class Destinations {
     private final long[] forwardRefused_;
 
     /* package */ Destinations(
-            final NetStack.Settings settings,
+            final NetStackSettings settings,
             final IntFunction<String> identities,
             final Hostnames hostnames) {
         settings_ = settings;

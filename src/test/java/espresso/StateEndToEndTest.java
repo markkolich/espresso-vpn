@@ -27,7 +27,7 @@
 package espresso;
 
 import com.google.common.collect.ImmutableMap;
-import espresso.engine.metrics.Activity;
+import espresso.engine.metrics.ClientSnapshot;
 import espresso.engine.state.StateFile;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -79,7 +79,7 @@ public final class StateEndToEndTest extends AbstractEndToEndTest {
 
         // Saved every 200 ms: wait for a save made after the connection.
         final Path file = stateDir_.resolve(StateFile.FILE_NAME);
-        Activity.ClientSnapshot alice = null;
+        ClientSnapshot alice = null;
         final long deadline = System.nanoTime() + 5_000_000_000L;
         while (System.nanoTime() < deadline) {
             if (Files.isRegularFile(file)) {

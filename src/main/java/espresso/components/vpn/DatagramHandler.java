@@ -60,7 +60,7 @@ final class DatagramHandler extends SimpleChannelInboundHandler<DatagramPacket> 
             datapath_.onDatagram(ByteBufUtil.getBytes(packet.content()), packet.sender(), natTraversal_);
         } catch (final RuntimeException e) {
             // Nothing received may take the listener down.
-            datapath_.countMalformed();
+            datapath_.getCounters().countMalformed();
             LOG.warn("Failed to handle datagram from {}", packet.sender(), e);
         }
     }

@@ -39,8 +39,6 @@ import espresso.engine.ike.PayloadType;
 import espresso.engine.ike.payload.KePayload;
 import espresso.engine.ike.payload.NotifyPayload;
 import espresso.engine.ike.payload.SaPayload;
-import espresso.engine.ike.sa.IkeResponder.Settings;
-import espresso.engine.ike.sa.IkeResponder.Stats;
 import espresso.engine.ike.sa.IkeResponder.Transport;
 import espresso.engine.loop.Scheduler;
 import org.slf4j.Logger;
@@ -80,11 +78,11 @@ final class IkeSaInitExchange {
     private static final long MILLIS_PER_SECOND = 1_000L;
 
     private final ExchangeContext context_;
-    private final Settings settings_;
+    private final IkeSettings settings_;
     private final SaRegistry registry_;
     private final Transport transport_;
     private final Scheduler scheduler_;
-    private final Stats stats_;
+    private final IkeStats stats_;
     private final IkeCookies cookies_;
     // Diffie-Hellman key exchanges for IKE_SA_INIT, the one costly thing open to anyone.
     private final KeyExchangeLimiter keyExchanges_;

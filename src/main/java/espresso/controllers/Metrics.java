@@ -36,6 +36,7 @@ import curacao.freemarker.entities.Utf8TextEntity;
 import espresso.components.vpn.SaView;
 import espresso.components.vpn.VpnServer;
 import espresso.engine.metrics.Activity;
+import espresso.engine.metrics.ClientSnapshot;
 import espresso.engine.metrics.GaugeHistory;
 import espresso.engine.metrics.PrometheusText;
 import espresso.engine.metrics.Protocol;
@@ -156,22 +157,22 @@ public final class Metrics extends AbstractController {
 
     private static void clients(
             final PrometheusText out,
-            final List<Activity.ClientSnapshot> clients,
+            final List<ClientSnapshot> clients,
             final Set<String> connected) {
         out.metric("espresso_client_connected", GAUGE, "Whether the client is connected right now.");
         clients.forEach(c -> out.sample("espresso_client_connected", label(c), connected.contains(c.id()) ? 1 : 0));
         perClient(out, clients, "espresso_client_received_bytes_total", "Inner bytes received from the client.",
-                Activity.ClientSnapshot::bytesReceived);
+                ClientSnapshot::bytesReceived);
         perClient(out, clients, "espresso_client_sent_bytes_total", "Inner bytes sent to the client.",
-                Activity.ClientSnapshot::bytesSent);
+                ClientSnapshot::bytesSent);
         perClient(out, clients, "espresso_client_received_packets_total", "Packets received from the client.",
-                Activity.ClientSnapshot::packetsReceived);
+                ClientSnapshot::packetsReceived);
         perClient(out, clients, "espresso_client_sent_packets_total", "Packets sent to the client.",
-                Activity.ClientSnapshot::packetsSent);
+                ClientSnapshot::packetsSent);
         perClient(out, clients, "espresso_client_connections_total", "Successful connections.",
-                Activity.ClientSnapshot::connections);
+                ClientSnapshot::connections);
         perClient(out, clients, "espresso_client_auth_failures_total", "Failed authentications with its identity.",
-                Activity.ClientSnapshot::authFailures);
+                ClientSnapshot::authFailures);
         final String roundTrip = "espresso_client_round_trip_seconds";
         out.metric(roundTrip, GAUGE, "The lowest TCP round trip to the client over the last "
                 + RECENT_LATENCY_MINUTES + " minutes; absent if it sent no TCP traffic then.");
@@ -212,16 +213,16 @@ public final class Metrics extends AbstractController {
 
     private static void perClient(
             final PrometheusText out,
-            final List<Activity.ClientSnapshot> clients,
+            final List<ClientSnapshot> clients,
             final String name,
             final String help,
-            final ToLongFunction<Activity.ClientSnapshot> value) {
+            final ToLongFunction<ClientSnapshot> value) {
         out.metric(name, COUNTER, help);
         clients.forEach(c -> out.sample(name, label(c), value.applyAsLong(c)));
     }
 
     private static Map<String, String> label(
-            final Activity.ClientSnapshot client) {
+            final ClientSnapshot client) {
         return ImmutableMap.of(CLIENT, client.id());
     }
 

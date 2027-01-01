@@ -35,7 +35,9 @@ import espresso.components.clients.ClientsConfig;
 import espresso.components.config.ConfigSummary;
 import espresso.components.vpn.SaView;
 import espresso.components.vpn.VpnServer;
+import espresso.engine.loop.DatagramBatcher;
 import espresso.engine.metrics.Activity;
+import espresso.engine.metrics.ClientSnapshot;
 import espresso.engine.metrics.CounterHistory;
 import espresso.engine.metrics.GaugeHistory;
 import espresso.engine.metrics.LatencyHistory;
@@ -87,10 +89,10 @@ public final class Views {
     }
 
     public Overview overview() throws Exception {
-        final List<Activity.ClientSnapshot> activity = vpnServer_.getActivity();
+        final List<ClientSnapshot> activity = vpnServer_.getActivity();
         final List<Device> devices = summaries(activity, Charts.OVERVIEW_CHART);
         final TrafficHistory.Snapshot total = Charts.combine(activity.stream()
-                .map(Activity.ClientSnapshot::traffic)
+                .map(ClientSnapshot::traffic)
                 .collect(ImmutableList.toImmutableList()));
         final long[] totalDay = Charts.dayTotals(total);
 
@@ -118,12 +120,12 @@ public final class Views {
      */
     public Optional<DeviceDetail> device(
             final String id) throws Exception {
-        final Optional<Activity.ClientSnapshot> activity = vpnServer_.getActivity(id);
+        final Optional<ClientSnapshot> activity = vpnServer_.getActivity(id);
         if (activity.isEmpty()) {
             return Optional.empty();
         }
 
-        final Activity.ClientSnapshot client = activity.get();
+        final ClientSnapshot client = activity.get();
         final Device device = summaries(ImmutableList.of(client), Charts.DEVICE_CHART).get(0);
         final List<Sa> sas = vpnServer_.listSas().stream()
                 .filter(sa -> id.equals(sa.identity()))
@@ -197,7 +199,7 @@ public final class Views {
      * Every configured device, connected ones first, then by name.
      */
     private List<Device> summaries(
-            final List<Activity.ClientSnapshot> activity,
+            final List<ClientSnapshot> activity,
             final Chart chart) throws Exception {
         final List<SaView> sas = vpnServer_.listSas();
         final Instant now = Instant.now();
@@ -209,7 +211,7 @@ public final class Views {
     }
 
     private Device summary(
-            final Activity.ClientSnapshot client,
+            final ClientSnapshot client,
             final List<SaView> sas,
             final Instant now,
             final Chart chart) {
@@ -236,9 +238,9 @@ public final class Views {
                 client.connections(), client.authFailures(),
                 Charts.chart(client.traffic(), latency, internet, chart),
                 Formats.milliseconds(latency.recent(RECENT_LATENCY_MINUTES)),
-                Formats.milliseconds(Charts.typical(latency)),
+                Formats.milliseconds(LatencyLines.typical(latency)),
                 Formats.milliseconds(internet.recent(RECENT_LATENCY_MINUTES)),
-                Formats.milliseconds(Charts.typical(internet)),
+                Formats.milliseconds(LatencyLines.typical(internet)),
                 retransmitted, connectionsOpen.current(), connectionsOpened.day(0), Charts.mix(client.mix()));
     }
 
@@ -301,13 +303,16 @@ public final class Views {
     }
 
     /**
-     * How many UDP GSO sends the ESP socket made, and how many datagrams each carried.
+     * How many UDP GSO sends the ESP socket made, how many datagrams each carried, and how many
+     * the kernel refused, if any: a device's path takes smaller packets.
      */
     private String gsoSends() {
         try {
-            final long[] gso = vpnServer_.getGsoSends();
-            return gso[0] == 0L ? "0" : String.format(Locale.US, "%,d, %.1f datagrams each", gso[0],
-                    (double) gso[1] / gso[0]);
+            final DatagramBatcher.GsoStats gso = vpnServer_.getGsoStats();
+            final String sends = gso.sends() == 0L ? "0" : String.format(Locale.US, "%,d, %.1f datagrams each",
+                    gso.sends(), (double) gso.datagrams() / gso.sends());
+            return gso.refused() == 0L ? sends : sends + String.format(Locale.US,
+                    "; %,d refused and sent again singly", gso.refused());
         } catch (final Exception e) {
             return "-";
         }

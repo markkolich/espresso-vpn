@@ -94,9 +94,9 @@ public final class NetStackTest {
      */
     @Test
     public void theAdminMappingIsTcpOnlyTest() {
-        final NetStack stack = new NetStack(null, new NetStack.Settings(Cidr.parse("10.99.0.0/24"),
-                new InetSocketAddress("127.0.0.1", 53), 1360, 64, 1024, 10_000, 60_000L, 60_000L, 10_000L, 1L << 20,
-                1L << 20, false, () -> new InetSocketAddress("127.0.0.1", 8083), ImmutableList.of()),
+        final NetStack stack = new NetStack(null, new NetStackSettings(Cidr.parse("10.99.0.0/24"),
+                new InetSocketAddress("127.0.0.1", 53), 1360, 64, 1024, 0.75, 10_000, 60_000L, 60_000L, 10_000L,
+                1L << 20, 1L << 20, false, () -> new InetSocketAddress("127.0.0.1", 8083), ImmutableList.of()),
                 (clientIp, packet) -> { }, clientIp -> new NetStack.Meter() {
                     @Override
                     public void refused(
@@ -152,9 +152,10 @@ public final class NetStackTest {
 
     private NetStack stack(
             final List<NetStack.Forward> forwards) {
-        return new NetStack(null, new NetStack.Settings(Cidr.parse("10.99.0.0/24"),
-                new InetSocketAddress("127.0.0.1", 53), 1360, 64, 1024, 10_000, 60_000L, 60_000L, 10_000L, 1L << 20,
-                1L << 20, false, null, forwards), (clientIp, packet) -> { }, clientIp -> new NetStack.Meter() {
+        return new NetStack(null, new NetStackSettings(Cidr.parse("10.99.0.0/24"),
+                new InetSocketAddress("127.0.0.1", 53), 1360, 64, 1024, 0.75, 10_000, 60_000L, 60_000L, 10_000L,
+                1L << 20, 1L << 20, false, null, forwards),
+                (clientIp, packet) -> { }, clientIp -> new NetStack.Meter() {
                     @Override
                     public void refused(
                             final NetStack.Refusal refusal) {

@@ -36,13 +36,17 @@ import espresso.components.network.NetworkConfig;
 import espresso.components.state.StateConfig;
 import espresso.engine.ike.sa.IkeResponder;
 import espresso.engine.ike.sa.IkeSa;
+import espresso.engine.ike.sa.IkeStats;
 import espresso.engine.ike.sa.SaRegistry;
+import espresso.engine.loop.DatagramBatcher;
 import espresso.engine.loop.NettyLoop;
 import espresso.engine.metrics.Activity;
+import espresso.engine.metrics.ClientSnapshot;
 import espresso.engine.metrics.ThroughputMeter;
 import espresso.engine.net.AddressPool;
 import espresso.engine.net.Ipv4;
 import espresso.engine.net.NetStack;
+import espresso.engine.net.NetStackStats;
 import espresso.util.Logs;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -129,7 +133,7 @@ public final class VpnServer implements CuracaoComponent {
                     Ipv4.format(networkConfig.getPool().network() + 1));
         }
 
-        responder_ = new IkeResponder(EngineSettings.ikeResponder(ikeConfig, networkConfig, clientsConfig,
+        responder_ = new IkeResponder(EngineSettings.ikeSettings(ikeConfig, networkConfig, clientsConfig,
                 pool_.getGateway(), disabled_::contains), registry_, pool_, datapath_::sendIke, loop_,
                 netStack_::clientGone, activity_);
 
@@ -218,10 +222,10 @@ public final class VpnServer implements CuracaoComponent {
     }
 
     /**
-     * The UDP GSO sends on the ESP socket so far, and the datagrams they carried.
+     * What UDP GSO has done on the ESP socket so far.
      */
-    public long[] getGsoSends() throws Exception {
-        return loop_.call(datapath_::getGsoSends, CALL_TIMEOUT_MILLIS);
+    public DatagramBatcher.GsoStats getGsoStats() throws Exception {
+        return loop_.call(datapath_::getGsoStats, CALL_TIMEOUT_MILLIS);
     }
 
     public InetSocketAddress getListenAddress() {
@@ -233,13 +237,13 @@ public final class VpnServer implements CuracaoComponent {
     }
 
     public Stats getStats() throws Exception {
-        final IkeResponder.Stats ike = responder_.getStats();
-        final NetStack.Stats net = netStack_.getStats();
+        final IkeStats ike = responder_.getStats();
+        final NetStackStats net = netStack_.getStats();
         // The live SA counts come from the registry, which only the event loop may read.
         final long[] live = loop_.call(() -> new long[] {countConnected(), registry_.halfOpenCount(), pool_.inUse(),
                 netStack_.getBufferedBytes()}, CALL_TIMEOUT_MILLIS);
 
-        return datapath_.stats(live, ike, net);
+        return datapath_.getCounters().stats(live, ike, net);
     }
 
     /**
@@ -259,11 +263,11 @@ public final class VpnServer implements CuracaoComponent {
     /**
      * Every configured client's activity since startup, copied off the event loop.
      */
-    public List<Activity.ClientSnapshot> getActivity() throws Exception {
+    public List<ClientSnapshot> getActivity() throws Exception {
         return loop_.call(() -> activity_.snapshot(), CALL_TIMEOUT_MILLIS);
     }
 
-    public Optional<Activity.ClientSnapshot> getActivity(
+    public Optional<ClientSnapshot> getActivity(
             final String clientId) throws Exception {
         return loop_.call(() -> activity_.snapshot(clientId), CALL_TIMEOUT_MILLIS);
     }

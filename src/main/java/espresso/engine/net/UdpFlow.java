@@ -48,6 +48,10 @@ import static espresso.engine.crypto.Bytes.u16;
  * matched back to the client's port ("NAT"). Only datagrams from the destination the client
  * sent to are relayed back. DNS responses relayed (from port 53) teach the stack the names behind
  * the addresses they give. Confined to the event loop.
+ *
+ * <p>The client keeps a flow open. What its server sends does too, but only for so long after the
+ * client's last datagram ({@link #SERVER_ONLY_TIMEOUTS}): else a server could hold flows the
+ * client was done with for as long as it kept sending, until the device had no more to open.
  */
 final class UdpFlow {
 
@@ -58,6 +62,12 @@ final class UdpFlow {
     private static final int ID_LENGTH = 2;
 
     /**
+     * How many idle timeouts a flow stays open when only its server sends: 5 minutes at the default
+     * of 60 s, for a stream its client only listens to.
+     */
+    /* package */ static final int SERVER_ONLY_TIMEOUTS = 5;
+
+    /**
      * The most query IDs remembered for answers to take an added OPT record out of: a device
      * reuses its DNS socket for a few queries at a time.
      */
@@ -66,6 +76,7 @@ final class UdpFlow {
     private final FlowManager stack_;
     private final FlowKey key_;
     private final BufferBudget.Device device_;
+    private final BufferBudget.FlowKind kind_;
     private final InetSocketAddress upstream_;
     private final long idleTimeoutMillis_;
     // Whether to name the device in its DNS queries (ClientSubnet), and the IDs of those that got
@@ -77,6 +88,7 @@ final class UdpFlow {
     private Channel channel_;
     private boolean bound_;
     private long lastActivity_;
+    private long lastFromClient_;
     private final long openedAt_;
     private long bytesFromClient_;
     private long bytesToClient_;
@@ -85,6 +97,7 @@ final class UdpFlow {
             final FlowManager stack,
             final FlowKey key,
             final BufferBudget.Device device,
+            final BufferBudget.FlowKind kind,
             final InetSocketAddress upstream,
             final long idleTimeoutMillis,
             final boolean clientSubnet) {
@@ -94,10 +107,12 @@ final class UdpFlow {
         stack_ = stack;
         key_ = key;
         device_ = device;
+        kind_ = kind;
         clientSubnet_ = clientSubnet;
         upstream_ = upstream;
         idleTimeoutMillis_ = idleTimeoutMillis;
         lastActivity_ = stack.now();
+        lastFromClient_ = lastActivity_;
         openedAt_ = lastActivity_;
     }
 
@@ -112,12 +127,21 @@ final class UdpFlow {
         return device_;
     }
 
-    /* package */ long getLastActivity() {
-        return lastActivity_;
+    /**
+     * What this flow was counted as against its device's limits when it opened.
+     */
+    /* package */ BufferBudget.FlowKind getKind() {
+        return kind_;
     }
 
-    /* package */ long getIdleTimeoutMillis() {
-        return idleTimeoutMillis_;
+    /**
+     * Whether nothing was sent either way for the idle timeout, or nothing by the client for
+     * {@link #SERVER_ONLY_TIMEOUTS} of them.
+     */
+    /* package */ boolean isIdle(
+            final long now) {
+        return now - lastActivity_ > idleTimeoutMillis_
+                || now - lastFromClient_ > SERVER_ONLY_TIMEOUTS * idleTimeoutMillis_;
     }
 
     /* package */ void open() {
@@ -144,6 +168,7 @@ final class UdpFlow {
     /* package */ void send(
             final byte[] payload) {
         lastActivity_ = stack_.now();
+        lastFromClient_ = lastActivity_;
         bytesFromClient_ += payload.length;
         final byte[] outgoing = clientSubnet_ ? tag(payload) : payload;
         if (bound_) {

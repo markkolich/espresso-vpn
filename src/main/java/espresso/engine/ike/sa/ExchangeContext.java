@@ -32,8 +32,6 @@ import espresso.engine.crypto.PrfAlgorithm;
 import espresso.engine.ike.payload.TsPayload;
 import espresso.engine.ike.sa.IkeResponder.Closed;
 import espresso.engine.ike.sa.IkeResponder.Listener;
-import espresso.engine.ike.sa.IkeResponder.Settings;
-import espresso.engine.ike.sa.IkeResponder.Stats;
 import espresso.engine.ike.sa.IkeResponder.Transport;
 import espresso.engine.loop.Scheduler;
 import espresso.engine.net.AddressPool;
@@ -61,25 +59,25 @@ final class ExchangeContext {
      */
     private static final int MAX_IKE_SAS_PER_CLIENT = 4;
 
-    private final Settings settings_;
+    private final IkeSettings settings_;
     private final SaRegistry registry_;
     private final AddressPool pool_;
     private final Transport transport_;
     private final Scheduler scheduler_;
     private final IntConsumer clientGone_;
     private final Listener listener_;
-    private final Stats stats_;
+    private final IkeStats stats_;
     private final KnownSources knownSources_;
 
     /* package */ ExchangeContext(
-            final Settings settings,
+            final IkeSettings settings,
             final SaRegistry registry,
             final AddressPool pool,
             final Transport transport,
             final Scheduler scheduler,
             final IntConsumer clientGone,
             final Listener listener,
-            final Stats stats) {
+            final IkeStats stats) {
         settings_ = settings;
         registry_ = registry;
         pool_ = pool;
@@ -91,7 +89,7 @@ final class ExchangeContext {
         knownSources_ = new KnownSources();
     }
 
-    /* package */ Settings getSettings() {
+    /* package */ IkeSettings getSettings() {
         return settings_;
     }
 
@@ -115,7 +113,7 @@ final class ExchangeContext {
         return listener_;
     }
 
-    /* package */ Stats getStats() {
+    /* package */ IkeStats getStats() {
         return stats_;
     }
 

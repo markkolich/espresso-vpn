@@ -105,6 +105,7 @@ public final class EspressoNetworkConfig implements NetworkConfig {
     private final int tcpMss_;
     private final int maxFlowsPerClient_;
     private final int maxTcpFlows_;
+    private final double maxTcpFlowsShare_;
     private final Duration connectTimeout_;
     private final Duration tcpIdleTimeout_;
     private final Duration udpIdleTimeout_;
@@ -145,6 +146,9 @@ public final class EspressoNetworkConfig implements NetworkConfig {
             throw new EspressoException("'espresso.network.max-flows-per-client' and 'max-tcp-flows' must be at least"
                     + " 1");
         }
+
+        maxTcpFlowsShare_ = config.getDouble(MAX_TCP_FLOWS_SHARE_PROP);
+        checkTcpFlowsShare(maxTcpFlowsShare_);
 
         connectTimeout_ = config.getDuration(CONNECT_TIMEOUT_PROP);
         tcpIdleTimeout_ = config.getDuration(TCP_IDLE_TIMEOUT_PROP);
@@ -295,6 +299,11 @@ public final class EspressoNetworkConfig implements NetworkConfig {
     }
 
     @Override
+    public double getMaxTcpFlowsShare() {
+        return maxTcpFlowsShare_;
+    }
+
+    @Override
     public Duration getConnectTimeout() {
         return connectTimeout_;
     }
@@ -312,6 +321,18 @@ public final class EspressoNetworkConfig implements NetworkConfig {
     @Override
     public Duration getDnsIdleTimeout() {
         return dnsIdleTimeout_;
+    }
+
+    /**
+     * Refuses a share of the TCP flows that would let a device open none, or more than there are.
+     */
+    /* package */ static void checkTcpFlowsShare(
+            final double share) {
+        // Written so that NaN is refused too.
+        if (!(share > 0.0 && share <= 1.0)) {
+            throw new EspressoException("'espresso.network.max-tcp-flows-share' must be more than 0 and at most 1: "
+                    + share);
+        }
     }
 
     /**

@@ -219,7 +219,7 @@ final class ClientActivity implements NetStack.Meter {
      * (newest first, or null for none), {@code elapsedMinutes} after they were saved.
      */
     /* package */ void restore(
-            final Activity.ClientSnapshot snapshot,
+            final ClientSnapshot snapshot,
             final List<Activity.Refused> refused,
             final long now,
             final long elapsedMinutes) {
@@ -270,9 +270,9 @@ final class ClientActivity implements NetStack.Meter {
         Activity.orEmpty(refused).stream().limit(Activity.MAX_REFUSED).forEach(refused_::addLast);
     }
 
-    /* package */ Activity.ClientSnapshot snapshot(
+    /* package */ ClientSnapshot snapshot(
             final long now) {
-        return new Activity.ClientSnapshot(id_, bytesReceived_, bytesSent_, packetsReceived_,
+        return new ClientSnapshot(id_, bytesReceived_, bytesSent_, packetsReceived_,
                 packetsSent_, connections_, authFailures_,
                 ImmutableList.copyOf(events_).reverse(), traffic_.snapshot(now),
                 latency_.snapshot(now), internetLatency_.snapshot(now), segments_.snapshot(now),

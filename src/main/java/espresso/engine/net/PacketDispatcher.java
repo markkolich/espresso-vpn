@@ -55,27 +55,28 @@ final class PacketDispatcher {
     private static final int PROTOCOL_IGMP = 2;
     private static final int PROTOCOL_GRE = 47;
     private static final int PROTOCOL_ESP = 50;
-    private static final String TOO_MANY_FLOWS = "too many open flows (network.max-flows-per-client or max-tcp-flows)";
+    private static final String TOO_MANY_FLOWS = "too many open flows (network.max-flows-per-client,"
+            + " max-tcp-flows or max-tcp-flows-share)";
 
-    private final NetStack.Settings settings_;
+    private final NetStackSettings settings_;
     private final FlowManager flows_;
     private final Destinations destinations_;
     private final Hostnames hostnames_;
     private final NetStack.Meters meters_;
     private final IntFunction<String> identities_;
-    private final NetStack.Stats stats_;
+    private final NetStackStats stats_;
     // When each device at its flow limit was last logged, and how many it had refused since: a
     // device at the limit can send thousands of refused packets a second.
     private final Map<String, FlowLimitLog> flowLimitLogged_;
 
     /* package */ PacketDispatcher(
-            final NetStack.Settings settings,
+            final NetStackSettings settings,
             final FlowManager flows,
             final Destinations destinations,
             final Hostnames hostnames,
             final NetStack.Meters meters,
             final IntFunction<String> identities,
-            final NetStack.Stats stats) {
+            final NetStackStats stats) {
         flowLimitLogged_ = Maps.newHashMap();
 
         settings_ = settings;
@@ -151,7 +152,7 @@ final class PacketDispatcher {
         final InetSocketAddress upstream = destinations_.upstreamFor(key.clientIp(), key.remoteIp(), key.remotePort(),
                 true);
         final BufferBudget.Device device = deviceOf(key.clientIp());
-        if (upstream == null || !reserveFlow(device, key.clientIp(), true)) {
+        if (upstream == null || !reserveFlow(device, key.clientIp(), BufferBudget.FlowKind.TCP)) {
             if (upstream == null) {
                 destinations_.countForwardRefused(key.remoteIp(), key.remotePort());
             }
@@ -210,18 +211,19 @@ final class PacketDispatcher {
             final InetSocketAddress upstream = destinations_.upstreamFor(key.clientIp(), key.remoteIp(),
                     key.remotePort(), false);
             final BufferBudget.Device device = deviceOf(key.clientIp());
-            if (upstream == null || !reserveFlow(device, key.clientIp(), false)) {
+            final boolean dns = destinationPort == Destinations.DNS_PORT;
+            final boolean gatewayDns = dns && key.remoteIp() == destinations_.getGateway();
+            final BufferBudget.FlowKind kind = gatewayDns ? BufferBudget.FlowKind.DNS : BufferBudget.FlowKind.UDP;
+            if (upstream == null || !reserveFlow(device, key.clientIp(), kind)) {
                 refuse(key.clientIp(), "UDP", key.remoteIp(), key.remotePort(), upstream == null
                         ? destinations_.refusalReason(key.remoteIp(), key.remotePort(), false) : TOO_MANY_FLOWS);
                 return;
             }
 
-            final long idle = destinationPort == Destinations.DNS_PORT
-                    ? settings_.dnsIdleTimeoutMillis() : settings_.udpIdleTimeoutMillis();
+            final long idle = dns ? settings_.dnsIdleTimeoutMillis() : settings_.udpIdleTimeoutMillis();
             // Only DNS to the gateway is named, never DNS to a resolver of the device's own choosing.
-            final boolean clientSubnet = settings_.dnsClientSubnet() && key.remoteIp() == destinations_.getGateway()
-                    && destinationPort == Destinations.DNS_PORT;
-            flow = new UdpFlow(flows_, key, device, upstream, idle, clientSubnet);
+            final boolean clientSubnet = settings_.dnsClientSubnet() && gatewayDns;
+            flow = new UdpFlow(flows_, key, device, kind, upstream, idle, clientSubnet);
             flows_.openUdp(key, flow);
         }
 
@@ -299,8 +301,8 @@ final class PacketDispatcher {
     private boolean reserveFlow(
             final BufferBudget.Device device,
             final int clientIp,
-            final boolean tcp) {
-        if (!flows_.getBufferBudget().openFlow(device, tcp)) {
+            final BufferBudget.FlowKind kind) {
+        if (!flows_.getBufferBudget().openFlow(device, kind)) {
             logFlowLimit(device, clientIp);
             return false;
         }
@@ -323,11 +325,13 @@ final class PacketDispatcher {
         }
 
         if (last == null) {
-            LOG.warn("{} ({}) has {} open flows, every device {} TCP; refusing more", Logs.safe(device.getName()),
-                    Ipv4.format(clientIp), device.getFlows(), flows_.getBufferBudget().getTcpFlows());
+            LOG.warn("{} ({}) has {} open flows ({} TCP), every device {} TCP; refusing more",
+                    Logs.safe(device.getName()), Ipv4.format(clientIp), device.getFlows(), device.getTcpFlows(),
+                    flows_.getBufferBudget().getTcpFlows());
         } else {
-            LOG.warn("{} ({}) has {} open flows, every device {} TCP; refusing more ({} refused in the last {}s)",
-                    Logs.safe(device.getName()), Ipv4.format(clientIp), device.getFlows(),
+            LOG.warn("{} ({}) has {} open flows ({} TCP), every device {} TCP; refusing more"
+                    + " ({} refused in the last {}s)",
+                    Logs.safe(device.getName()), Ipv4.format(clientIp), device.getFlows(), device.getTcpFlows(),
                     flows_.getBufferBudget().getTcpFlows(), last.refusedSince(),
                     (now - last.loggedAt()) / MILLIS_PER_SECOND);
         }

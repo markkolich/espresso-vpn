@@ -80,18 +80,18 @@ public final class ChartsTest {
         final LatencyHistory.Snapshot latency = new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, minutes);
         // Height 26 inside the margins, scaled to 40 ms x 1.25: 40 ms at y 6.2, 20 ms at y 16.6.
         assertEquals("M0.0,6.2 L0.0,6.2 M4.0,16.6 L4.0,16.6 M192.0,16.6 L192.0,16.6",
-                Charts.latencyPath(latency, SMALL));
-        assertEquals(OptionalLong.of(25_000L), Charts.typical(latency));
+                LatencyLines.path(latency, SMALL));
+        assertEquals(OptionalLong.of(25_000L), LatencyLines.typical(latency));
         // Filling point 1 joins points 0 to 2 into one line.
         minutes.set(15, 40_000L);
 
-        assertTrue(Charts.latencyPath(new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, minutes), SMALL)
+        assertTrue(LatencyLines.path(new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, minutes), SMALL)
                 .startsWith("M0.0,6.2 L0.0,6.2 L2.0,6.2 L4.0,16.6 M192.0,16.6"));
         final List<Long> quiet = Collections.nCopies(TrafficHistory.BUCKETS, 0L);
         final Sparkline line = Charts.chart(new TrafficHistory.Snapshot(TrafficHistory.BUCKET_MILLIS, quiet,
                 quiet), latency, null, SMALL);
         assertEquals("Last 24 hours: 0 B down, 0 B up; typical latency 25 ms to the device", line.summary());
-        assertEquals("", Charts.latencyPath(new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS,
+        assertEquals("", LatencyLines.path(new LatencyHistory.Snapshot(TrafficHistory.BUCKET_MILLIS,
                 Collections.nCopies(TrafficHistory.BUCKETS, LatencyHistory.NONE)), SMALL));
     }
 

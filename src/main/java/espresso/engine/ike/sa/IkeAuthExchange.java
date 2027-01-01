@@ -43,9 +43,7 @@ import espresso.engine.ike.payload.TsPayload;
 import espresso.engine.ike.payload.TsPayload.TrafficSelector;
 import espresso.engine.ike.sa.IkeResponder.Closed;
 import espresso.engine.ike.sa.IkeResponder.Listener;
-import espresso.engine.ike.sa.IkeResponder.Ppk;
-import espresso.engine.ike.sa.IkeResponder.Settings;
-import espresso.engine.ike.sa.IkeResponder.Stats;
+import espresso.engine.ike.sa.IkeSettings.Ppk;
 import espresso.engine.net.AddressPool;
 import espresso.engine.net.Cidr;
 import espresso.engine.net.Ipv4;
@@ -99,11 +97,11 @@ final class IkeAuthExchange {
     private static final byte[] UNKNOWN_CLIENT_KEY = Bytes.random(32);
 
     private final ExchangeContext context_;
-    private final Settings settings_;
+    private final IkeSettings settings_;
     private final SaRegistry registry_;
     private final AddressPool pool_;
     private final Listener listener_;
-    private final Stats stats_;
+    private final IkeStats stats_;
 
     /* package */ IkeAuthExchange(
             final ExchangeContext context) {
@@ -423,61 +421,6 @@ final class IkeAuthExchange {
             @Nullable IkeKeys keys,
             @Nullable byte[] authData,
             boolean used) {
-
-    }
-
-    /**
-     * The payloads of an IKE_AUTH request, all parsed up front. Nothing in the handler may fail
-     * once it starts changing state, or a malformed payload could leave an SA half updated with
-     * its virtual IP leaked (the Java counterpart of the parsing crashes in Libreswan's
-     * CVE-2023-23009 and CVE-2023-38710).
-     */
-    private record AuthRequest(
-            @Nullable IdPayload idi,
-            @Nullable AuthPayload auth,
-            @Nullable String requestedServerId,
-            @Nullable CpPayload cp,
-            @Nullable SaPayload sa,
-            @Nullable TsPayload tsi,
-            @Nullable TsPayload tsr,
-            boolean initialContact,
-            boolean mobike,
-            boolean transportMode,
-            @Nullable byte[] ppkIdentity,
-            @Nullable byte[] noPpkAuth) {
-
-        public static AuthRequest parse(
-                final IkeMessage request) {
-            final List<NotifyPayload> notifies = request.notifies();
-            final Optional<Payload> idiPayload = request.first(PayloadType.IDI);
-            final Optional<Payload> authPayload = request.first(PayloadType.AUTH);
-            final Optional<Payload> idrPayload = request.first(PayloadType.IDR);
-            final Optional<Payload> cpPayload = request.first(PayloadType.CP);
-            final Optional<Payload> saPayload = request.first(PayloadType.SA);
-            final Optional<Payload> tsiPayload = request.first(PayloadType.TSI);
-            final Optional<Payload> tsrPayload = request.first(PayloadType.TSR);
-
-            // Parsed in this order, each payload in full, before anything changes.
-            return new AuthRequest(
-                    idiPayload.map(p -> IdPayload.parse(p.body())).orElse(null),
-                    authPayload.map(p -> AuthPayload.parse(p.body())).orElse(null),
-                    idrPayload.map(p -> IdPayload.parse(p.body()).identity()).orElse(null),
-                    cpPayload.map(p -> CpPayload.parse(p.body())).orElse(null),
-                    saPayload.map(p -> SaPayload.parse(p.body())).orElse(null),
-                    tsiPayload.map(p -> TsPayload.parse(p.body())).orElse(null),
-                    tsrPayload.map(p -> TsPayload.parse(p.body())).orElse(null),
-                    notifies.stream().anyMatch(n -> n.type() == NotifyType.INITIAL_CONTACT),
-                    notifies.stream().anyMatch(n -> n.type() == NotifyType.MOBIKE_SUPPORTED),
-                    notifies.stream().anyMatch(n -> n.type() == NotifyType.USE_TRANSPORT_MODE),
-                    notifyData(notifies, NotifyType.PPK_IDENTITY),
-                    notifyData(notifies, NotifyType.NO_PPK_AUTH));
-        }
-
-        private static byte[] notifyData(
-                final List<NotifyPayload> notifies,
-                final int type) {
-            return notifies.stream().filter(n -> n.type() == type).findFirst().map(NotifyPayload::data).orElse(null);
-        }
 
     }
 

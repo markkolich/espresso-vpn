@@ -79,7 +79,7 @@ public final class ActivityTest {
         foo.internetRoundTrip(21_000L);
         assertSame(NetStack.Meter.NONE, activity_.meter("nobody"));
         assertSame(NetStack.Meter.NONE, activity_.meter(null));
-        final Activity.ClientSnapshot snapshot = activity_.snapshot("foo").orElseThrow();
+        final ClientSnapshot snapshot = activity_.snapshot("foo").orElseThrow();
         assertEquals(OptionalLong.of(35_000L), snapshot.latency().recent(1));
         assertEquals(OptionalLong.of(18_000L), snapshot.internetLatency().recent(1));
         assertEquals(OptionalLong.empty(), activity_.snapshot("bar").orElseThrow().latency().recent(1));
@@ -96,7 +96,7 @@ public final class ActivityTest {
         foo.closed();
         now_.set(2 * TrafficHistory.BUCKET_MILLIS);
         foo.closed();
-        final Activity.ClientSnapshot snapshot = activity_.snapshot("foo").orElseThrow();
+        final ClientSnapshot snapshot = activity_.snapshot("foo").orElseThrow();
 
         assertEquals(15L, snapshot.segments().day(Activity.SEGMENTS));
         assertEquals(2L, snapshot.segments().day(Activity.RETRANSMITTED));
@@ -114,7 +114,7 @@ public final class ActivityTest {
         activity_.sent("foo", 1_000, Protocol.QUIC);
         activity_.sent("nobody", 1_000, Protocol.TCP);
         activity_.received(null, 1, Protocol.UDP);
-        final Activity.ClientSnapshot foo = activity_.snapshot("foo").orElseThrow();
+        final ClientSnapshot foo = activity_.snapshot("foo").orElseThrow();
         assertEquals(150L, foo.bytesReceived());
         assertEquals(2L, foo.packetsReceived());
         assertEquals(1_000L, foo.bytesSent());
@@ -133,7 +133,7 @@ public final class ActivityTest {
         activity_.connected(sa);
         activity_.moved(sa, new InetSocketAddress("198.51.100.1", 4500));
         activity_.closed(sa, IkeResponder.Closed.TIMED_OUT);
-        final Activity.ClientSnapshot foo = activity_.snapshot("foo").orElseThrow();
+        final ClientSnapshot foo = activity_.snapshot("foo").orElseThrow();
         assertEquals(1L, foo.connections());
         assertEquals(ImmutableList.of(Activity.Kind.TIMED_OUT, Activity.Kind.MOVED, Activity.Kind.CONNECTED),
                 foo.events().stream().map(Activity.Event::kind).collect(ImmutableList.toImmutableList()));
@@ -157,7 +157,7 @@ public final class ActivityTest {
         }
 
         activity_.closed(sa, IkeResponder.Closed.DISCONNECTED);
-        final Activity.ClientSnapshot foo = activity_.snapshot("foo").orElseThrow();
+        final ClientSnapshot foo = activity_.snapshot("foo").orElseThrow();
         assertEquals(1L, foo.roaming().day(RoamingHistory.SWITCHES));
         assertEquals(1L, foo.roaming().day(RoamingHistory.LOGINS_AT_ONCE));
         assertEquals(2L, foo.roaming().day(RoamingHistory.LOGINS_SOON));
@@ -184,7 +184,7 @@ public final class ActivityTest {
         activity_.disabled("nobody", 0);
         activity_.enabled("nobody");
 
-        final Activity.ClientSnapshot foo = activity_.snapshot("foo").orElseThrow();
+        final ClientSnapshot foo = activity_.snapshot("foo").orElseThrow();
         final List<Activity.Kind> expected = ImmutableList.of(Activity.Kind.ENABLED, Activity.Kind.AUTH_FAILED,
                 Activity.Kind.DISABLED, Activity.Kind.CONNECTED);
         assertEquals(expected,
@@ -228,7 +228,7 @@ public final class ActivityTest {
             activity_.connected(sa);
         }
 
-        final Activity.ClientSnapshot bar = activity_.snapshot("bar").orElseThrow();
+        final ClientSnapshot bar = activity_.snapshot("bar").orElseThrow();
         assertEquals(Activity.MAX_EVENTS, bar.events().size());
         assertEquals(Activity.MAX_EVENTS + 10L, bar.connections());
     }
@@ -287,7 +287,7 @@ public final class ActivityTest {
         final long later = 9_000_000L;
         final Activity restored = activityAt(ImmutableList.of("foo", "bar"), later);
         assertEquals(2, restored.restore(saved, 3L));
-        final Activity.ClientSnapshot snapshot = restored.snapshot("foo").orElseThrow();
+        final ClientSnapshot snapshot = restored.snapshot("foo").orElseThrow();
         final int then = TrafficHistory.BUCKETS - 1 - 3;
         assertEquals(100L, snapshot.bytesReceived());
         assertEquals(200L, snapshot.bytesSent());
